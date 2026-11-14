@@ -2408,7 +2408,11 @@ async function visitHomePointerOff(browser, base, problems) {
   const page = await browser.newPage();
   page.on('pageerror', e => problems.push('Home pointer off: ' + e.message));
   const layout = { rows: ['app'], order: { app: [] }, hidden: { app: [] }, channels: [], hintSeen: true, searchHintSeen: true,
-    showPointer: false };
+    showPointer: false, showClock: false,
+    widgets: require('../server/lib/home-widgets').normalise({ custom: [
+      { version: 2, type: 'components', id: 'pointer-note', name: 'Note', enabled: true, data: { source: 'static' },
+        components: [{ type: 'text', text: 'Remote navigation' }], expanded: [{ type: 'text', text: 'Synthetic content' }] }
+    ] }) };
   const apps = [0, 1, 2, 3].map(i => ({ id: 'app' + i, title: 'App ' + i }));
   const opened = [];
   await page.addInitScript(() => {
@@ -2430,6 +2434,15 @@ async function visitHomePointerOff(browser, base, problems) {
     await page.waitForSelector('#rows .tile.focus');
     const cursor = await page.evaluate(() => window.__cursor.slice());
     if (cursor[cursor.length - 1] !== 'blank') problems.push('Home pointer off: the cursor was not hidden (' + cursor.join(', ') + ')');
+    const widget = await page.locator('#widget-pointer-note').boundingBox();
+    await page.mouse.move(widget.x + widget.width / 2, widget.y + widget.height / 2);
+    if (await page.locator('body.widget-focused').count()) problems.push('Home pointer off: moving over a widget moved focus');
+    await page.keyboard.press('ArrowUp');
+    await page.mouse.click(widget.x + widget.width / 2, widget.y + widget.height / 2);
+    await page.locator('#widget--panel').waitFor();
+    await page.mouse.click(20, 20);
+    await page.locator('#widget--panel').waitFor({ state: 'detached' });
+    await page.keyboard.press('ArrowDown');
     const last = await page.locator('#rows .tile[data-c="3"]').boundingBox();
     await page.mouse.move(last.x + last.width / 2, last.y + last.height / 2);
     await page.waitForTimeout(300);

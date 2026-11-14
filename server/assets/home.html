@@ -153,6 +153,7 @@ body.widget-focused .tile.focus{outline-color:transparent}
 .wp-components .wk-data-value{font-size:42px}
 .widget-message{position:absolute;left:112px;right:112px;bottom:16px;font-size:23px;color:#ece7df;text-shadow:0 2px 8px #000;z-index:31;pointer-events:none}
 body.widget-expanded #rows,body.widget-expanded #rail{visibility:hidden}
+#stage[data-pointer-off="true"] #widgets>div,#stage[data-pointer-off="true"] .widget-panel{pointer-events:none}
 #now.widget-positioned #widgets{position:absolute;left:112px;right:112px;top:62px;height:200px;display:block;min-width:0;pointer-events:none}
 .widget-positioned #widgets>div{position:absolute;top:0;margin-left:0;pointer-events:auto}
 .widget-positioned #widgets>[data-position=left]{left:0}
@@ -1687,6 +1688,7 @@ body.no-slide #recents,body.no-slide #finder,body.no-slide #folder,body.no-slide
   function pointerOff() { return !!layout && layout.showPointer === false; }
   function applyPointer(again) {
     var off = pointerOff();
+    $('stage').setAttribute('data-pointer-off', off ? 'true' : 'false');
     if (off === cursorHidden && !(off && again)) return;
     cursorHidden = off;
     try {
@@ -4979,8 +4981,8 @@ body.no-slide #recents,body.no-slide #finder,body.no-slide #folder,body.no-slide
   }
   function onClick(e) {
     if (!data || !layout || layoutBusy) return;
-    if (window.GlasshouseWidgets.isOpen()) return;
     if (pointerOff()) return clickAsOk();
+    if (window.GlasshouseWidgets.isOpen()) return;
     if (player.open) return playerClick(e.target);
     if (guide.open) return guideClick(e.target);
     if (adder.open) return adderClick(e.target);
