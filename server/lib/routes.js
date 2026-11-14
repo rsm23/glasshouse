@@ -22,6 +22,7 @@ var ha = require('./ha');
 var fetchLib = require('./fetch');
 var devtools = require('./devtools');
 var names = require('./names');
+var nosignal = require('./nosignal');
 
 var HA_CATEGORIES = ha.HA_CATEGORIES;
 var HA_ENTITIES = ha.HA_ENTITIES;
@@ -1260,6 +1261,8 @@ function handleHomeRoute(req, res, u, pathname) {
     if (pathname === '/api/home/channels') {
       return homeModule.channelList(function (list) { reply({ ok: true, channels: list, tuner: !!list }); });
     }
+    // A custom launcher's own saved values (Glasshouse.storage).
+    if (pathname === '/api/home/store' && homeLauncherModule) return homeLauncherModule.store(reply);
     if (pathname === '/api/home/guide') return homeModule.guide(function (g) { reply({ ok: true, guide: g }); });
     if (pathname === '/api/home/now') return homeModule.now(reply);
     if (pathname === '/api/home/weather') return homeModule.weather(reply);
@@ -1325,6 +1328,10 @@ function handleHomeRoute(req, res, u, pathname) {
         beatBody.launcher = homeLauncherModule ? homeLauncherModule.revision() : '';
         reply(beatBody);
       });
+    }
+    // A launcher's values, up to its store's cap in one go rather than the usual 8 KB.
+    if (pathname === '/api/home/store' && homeLauncherModule) {
+      return readJsonBody(req, res, function (body) { homeLauncherModule.setStore(body, reply); }, homeLauncherModule.MAX_STORE + 1024);
     }
     return readJsonBody(req, res, function (body) {
       if (pathname === '/api/home/layout') return homeModule.setLayout(body, reply);
@@ -1683,8 +1690,75 @@ function handleRequest(req, res) {
     return send(res, 405, JSON.stringify({ ok: false, error: 'method not allowed' }));
   }
 
+  // The Inputs tab: the No Signal screen and where the input bar stands.
+  if (pathname === '/api/inputs') {
+    return send(res, 200, JSON.stringify({
+      ok: true,
+      writable: !!config.allowControl,
+      noSignal: nosignal.status(),
+      inputBar: inputBarModule ? inputBarModule.summary() : null
+    }));
+  }
+
   if (pathname === '/api/screensaver') {
-    return send(res, 200, JSON.stringify(screensaversModule.screensaverList()));
+    var ssList = screensaversModule.screensaverList();
+    ssList.noSignal = nosignal.status();
+    return send(res, 200, JSON.stringify(ssList));
+  }
+
+  /* Everything the staged screen saver declared, in one answer. The saver is
+     handed this one address instead of a URL per value, so a saver with eight
+     readings makes one request. Only what that saver declared is served, and
+     the client never names an entity. */
+  if (pathname === '/api/homeassistant' && req.method === 'GET') {
+    if (!authed(u.query, req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorised' }));
+    if (!haEntityModule) return send(res, 503, JSON.stringify({ ok: false, error: 'Home Assistant is not configured' }));
+    var haDeclared = screensaversModule ? screensaversModule.screensaverEntities() : null;
+    var haNames = [];
+    for (var haKey in haDeclared) {
+      if (!Object.prototype.hasOwnProperty.call(haDeclared, haKey)) continue;
+      if (haDeclared[haKey]) haNames.push(haKey);
+    }
+    if (!haNames.length) {
+      return send(res, 200, JSON.stringify({ ok: true, entities: {} }));
+    }
+    if (!haEntityModule.configured()) {
+      return send(res, 200, JSON.stringify({ ok: false, configured: false, entities: {} }));
+    }
+
+    var haIds = [];
+    var haByName = {};
+    for (var hn = 0; hn < haNames.length; hn++) {
+      var haName = haNames[hn];
+      var haId = haDeclared[haName];
+      haByName[haName] = haId;
+      if (haIds.indexOf(haId) === -1) haIds.push(haId);
+    }
+
+    return haEntityModule.readMany(haIds, function (r) {
+      var haEntities = {};
+      var haErrors = {};
+      for (var i = 0; i < haNames.length; i++) {
+        var name = haNames[i];
+        var id = haByName[name];
+        if (r.entities && r.entities[id]) {
+          haEntities[name] = {
+            id: id,
+            state: r.entities[id].state,
+            attributes: r.entities[id].attributes,
+            updated: r.entities[id].updated,
+            label: screensaversModule.screensaverEntityLabel(id) || undefined
+          };
+        } else {
+          haErrors[name] = (r.errors && r.errors[id]) || 'no answer from Home Assistant';
+        }
+      }
+      send(res, 200, JSON.stringify({
+        ok: true,
+        entities: haEntities,
+        errors: Object.keys(haErrors).length ? haErrors : undefined
+      }));
+    });
   }
 
   /* A screen saver's own Home Assistant readings. The saver's saver.json names
@@ -2048,6 +2122,13 @@ function handleRequest(req, res) {
    * input, picture mode and dynamic range they belong to. Read fresh enough to
    * follow a change made with the remote while the tab is open.
    */
+  if (pathname === '/api/picture/export') {
+    if (req.method !== 'GET') return send(res, 405, JSON.stringify({ ok: false, error: 'GET required' }));
+    return lgSettingsModule.exportPicture(function (r) {
+      send(res, r.ok === false ? 503 : 200, JSON.stringify(r));
+    });
+  }
+
   if (pathname === '/api/picture') {
     return lgSettingsModule.collect('picture', function (r) {
       // available false where the TV offers none: both dashboards then leave the tab out.
