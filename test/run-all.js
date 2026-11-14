@@ -78,13 +78,14 @@ var nextRun = 0;
 var progressTimer = setInterval(function () {
   if (left <= 0) { clearInterval(progressTimer); return; }
   var elapsed = Math.round((Date.now() - startedAt) / 1000);
-  var running = runs.filter(function (r) { return r.started && !r.finished; }).map(function (r) { return r.suite; });
-  if (running.length <= 4) {
-    console.log('[' + elapsed + 's] ' + (runs.length - left) + '/' + runs.length + ' done; running: ' + running.join(', '));
-  } else {
-    console.log('[' + elapsed + 's] ' + (runs.length - left) + '/' + runs.length + ' done (' + running.length + ' running)');
-  }
-}, 10000);
+  // Every suite running is named, with how long it has run: a CI job whose
+  // runner stops answering keeps no log, and the lines its page streamed
+  // before then are the only word of what was running.
+  var running = runs.filter(function (r) { return r.started && !r.finished; }).map(function (r) {
+    return r.suite.replace(/^test-|\.js$/g, '') + (r.shard ? '#' + r.shard : '') + ' ' + Math.round((Date.now() - r.startedAt) / 1000) + 's';
+  });
+  console.log('[' + elapsed + 's] ' + (runs.length - left) + '/' + runs.length + ' done; running: ' + running.join(', '));
+}, 5000);
 if (progressTimer.unref) progressTimer.unref();
 
 function startNext() {
@@ -120,14 +121,19 @@ function startRun(run) {
 
   proc.on('exit', function (code, sig) {
     var exitCode = (code !== null) ? code : (sig ? 128 : 1);
+    // SIGKILL from outside: in CI, the memory cap on the unit tests.
+    if (sig) run.out.signal = sig;
     closeTimer = setTimeout(function () {
       try { proc.kill('SIGKILL'); } catch (e) {}
       finish(exitCode);
     }, 500);
   });
 
-  proc.on('close', function (code) {
-    finish(code !== null ? code : 0);
+  // A suite ended by a signal has no exit code: it failed, as killed by the
+  // memory cap in CI, though 'close' can come before 'exit' says so.
+  proc.on('close', function (code, sig) {
+    if (sig) run.out.signal = sig;
+    finish(code !== null ? code : (sig ? 128 : 0));
   });
 
   var suiteTimeoutMs = (run.suite.indexOf('boot') !== -1 ? Math.max(90, defaultTimeoutSecs) : defaultTimeoutSecs) * 1000;
@@ -150,7 +156,8 @@ function report() {
     process.stdout.write(run.out.stdout);
     if (run.out.stderr) process.stderr.write(run.out.stderr);
     if (run.out.code !== 0) {
-      console.error('FAIL: ' + run.suite + (run.shard ? ' (shard ' + run.shard + ')' : '') + ' exited with code ' + run.out.code);
+      console.error('FAIL: ' + run.suite + (run.shard ? ' (shard ' + run.shard + ')' : '') +
+        (run.out.signal ? ' was killed by ' + run.out.signal : ' exited with code ' + run.out.code));
       failed[run.suite] = true;
     }
   });

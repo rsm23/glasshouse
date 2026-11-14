@@ -256,6 +256,8 @@ var systemctlPath = '';
 var homeKeysFn = function () {};
 /** @type {(hide: (ids: string[]) => void) => void} */
 var handOverFn = function () {};
+/** @type {function(): void} */
+var onDeviceNamesFn = function () {};
 // Told whether the plate's picture details are on, at start and on each change.
 /** @type {function(boolean): void} */
 var pictureDetailsFn = function () {};
@@ -480,6 +482,14 @@ function defaults() {
     // Inputs with nothing plugged in left out of the Inputs row, rather than
     // shown greyed out.
     hideUnused: false,
+    // Discovered DLNA media servers shown alongside inputs; off by default so
+    // speakers and network devices do not clutter the list unless wanted.
+    showMediaServers: false,
+    // Custom names keyed by device id (e.g. 'hdmi2:apple-tv' or 'hdmi1').
+    deviceNames: {},
+    // Transparent tiles on the Glasshouse Input bar: off by default so stepping
+    // through inputs does not repaint translucent tiles over the picture.
+    inputBarTransparent: false,
     // How strongly the wallpaper is darkened behind the text and rows, in
     // percent of the view's own darkening; 0 leaves the picture as it is.
     darkening: 100,
@@ -570,6 +580,9 @@ function normalise(raw) {
   MOTION_KEYS.forEach(function (k) { d[k] = raw[k] !== false; });
   d.darkening = validDarkening(raw.darkening);
   d.hideUnused = raw.hideUnused === true;
+  d.showMediaServers = raw.showMediaServers === true;
+  d.deviceNames = validDeviceNames(raw.deviceNames);
+  d.inputBarTransparent = raw.inputBarTransparent === true;
   // null, saved, is the view's own look; none saved keeps the default.
   if (Object.prototype.hasOwnProperty.call(raw, 'colours')) d.colours = validColours(raw.colours);
   if (typeof raw.hideLgHomeAtStart === 'boolean') d.hideLgHomeAtStart = raw.hideLgHomeAtStart;
@@ -589,6 +602,29 @@ function validColours(v) {
   if (!v || typeof v.text !== 'string' || typeof v.accent !== 'string') return null;
   var text = v.text.toLowerCase(), accent = v.accent.toLowerCase();
   return COLOUR_RE.test(text) && COLOUR_RE.test(accent) ? { text: text, accent: accent } : null;
+}
+
+function validDeviceNames(v, base) {
+  var out = {};
+  if (base && typeof base === 'object') {
+    Object.keys(base).forEach(function (k) { out[k] = base[k]; });
+  }
+  if (!v || typeof v !== 'object' || isArray(v)) return out;
+  Object.keys(v).forEach(function (k) {
+    if (typeof k !== 'string' || !k || k.length > 200) return;
+    var val = v[k];
+    if (val === null || val === '') {
+      delete out[k];
+      return;
+    }
+    if (typeof val !== 'string') return;
+    val = val.replace(/\s+/g, ' ').trim();
+    if (!val) delete out[k];
+    else if (Object.keys(out).length < 32 || Object.prototype.hasOwnProperty.call(out, k)) {
+      out[k] = val.slice(0, 60);
+    }
+  });
+  return out;
 }
 
 function validSnapshot(s) {
@@ -736,6 +772,9 @@ function setLayout(body, cb) {
     slidePanels: typeof body.slidePanels === 'boolean' ? body.slidePanels : c.slidePanels,
     darkening: body.darkening !== undefined ? body.darkening : c.darkening,
     hideUnused: typeof body.hideUnused === 'boolean' ? body.hideUnused : c.hideUnused,
+    showMediaServers: typeof body.showMediaServers === 'boolean' ? body.showMediaServers : c.showMediaServers,
+    deviceNames: body.deviceNames !== undefined ? oneNamePerPort(validDeviceNames(body.deviceNames, c.deviceNames), body.deviceNames) : c.deviceNames,
+    inputBarTransparent: typeof body.inputBarTransparent === 'boolean' ? body.inputBarTransparent : c.inputBarTransparent,
     // null puts the view's own colours back.
     colours: body.colours !== undefined ? body.colours : c.colours
   });
@@ -767,18 +806,102 @@ function setLayout(body, cb) {
     return cb({ ok: false, error: msg('srv.home.saveFailed', 'could not save the layout') });
   }
   if (c.picture !== config.picture) pictureDetailsFn(config.picture);
+  if (JSON.stringify(c.deviceNames) !== JSON.stringify(config.deviceNames)) onDeviceNamesFn();
   if (config.weather === 'internet') setTimeout(internetWeatherTick, 0);
   // A row back in its own order keeps no record of what was opened.
   ROWS.forEach(function (r) { if (config.sort[r] !== 'recent') recent.forget(r); });
   cb({ ok: true, layout: layoutOf(config), layoutVersion: layoutVersion() });
 }
 
+/*
+ * An input's settings follow it whether the TV lists its port's device or
+ * not. A port's tile is hdmiN until a CEC device on it is listed, and
+ * hdmiN:<device> after, and many devices drop off the list when switched off,
+ * so a setting kept under one ID was lost under the other: a hidden input
+ * came back, a moved one went to the end (#1462). Where a port has one tile,
+ * a setting under any ID on that port is that tile's; with several (a console
+ * behind a receiver) each keeps its own. Nothing saved is rewritten: the IDs
+ * are read this way, and a change saves the ones on screen.
+ */
+function hdmiPort(id) {
+  var m = /^(hdmi\d+)(?::|$)/.exec(String(id || ''));
+  return m ? m[1] : null;
+}
+
+// The devices as last read, for the layout handed out without reading them again.
+function knownDevices() {
+  var hit = listCache.dev;
+  return (hit && hit.value) || savedList('dev') || [];
+}
+
+// The tile of each HDMI port that has exactly one.
+function soleTiles(devs) {
+  var count = {}, only = {}, out = {};
+  (devs || []).forEach(function (d) {
+    if (!d || d.appId || d.tuner || !/^hdmi\d+$/.test(String(d.input))) return;
+    count[d.input] = (count[d.input] || 0) + 1;
+    only[d.input] = d.id;
+  });
+  Object.keys(count).forEach(function (p) { if (count[p] === 1) out[p] = only[p]; });
+  return out;
+}
+
+// A list of tile IDs as the tiles on screen now name them.
+function devIdsNow(ids, devs) {
+  devs = devs || knownDevices();
+  var listed = {}, sole = soleTiles(devs), out = [];
+  devs.forEach(function (d) { if (d && d.id) listed[d.id] = true; });
+  (ids || []).forEach(function (id) {
+    var port = listed[id] ? null : hdmiPort(id);
+    var now = port && sole[port] ? sole[port] : id;
+    if (out.indexOf(now) === -1) out.push(now);
+  });
+  return out;
+}
+
+// Custom names, keyed as the tiles on screen now are; a name kept under the tile's own ID wins.
+function devNamesNow(names, devs) {
+  devs = devs || knownDevices();
+  var listed = {}, sole = soleTiles(devs), out = {};
+  devs.forEach(function (d) { if (d && d.id) listed[d.id] = true; });
+  Object.keys(names || {}).forEach(function (id) {
+    var port = listed[id] ? null : hdmiPort(id);
+    var now = port && sole[port] ? sole[port] : id;
+    if (now === id || !Object.prototype.hasOwnProperty.call(names, now)) out[now] = names[id];
+  });
+  return out;
+}
+
+/*
+ * A name set for a port's only tile replaces one kept under the port's other
+ * ID: renamed while its device is listed, it would otherwise show its old
+ * name again once the device dropped off.
+ */
+function oneNamePerPort(names, sent) {
+  var sole = soleTiles(knownDevices());
+  Object.keys(sent || {}).forEach(function (id) {
+    var port = hdmiPort(id);
+    if (!port || sole[port] !== id) return;
+    Object.keys(names).forEach(function (k) {
+      if (k !== id && hdmiPort(k) === port) delete names[k];
+    });
+  });
+  return names;
+}
+
+function withDevIdsNow(lists) {
+  var out = {};
+  Object.keys(lists || {}).forEach(function (k) { out[k] = lists[k]; });
+  if (lists && Array.isArray(lists.dev)) out.dev = devIdsNow(lists.dev);
+  return out;
+}
+
 function layoutOf(c) {
-  return { rows: c.rows, order: c.order, sort: c.sort, hidden: c.hidden, hiddenRows: c.hiddenRows, folder: c.folder, channels: c.channels, hintSeen: c.hintSeen,
+  return { rows: c.rows, order: withDevIdsNow(c.order), sort: c.sort, hidden: withDevIdsNow(c.hidden), hiddenRows: c.hiddenRows, folder: c.folder, channels: c.channels, hintSeen: c.hintSeen,
     excludedRecents: c.excludedRecents,
     searchHintSeen: c.searchHintSeen, picture: c.picture, livePreview: c.livePreview, search: c.search, recommended: c.recommended,
     fade: c.fade, wallDrift: c.wallDrift, wallCrossfade: c.wallCrossfade, smoothScroll: c.smoothScroll, slidePanels: c.slidePanels,
-    darkening: c.darkening, hideUnused: c.hideUnused, showClock: c.showClock, widgets: widgets.forDisplay(c.widgets), widgetPlacement: widgets.placement(c), rowsBottom: c.rowsBottom, view: c.view,
+    darkening: c.darkening, hideUnused: c.hideUnused, showMediaServers: c.showMediaServers, deviceNames: devNamesNow(c.deviceNames), inputBarTransparent: c.inputBarTransparent, showClock: c.showClock, widgets: widgets.forDisplay(c.widgets), widgetPlacement: widgets.placement(c), rowsBottom: c.rowsBottom, view: c.view,
     showLastOn: c.showLastOn, showAppCount: c.showAppCount, showCec: c.showCec, showTvLogos: c.showTvLogos, showPointer: c.showPointer, weather: c.weather, weatherPlace: c.weatherPlace, previewAlways: c.previewAlways, previewInTile: c.previewInTile, previewSize: c.previewSize, previewSound: c.previewSound, wallAnim: c.wallAnim,
     animTheme: c.animTheme, animSky: c.animSky, animLight: c.animLight, animThemes: ANIM_THEMES,
     wallShuffleMinutes: c.wallShuffleMinutes, shuffleMinutes: SHUFFLE_MINUTES, colours: c.colours,
@@ -798,6 +921,7 @@ function layoutOf(c) {
  */
 var savedLists = null;
 var listsRevision = 0;
+var REDRAWN_LISTS = { dev: true, lp: true };
 var listLoading = {};
 
 function listsFile() { return path.join(stateDir, 'home-lists.json'); }
@@ -839,8 +963,13 @@ function cached(key, ttl, load, cb) {
   }
   load(function (value) {
     if (value) {
+      var known = savedList(key) !== null;
       listCache[key] = { at: nowMs(), value: value };
-      saveList(key, value);
+      // The inputs or apps changing after they were first read, as a port's
+      // tile when a CEC device appears on it, has the view draw its tiles
+      // again (#1462). Not the content cards or channels, whose changes would
+      // reload Home under someone browsing it.
+      if (saveList(key, value) && known && REDRAWN_LISTS[key]) listsRevision++;
     }
     cb(value);
   });
@@ -937,13 +1066,121 @@ function pluggedPorts(devs, cb) {
   });
 }
 
+function namedDevices(c, list) {
+  var custom = devNamesNow((c && c.deviceNames) || {}, list);
+  var byPortDefault = {};
+  list.forEach(function (d) {
+    if (d.id && d.port && custom[d.id] && d.name) byPortDefault[d.port + ':' + d.name] = custom[d.id];
+  });
+  return list.map(function (d) {
+    var customName = custom[d.id];
+    var renamed = !!(customName && customName !== d.name);
+    var via = d.via && byPortDefault[d.port + ':' + d.via] ? byPortDefault[d.port + ':' + d.via] : d.via;
+    if (!renamed && via === d.via) return d;
+    var copy = {
+      id: d.id,
+      name: renamed ? customName : d.name,
+      input: d.input,
+      port: d.port,
+      via: via,
+      address: d.address
+    };
+    if (renamed) copy.defaultName = d.name;
+    if (d.unused) copy.unused = true;
+    if (d.uniqueId !== undefined) copy.uniqueId = d.uniqueId;
+    if (d.kind) copy.kind = d.kind;
+    if (d.appId) copy.appId = d.appId;
+    if (d.deviceId) copy.deviceId = d.deviceId;
+    return copy;
+  });
+}
+
+function portName(key, d) {
+  var custom = readConfig().deviceNames;
+  if (!custom || !key) return null;
+  if (custom[key]) return custom[key];
+  var subs = d && isArray(d.subList) ? d.subList.filter(function (s) {
+    return s && s.id === 'SIMPLINK' && typeof s.osdName === 'string' && s.osdName.trim();
+  }) : [];
+  if (subs.length === 1) {
+    var devId = key + ':' + slug(subs[0].osdName.replace(/\s+/g, ' ').trim());
+    if (custom[devId]) return custom[devId];
+  }
+  return null;
+}
+
+function appInfo(id, cb) {
+  luna('com.webos.applicationManager/getAppInfo', { id: id }, function (r) {
+    cb(r && r.returnValue && r.appInfo && r.appInfo.id === id ? r.appInfo : null);
+  });
+}
+
+function firstAppInfo(ids, cb) {
+  var i = 0;
+  (function next() {
+    if (i >= ids.length) return cb(null);
+    appInfo(ids[i++], function (info) {
+      if (info) return cb(info);
+      next();
+    });
+  })();
+}
+
+var SKIP_DMS_MODELS = ['LG TV Plus ContentDirectory service', 'LG ThinQ ContentDirectory service'];
+
+function extraDevices(cb) {
+  luna('com.webos.service.attachedstoragemanager/listDevices', { deviceType: ['usb', 'dms'] }, function (r) {
+    var raw = (r && isArray(r.devices) ? r.devices : []).filter(function (d) {
+      return d && (d.deviceType === 'usb' || d.deviceType === 'dms') && typeof d.deviceId === 'string' && d.deviceId &&
+        SKIP_DMS_MODELS.indexOf(d.modelDescription) === -1;
+    });
+    var needMedia = raw.length > 0;
+    firstAppInfo(needMedia ? ['com.webos.app.mediadiscovery', 'com.webos.app.photovideo'] : [], function (mediaInfo) {
+      var mediaApp = (mediaInfo && mediaInfo.id) || 'com.webos.app.mediadiscovery';
+      var out = raw.map(function (d) {
+        var kind = d.deviceType;
+        var label = String(d.deviceName || d.modelDescription || (kind === 'usb' ? 'USB' : 'Media Server')).replace(/\s+/g, ' ').trim();
+        return {
+          id: kind + ':' + slug(d.deviceId),
+          name: label,
+          input: kind,
+          kind: kind,
+          deviceId: d.deviceId,
+          appId: mediaApp,
+          port: 0,
+          via: null,
+          address: typeof d.ipAddress === 'string' && d.ipAddress ? d.ipAddress : null
+        };
+      });
+      appInfo(AIRPLAY_APP, function (ap) {
+        if (ap) out.push({ id: 'airplay', name: 'AirPlay', input: 'airplay', kind: 'airplay', appId: AIRPLAY_APP, port: 0, via: null, address: null });
+        appInfo('com.webos.app.miracast', function (mc) {
+          if (mc) out.push({ id: 'screenshare', name: String(mc.title || 'Screen Share'), input: 'screenshare', kind: 'screenshare', appId: 'com.webos.app.miracast', port: 0, via: null, address: null });
+          firstAppInfo(['com.webos.app.homeconnect', 'com.webos.app.inputmgr'], function (hub) {
+            if (hub) out.push({ id: 'allinputs', name: 'All Inputs', input: 'allinputs', kind: 'allinputs', appId: hub.id, port: 0, via: null, address: null });
+            cb(out);
+          });
+        });
+      });
+    });
+  });
+}
+
 function devices(cb) {
   cached('dev', LIST_TTL_MS, function (done) {
     luna('com.webos.service.eim/getAllInputStatus', {}, function (r) {
       if (!r || !isArray(r.devices)) return done(null);
-      pluggedPorts(r.devices, function (portsPlugged) { done(listDevices(r.devices, portsPlugged)); });
+      pluggedPorts(r.devices, function (portsPlugged) {
+        var hdmi = listDevices(r.devices, portsPlugged);
+        extraDevices(function (extra) { done(hdmi.concat(extra)); });
+      });
     });
-  }, cb);
+  }, function (list) {
+    if (!list) return cb(null);
+    var c = readConfig();
+    if (!c.showMediaServers) list = list.filter(function (d) { return d.kind !== 'dms'; });
+    cb(namedDevices(c, list));
+  });
 }
 
 function listDevices(devs, portsPlugged) {
@@ -1037,7 +1274,7 @@ function build(c, apps, devs, chans, recs, tv) {
   picked.sort(function (a, b) { return c.channels.indexOf(a.id) - c.channels.indexOf(b.id); });
   var order = {
     app: ordered(c.order.app, appIds),
-    dev: tunerFirst(c.order.dev, ordered(c.order.dev, devIds)),
+    dev: tunerFirst(c.order.dev, ordered(devIdsNow(c.order.dev, devs || []), devIds)),
     ch: picked.map(function (p) { return p.id; }),
     rec: [],
     iptv: (tv || []).map(function (t) { return t.id; })
@@ -1111,7 +1348,13 @@ function lastOpenedFirst(row, ids) {
   var times = recent.of(row);
   var timeOf = function (id) {
     var t = times[id] || 0;
-    if (row === 'dev') t = Math.max(t, times[id.split(':')[0]] || 0);
+    if (row !== 'dev') return t;
+    // An input opened from the TV is stamped as its port, and counts for every
+    // device on it; a port's own tile counts its device's, from before it went.
+    var port = id.split(':')[0];
+    Object.keys(times).forEach(function (k) {
+      if (k === port || (id === port && k.indexOf(port + ':') === 0)) t = Math.max(t, times[k] || 0);
+    });
     return t;
   };
   var sorted = ids.filter(function (id) { return id !== LG_HOME_TILE; })
@@ -1400,15 +1643,16 @@ function now(cb) {
     });
   }
   if (id === LIVE_TV) {
+    var behind = foreground === HOME_APP || foreground === LG_HOME;
     return luna('com.webos.service.utp.boot/getLastChannelId', {}, function (r) {
       var chId = r && typeof r.channelId === 'string' ? r.channelId : null;
       channelList(function (chans) {
         /** @type {any} */
         var hit = null;
         (chans || []).forEach(function (c) { if (c.id === chId) hit = c; });
-        if (!hit) return cb({ kind: 'channel', appId: id, since: lastSource.at, channel: null });
+        if (!hit) return cb({ kind: 'channel', appId: id, since: lastSource.at, behindHome: behind, channel: null });
         luna('com.webos.service.apiadapter/tv/getChannelCurrentProgramInfo', { channelId: hit.id }, function (p) {
-          cb({ kind: 'channel', appId: id, since: lastSource.at, channel: hit, programme: programme(p) });
+          cb({ kind: 'channel', appId: id, since: lastSource.at, behindHome: behind, channel: hit, programme: programme(p) });
         });
       });
     });
@@ -1428,6 +1672,22 @@ function launch(id, params, cb) {
   luna('com.webos.applicationManager/launch', payload, function (r) {
     cb({ ok: !!(r && r.returnValue), error: r && r.returnValue ? undefined : msg('srv.home.launchRefused', 'the TV would not open it') });
   });
+}
+
+/*
+ * A tile drawn before the TV's list of its port changed, as hdmi4 once a CEC
+ * device on it (hdmi4:xbox) is listed, or the other way round: the input on
+ * the same port, and nothing else, until the view draws its tiles again
+ * (#1462). With several devices on the port now, the port alone, with no
+ * device chosen.
+ */
+function samePort(devs, id) {
+  var m = /^(hdmi\d+)(?::|$)/.exec(String(id || ''));
+  if (!m) return null;
+  var onPort = (devs || []).filter(function (d) { return d && d.input === m[1] && !d.appId && d.kind !== 'airplay'; });
+  if (!onPort.length) return null;
+  console.log('home: tile ' + id + ' is no longer listed; opening ' + m[1] + ' instead');
+  return onPort.length === 1 ? onPort[0] : { id: onPort[0].id, input: m[1] };
 }
 
 /*
@@ -1485,7 +1745,10 @@ function open(body, cb) {
       /** @type {any} */
       var hit = null;
       (devs || []).forEach(function (d) { if (d.id === id) hit = d; });
+      if (!hit) hit = samePort(devs, id);
       if (!hit) return cb({ ok: false, error: msg('srv.home.unknownTile', 'that is not on Glasshouse Home') });
+      if (hit.kind === 'airplay') return openAirPlay(opened('dev', hit.id, cb));
+      if (hit.appId) return launch(hit.appId, hit.deviceId ? { requestDevice: hit.deviceId } : null, opened('dev', hit.id, cb));
       var input = { app: names.inputAppId(hit.input), at: nowMs() };
       tileInput = input;
       // LG's picker selects the source behind a receiver through this launch parameter.
@@ -1769,6 +2032,17 @@ function isStandalone() {
 function homeKeyRead() {
   return /^3\./.test(String(webosVersion || ''));
 }
+
+/*
+ * webOS 5 and 6 open LG's full-screen Home when an app closes, where webOS 4
+ * shows the input behind it with LG's ribbon only on Home. The standalone
+ * view does not hold LG's Home's place, so a C1 (webOS 6.5.3) showed LG's
+ * Home after every app (#1454).
+ */
+function lgHomeOpensOnClose() {
+  return /^[56]\./.test(String(webosVersion || ''));
+}
+
 
 // The Home key's target in the key filter, where the TV has one.
 function setHomeKey(id, cb) {
@@ -2442,11 +2716,21 @@ function foregroundChanged(id) {
     return;
   }
   stopBeatWatch();
+  // LG's Home opened by the TV itself, not by one of the ways back to it,
+  // which set escaped: Glasshouse Home is opened over it, as Home would.
+  if (isStandalone() && lgHomeOpensOnClose() && !escaped && powerActive && (id === LG_HOME || id === LG_FULLHOME)) {
+    console.log('home: LG\'s Home opened on its own (from ' + (was || 'nothing') + '); opening Glasshouse Home');
+    return launch(HOME_APP, null, function (r) {
+      if (!r || !r.ok) console.error('home: could not open Glasshouse Home over LG\'s Home');
+    });
+  }
   // sam names nothing in front for a moment between apps.
   if (!id || !escaped) return;
   // webOS 4: LG's ribbon opens over the view, so anything opened from it
   // comes after the view; Glasshouse Home has the Home key again.
   if (isStandalone()) {
+    // webOS 5 and 6: LG's Home itself in front is the trip there, not an app after it.
+    if (lgHomeOpensOnClose() && (id === LG_HOME || id === LG_FULLHOME)) return;
     escaped = false;
     setHomeKey(HOME_APP, function () {});
     return;
@@ -2882,6 +3166,7 @@ function init(opts) {
   homeKeysFn = opts.homeKeys || function () {};
   handOverFn = opts.handOverTileHiding || function () {};
   pictureDetailsFn = opts.pictureDetails || function () {};
+  onDeviceNamesFn = opts.onDeviceNames || function () {};
   setHomeKeyFn = opts.setHomeKey || function (id, cb) { cb({ ok: true, none: true }); };
   readsHomeKeyFn = opts.readsHomeKey || function () { return false; };
   holdMs = opts.holdMs || HOLD_MS;
@@ -3147,6 +3432,7 @@ module.exports = {
   layout: function () { return layoutOf(readConfig()); },
   programme: programme,
   enabled: function () { return readConfig().enabled; },
+  portName: portName,
   refreshApp: refreshApp,
   autoLaunchHeld: autoLaunchHeld,
   setAutoLaunch: setAutoLaunch,

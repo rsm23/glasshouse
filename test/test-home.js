@@ -189,6 +189,8 @@ function luna(uri, p, cb) {
       // As a C2 (webOS 9.2.2) has it: no launch point, visible false.
       r.appInfo = { id: p.id, title: 'AirPlay', icon: 'AirPlay_Icon-77x77.png', mediumLargeIcon: 'AirPlay_Icon-115x115.png',
                     visible: false, folderPath: '/usr/palm/applications/airplay' };
+    } else if (tv.extraInputApps && tv.extraInputApps[p.id]) {
+      r.appInfo = tv.extraInputApps[p.id];
     }
     else if (!tv.oldAppInstalled) r = { returnValue: false, errorText: 'Invalid appId specified' };
   } else if (uri === 'com.palm.webappmanager/killApp') {
@@ -246,6 +248,8 @@ function luna(uri, p, cb) {
     if (tv.windows) r.windows = copy(tv.windows);
   } else if (uri === 'com.webos.service.utp.boot/getLastChannelId') {
     r.channelId = tv.lastChannel;
+  } else if (uri === 'com.webos.service.attachedstoragemanager/listDevices') {
+    if (tv.attachedDevices) r.devices = copy(tv.attachedDevices);
   }
   process.nextTick(function () { cb(r); });
 }
@@ -538,6 +542,84 @@ step('device tiles use LG\'s CEC selection contract, or open the port without a 
       nextCase();
     });
   })();
+});
+
+// An Xbox's tile drawn as the port, before eim listed the console on it (#1462).
+step('a port that gains a CEC device redraws the view, and its old tile still opens the port', function (done) {
+  var now = 1000;
+  start(null, { now: function () { return now; } });
+  tv.devices = [{ id: 'HDMI_4', label: 'XBOX Game Console', hdmiPlugIn: true, subList: [] }];
+  home.catalogue(function (before) {
+    assert.deepEqual(before.devices.map(function (d) { return d.id; }), ['hdmi4']);
+    var version = home.layoutVersion();
+    // The console appears on the port, and the list is read again.
+    tv.devices = [{ id: 'HDMI_4', label: 'XBOX Game Console', hdmiPlugIn: true,
+                    subList: [{ id: 'SIMPLINK', depth: 1, osdName: 'XBOX', uniqueId: 4 }] }];
+    now += 60000;
+    home.catalogue(function (after) {
+      assert.deepEqual(after.devices.map(function (d) { return d.id; }), ['hdmi4:xbox']);
+      assert.notStrictEqual(home.layoutVersion(), version, 'the view is told to draw its tiles again');
+      // The tile still on screen opens the port, with the console chosen.
+      tv.launches = [];
+      home.open({ kind: 'dev', id: 'hdmi4' }, function (r) {
+        assert.ok(r.ok, r.error);
+        assert.deepEqual(tv.launches, [{ id: 'com.webos.app.hdmi4', params: { id: 'uniqueId', value: '4' } }]);
+        // Another port's, or something not a port, is still refused.
+        home.open({ kind: 'dev', id: 'hdmi3' }, function (other) {
+          assert.strictEqual(other.ok, false);
+          home.open({ kind: 'dev', id: 'netflix' }, function (notPort) {
+            assert.strictEqual(notPort.ok, false);
+            done();
+          });
+        });
+      });
+    });
+  });
+});
+
+// A console that drops off the TV's CEC list when off is hdmi4 one moment and
+// hdmi4:xbox the next: its hiding, place and name go with it (#1462).
+step('an input keeps its hiding, place and name whether the TV lists its device or not', function (done) {
+  var now = 1000;
+  var plain = [{ id: 'HDMI_1', label: 'HDMI 1', hdmiPlugIn: true, subList: [] },
+               { id: 'HDMI_4', label: 'XBOX Game Console', hdmiPlugIn: true, subList: [] }];
+  var listed = [{ id: 'HDMI_1', label: 'HDMI 1', hdmiPlugIn: true, subList: [] },
+                { id: 'HDMI_4', label: 'XBOX Game Console', hdmiPlugIn: true,
+                  subList: [{ id: 'SIMPLINK', depth: 1, osdName: 'XBOX', uniqueId: 4 }] }];
+  // Saved while the console was not listed.
+  start({ order: { app: [], dev: ['hdmi4', 'hdmi1'], ch: [] }, hidden: { app: [], dev: ['hdmi4'], ch: [] },
+          deviceNames: { hdmi4: 'Games' } }, { now: function () { return now; } });
+  tv.devices = listed;
+  home.catalogue(function (c) {
+    assert.deepEqual(c.order.dev, ['hdmi4:xbox', 'hdmi1'], 'it keeps its place');
+    var xbox = c.devices.filter(function (d) { return d.id === 'hdmi4:xbox'; })[0];
+    assert.strictEqual(xbox.name, 'Games', 'and its name');
+    var layout = home.layout();
+    assert.deepEqual(layout.hidden.dev, ['hdmi4:xbox'], 'and stays hidden');
+    // Renamed while listed: the new name, not the old, once it drops off again.
+    home.setLayout({ deviceNames: { 'hdmi4:xbox': 'Xbox One' } }, function (saved) {
+      assert.ok(saved.ok, saved.error);
+      assert.deepEqual(home.layout().deviceNames, { 'hdmi4:xbox': 'Xbox One' }, 'the port\'s old name is replaced');
+    assert.deepEqual(layout.order.dev, ['hdmi4:xbox', 'hdmi1']);
+    // Off the list again, the port's tile has them back.
+    tv.devices = plain;
+    now += 60000;
+    home.catalogue(function (back) {
+      assert.deepEqual(back.order.dev, ['hdmi4', 'hdmi1']);
+      assert.deepEqual(home.layout().hidden.dev, ['hdmi4']);
+      assert.strictEqual(back.devices.filter(function (d) { return d.id === 'hdmi4'; })[0].name, 'Xbox One', 'with its new name');
+      // With two devices on the port, each keeps only its own.
+      tv.devices = [{ id: 'HDMI_4', label: 'AV', hdmiPlugIn: true, subList: [
+        { id: 'SIMPLINK', depth: 1, osdName: 'Receiver', uniqueId: 5 },
+        { id: 'SIMPLINK', depth: 2, osdName: 'XBOX', uniqueId: 4 }] }];
+      now += 60000;
+      home.catalogue(function () {
+        assert.deepEqual(home.layout().hidden.dev, ['hdmi4'], 'neither device takes the port\'s hiding');
+        done();
+      });
+    });
+    });
+  });
 });
 
 step('opening an unstarred Internet TV channel accepts the lineup and refuses an unknown channel', function (done) {
@@ -1568,6 +1650,57 @@ step('on webOS 4, a Home press the view does not answer closes it and opens it a
       assert.deepEqual(injected, [], 'LG\'s ribbon not opened yet');
       assert.strictEqual(homeKey, OLD_APP, 'Home still opens Glasshouse Home');
       home.disable(function () { done(); });
+    });
+  });
+});
+
+// A C1 (webOS 6.5.3) showed LG's Home after every app closed (#1454).
+step('on webOS 5 and 6, LG\'s Home opened by the TV is covered by Glasshouse Home, and one asked for is left', function (done) {
+  var homeKey = '';
+  start(null, {
+    webosVersion: '6.5.3',
+    allowExperimental: function () { return true; },
+    installApp: function (action, cb) { tv.oldAppInstalled = true; cb({ ok: true }); },
+    setHomeKey: function (id, cb) { homeKey = id; cb({ ok: true }); },
+    injectKey: function (code, cb) { if (cb) cb(true); }
+  });
+  home.enable(function (r) {
+    assert.ok(r.ok, r.error);
+    foreground('netflix');
+    tv.launched = [];
+    // The app closes, and the TV opens LG's Home.
+    foreground(LG_HOME);
+    assert.deepEqual(tv.launched, [OLD_APP], 'Glasshouse Home opened over it');
+    foreground(OLD_APP);
+    // The LG Home tile: LG's Home asked for, and left.
+    home.open({ kind: 'lg' }, function () {
+      tv.launched = [];
+      foreground(LG_HOME);
+      assert.deepEqual(tv.launched, [], 'not covered when asked for');
+      assert.strictEqual(homeKey, '', 'and the Home key is LG\'s while it is open');
+      // An app opened from it: the Home key is Glasshouse Home's again, and
+      // LG's Home opened when that app closes is covered once more.
+      foreground('netflix');
+      assert.strictEqual(homeKey, OLD_APP);
+      foreground(LG_HOME);
+      assert.deepEqual(tv.launched, [OLD_APP]);
+      home.disable(function () {
+        // webOS 4 shows LG's ribbon over the input: nothing to cover.
+        start(null, {
+          webosVersion: '4.4.3',
+          allowExperimental: function () { return true; },
+          installApp: function (action, cb) { tv.oldAppInstalled = true; cb({ ok: true }); },
+          setHomeKey: function (id, cb) { cb({ ok: true }); }
+        });
+        home.enable(function (r2) {
+          assert.ok(r2.ok, r2.error);
+          foreground('netflix');
+          tv.launched = [];
+          foreground(LG_HOME);
+          assert.deepEqual(tv.launched, [], 'webOS 4 left as it was');
+          home.disable(function () { done(); });
+        });
+      });
     });
   });
 });
@@ -3202,6 +3335,102 @@ step('an app opened from the view has time to start before the hidden view count
             wait(45000, function () {
               assert.ok(tv.launched.length > 0, 'past the grace, a view that stays silent is opened again');
               home.disable(function () { done(); });
+            });
+          });
+        });
+      });
+    });
+  });
+});
+
+step('custom HDMI input names apply to catalogue, now and portName, and clear on empty string', function (done) {
+  var notified = 0;
+  start(null, { onDeviceNames: function () { notified++; } });
+  tv.devices = [
+    { id: 'HDMI_1', label: 'HDMI 1', connected: true, hdmiPlugIn: false },
+    { id: 'HDMI_2', label: 'STEREO 70s', connected: true, hdmiPlugIn: true, lastUniqueId: 8, subList: [
+      { id: 'SIMPLINK', depth: 1, physicalAddress: 8192, uniqueId: 5, osdName: 'STEREO 70s' },
+      { id: 'SIMPLINK', depth: 2, physicalAddress: 9216, uniqueId: 8, osdName: 'PlayStation 5' }
+    ] },
+    { id: 'HDMI_3', label: 'Apple TV', connected: true, hdmiPlugIn: true, subList: [
+      { id: 'SIMPLINK', depth: 1, uniqueId: 4, osdName: 'Apple TV' }
+    ] }
+  ];
+  foreground('com.webos.app.hdmi2');
+  home.setLayout({ deviceNames: { 'hdmi2:stereo-70s': 'AVR', 'hdmi2:playstation-5': 'Living Room PS5', 'hdmi3:apple-tv': 'Stream Box' } }, function (r) {
+    assert.ok(r.ok, r.error);
+    assert.strictEqual(notified, 1, 'notified on change');
+    assert.deepEqual(r.layout.deviceNames, { 'hdmi2:stereo-70s': 'AVR', 'hdmi2:playstation-5': 'Living Room PS5', 'hdmi3:apple-tv': 'Stream Box' });
+    assert.strictEqual(home.portName('hdmi3', tv.devices[2]), 'Stream Box', 'single SIMPLINK device renames the port');
+    assert.strictEqual(home.portName('hdmi2', tv.devices[1]), null, 'multi-device port keeps its own name');
+    home.catalogue(function (c) {
+      var byId = {};
+      c.devices.forEach(function (d) { byId[d.id] = d; });
+      assert.strictEqual(byId['hdmi2:playstation-5'].name, 'Living Room PS5');
+      assert.strictEqual(byId['hdmi2:playstation-5'].defaultName, 'PlayStation 5');
+      assert.strictEqual(byId['hdmi2:playstation-5'].via, 'AVR', 'parent receiver rename carries into via');
+      home.now(function (n) {
+        assert.strictEqual(n.title, 'Living Room PS5');
+        assert.strictEqual(n.via, 'AVR');
+        home.setLayout({ deviceNames: { 'hdmi2:playstation-5': '' } }, function (r2) {
+          assert.ok(r2.ok);
+          assert.strictEqual(notified, 2);
+          assert.strictEqual(r2.layout.deviceNames['hdmi2:playstation-5'], undefined, 'empty string removes override');
+          home.catalogue(function (c2) {
+            var ps5 = c2.devices.filter(function (d) { return d.id === 'hdmi2:playstation-5'; })[0];
+            assert.strictEqual(ps5.name, 'PlayStation 5');
+            assert.strictEqual(ps5.defaultName, undefined);
+            done();
+          });
+        });
+      });
+    });
+  });
+});
+
+step('media servers, USB drives, AirPlay, Screen Share and All Inputs appear in inputs, rename and open', function (done) {
+  start(null);
+  tv.airplay = true;
+  tv.extraInputApps = {
+    'com.webos.app.photovideo': { id: 'com.webos.app.photovideo', title: 'Photo & Video' },
+    'com.webos.app.miracast': { id: 'com.webos.app.miracast', title: 'Screen Share' },
+    'com.webos.app.inputmgr': { id: 'com.webos.app.inputmgr', title: 'Input Hub' }
+  };
+  tv.attachedDevices = [
+    { deviceId: 'RINCON_MS', deviceName: 'Sonos Media Server', modelDescription: 'Sonos Media Server', ipAddress: '192.168.1.129', deviceType: 'dms' },
+    { deviceId: 'LG_SKIP', deviceName: 'Phone', modelDescription: 'LG ThinQ ContentDirectory service', deviceType: 'dms' },
+    { deviceId: 'USB1', deviceName: 'SanDisk USB', deviceType: 'usb' }
+  ];
+  home.setLayout({ deviceNames: { 'dms:rincon-ms': 'Sonos Era 300' } }, function (lr) {
+    assert.ok(lr.ok);
+    home.catalogue(function (c0) {
+      var byId0 = {};
+      c0.devices.forEach(function (d) { byId0[d.id] = d; });
+      assert.strictEqual(byId0['dms:rincon-ms'], undefined, 'media servers are hidden by default');
+      assert.strictEqual(byId0['usb:usb1'].kind, 'usb');
+      assert.strictEqual(byId0['airplay'].kind, 'airplay');
+      assert.strictEqual(byId0['screenshare'].appId, 'com.webos.app.miracast');
+      assert.strictEqual(byId0['allinputs'].appId, 'com.webos.app.inputmgr');
+      home.setLayout({ showMediaServers: true }, function (lr2) {
+        assert.ok(lr2.ok);
+        home.catalogue(function (c) {
+          var byId = {};
+          c.devices.forEach(function (d) { byId[d.id] = d; });
+          assert.strictEqual(byId['dms:lg-skip'], undefined, 'LG ThinQ DMS is filtered out');
+          assert.strictEqual(byId['dms:rincon-ms'].name, 'Sonos Era 300');
+          assert.strictEqual(byId['dms:rincon-ms'].defaultName, 'Sonos Media Server');
+          assert.strictEqual(byId['dms:rincon-ms'].appId, 'com.webos.app.photovideo');
+          home.open({ kind: 'dev', id: 'dms:rincon-ms' }, function (r1) {
+            assert.ok(r1.ok);
+            assert.deepEqual(tv.launches.pop(), { id: 'com.webos.app.photovideo', params: { requestDevice: 'RINCON_MS' } });
+            home.open({ kind: 'dev', id: 'airplay' }, function (r2) {
+              assert.ok(r2.ok);
+              assert.deepEqual(tv.order.slice(-1), ['airplay page']);
+              home.open({ kind: 'dev', id: 'allinputs' }, function (r3) {
+                assert.ok(r3.ok);
+                assert.deepEqual(tv.launches.pop(), { id: 'com.webos.app.inputmgr' });
+                done();
+              });
             });
           });
         });

@@ -1,6 +1,7 @@
 // The Home tab: Glasshouse Home, a home screen of Glasshouse's own in place of LG's.
 
 let homeStatus = null;
+let homeLauncherActive = false;
 let homeCat = null;      // what the TV's Home lists: apps, devices, picked channels, order
 let homeLayout = null;
 let homeChannels = null; // the TV's whole channel list, for picking
@@ -44,7 +45,9 @@ async function homePost(path, body) {
 // The tab, as Game's, only where the server offers Glasshouse Home.
 function setHomeAvailable(st) {
   homeAvailable = st.available !== false;
+  homeLauncherActive = !!(st.enabled || (st.bar && st.bar.enabled));
   if (q('tab-btn-home')) q('tab-btn-home').hidden = !homeAvailable;
+  if (typeof renderInputs === 'function') renderInputs();
 }
 
 async function loadHomeAvailable() {
@@ -65,6 +68,7 @@ async function loadHome(afterSave) {
   setHomeAvailable(homeStatus);
   if (!homeAvailable && activeTab === 'home') return showTab('control');
   renderHome();
+  if (typeof renderInputs === 'function') renderInputs();
 }
 
 function homeWritable() { return !!(!homeSaving && homeStatus && (homeStatus.supported.ok || homeStatus.enabled || homeStatus.restorePending) && homeStatus.writable !== false); }
@@ -109,15 +113,116 @@ function renderHomeCustom(autoVal) {
     renderSystemTiles(lg);
   }
   if (layout && (!lg || inPlace)) layout.hidden = true;
-  if (box) box.hidden = !(glasshouseOn || autoVal !== undefined || (layout && !layout.hidden) || (tiles && !tiles.hidden));
+  const more = q('home-more');
+  if (box) box.hidden = !(glasshouseOn || (more && !more.hidden) || autoVal !== undefined || (layout && !layout.hidden) || (tiles && !tiles.hidden));
+}
+
+function homePreviewTiles(count) {
+  if (!homeCat || !homeCat.apps || !homeCat.order || !homeCat.order.app) return [];
+  const hidden = new Set((homeLayout && homeLayout.hidden && homeLayout.hidden.app) || []);
+  const folder = new Set((homeLayout && homeLayout.folder) || []);
+  const byId = new Map(homeCat.apps.map(a => [a.id, a]));
+  const out = [];
+  for (const id of homeCat.order.app) {
+    if (id === 'lg-home' || hidden.has(id) || folder.has(id)) continue;
+    const app = byId.get(id);
+    if (app) out.push(app);
+    if (out.length >= count) break;
+  }
+  return out;
+}
+
+function renderLauncherPreview(kind, st) {
+  const clock = st && st.clockHour12 ? '9:40' : '21:40';
+  if (kind === 'lg') {
+    return `<span class="hm-s hm-s-lg">
+      <span class="hm-lg-top"><i></i><i></i><i></i></span>
+      <span class="hm-lg-hero"><span></span><span></span></span>
+      <span class="hm-lg-cards"><i></i><i></i><i></i><i></i></span>
+      <span class="hm-lg-apps"><i class="a1"></i><i class="a2"></i><i class="a3"></i><i class="a4"></i><i class="a5"></i><i class="a6"></i></span>
+    </span>`;
+  }
+  if (kind === 'gh') {
+    const presets = (st && st.colourPresets) || [];
+    const c = (homeLayout && homeLayout.colours) || homeOwnLook(presets) || { text: '#ece7df', accent: '#e9ad55' };
+    const alt = !!(homeLayout && homeLayout.view === 'alternative');
+    const bottom = !!(homeLayout && homeLayout.rowsBottom);
+    const preview = !!(homeLayout && homeLayout.livePreview);
+    const showClock = !homeLayout || homeLayout.showClock !== false;
+    const apps = homePreviewTiles(4);
+    const tiles = [0, 1, 2, 3].map(i => {
+      const app = apps[i];
+      const cls = `hm-gh-tile${i === 0 ? ' focus' : ''}`;
+      return app && app.icon
+        ? `<span class="${cls}"><img src="${esc(api(app.icon))}" alt=""></span>`
+        : `<span class="${cls}"><i class="hm-gh-glyph"></i></span>`;
+    }).join('');
+    const inputs = [0, 1, 2].map(() => `<span class="hm-gh-tile inp"><i></i></span>`).join('');
+    return `<span class="hm-s hm-s-gh${alt ? ' alt' : ''}${bottom ? ' bottom' : ''}" style="--look-text:${c.text};--look-accent:${c.accent}">
+      <span class="hm-gh-head">
+        ${showClock ? `<span class="hm-gh-clock">${clock}</span>` : '<span></span>'}
+        ${preview ? `<span class="hm-gh-pip"><i></i></span>` : ''}
+      </span>
+      <span class="hm-gh-rows">
+        <span class="hm-gh-lbl">${esc(t('home.row.apps', 'Apps'))}</span>
+        <span class="hm-gh-row">${tiles}</span>
+        <span class="hm-gh-lbl">${esc(t('home.row.inputs', 'Inputs'))}</span>
+        <span class="hm-gh-row">${inputs}</span>
+      </span>
+    </span>`;
+  }
+  if (kind === 'minimal') {
+    return `<span class="hm-s hm-s-minimal">
+      <span class="hm-min-clock">${clock}</span>
+      <span class="hm-min-tabs"><span class="on">${esc(t('home.row.apps', 'Apps'))}</span><span>${esc(t('home.row.inputs', 'Inputs'))}</span></span>
+      <span class="hm-min-list"><i class="on"></i><i></i><i></i><i></i></span>
+    </span>`;
+  }
+  if (kind === 'bar') {
+    const apps = homePreviewTiles(4);
+    const tiles = [0, 1, 2, 3].map(i => {
+      const app = apps[i];
+      const cls = `hm-bar-tile${i === 0 ? ' focus' : ''}`;
+      return app && app.icon
+        ? `<span class="${cls}"><img src="${esc(api(app.icon))}" alt=""></span>`
+        : `<span class="${cls}"><i></i></span>`;
+    }).join('');
+    return `<span class="hm-s hm-s-bar">
+      <span class="hm-bar-scene"></span>
+      <span class="hm-bar-shade"></span>
+      <span class="hm-bar-clock">${clock}</span>
+      <span class="hm-bar-dock">
+        ${tiles}
+        <span class="hm-bar-gap"></span>
+        <span class="hm-bar-tile inp now"><i></i></span>
+      </span>
+    </span>`;
+  }
+  const own = homeLaunchersKept().find(l => l.id === 'own');
+  let label = '&lt;/&gt;';
+  if (own) {
+    if (own.kind === 'web' && own.address) {
+      try { label = esc(new URL(own.address).host); } catch (e) { label = esc(own.address); }
+    } else {
+      label = esc(own.title || 'Custom');
+    }
+  }
+  return `<span class="hm-s hm-s-custom${own ? ' has' : ''}">
+    <span class="hm-cus-win">
+      <span class="hm-cus-bar"><i></i><i></i><i></i></span>
+      <span class="hm-cus-body">
+        <span class="hm-cus-tag">${label}</span>
+        <span class="hm-cus-blocks"><i></i><i></i><i></i></span>
+      </span>
+    </span>
+  </span>`;
 }
 
 function renderHome() {
   const st = homeStatus;
-  const state = q('home-state');
   const desc = q('home-state-desc');
   const btn = q('home-switch');
-  if (!st || !state) return;
+  if (!st || !desc) return;
   // A TV without Glasshouse Home (a B8) has the tab for LG's Home's options alone.
   const glasshouse = st.supported.ok || st.enabled || st.restorePending;
   const hero = q('home-hero');
@@ -126,37 +231,37 @@ function renderHome() {
   const restartNote = q('home-restart-note');
   if (restartNote) restartNote.hidden = !st.supported.restartsApps;
   if (st.restorePending) {
-    state.textContent = t('home.restorePending', 'LG Home restoration is incomplete');
     desc.textContent = t('home.restoreRetry', 'Retry restoring LG Home before switching Glasshouse Home on again.');
   } else if (!st.supported.ok) {
-    state.textContent = t('home.unavailable', 'Not available on this TV');
     desc.textContent = st.supported.reason || '';
   } else if (homeLauncherOn()) {
-    state.textContent = t('home.launcher.isOn', '{title} is the TV’s Home', { title: homeLauncherChosen().title });
     const title = homeLauncherChosen().title;
     desc.textContent = st.lgHomeOpen
       ? t('home.launcher.isOnLgOpenTitle', 'LG’s Home is open for now. {title} comes back when something else is opened, or Home is pressed.', { title })
       : t('home.launcher.isOnDescTitle', '{title} opens in LG’s Home’s place: with the Home and Back buttons, and when the TV wakes on Home.', { title });
+  } else if (homeBarOn()) {
+    desc.textContent = t('home.bar.isOnDesc', 'The Home button opens a row of your apps and inputs over the picture; Back or Home closes it. LG’s Home stays in its place, and its tile is at the end of the apps.');
   } else if (st.enabled) {
-    state.textContent = t('home.isOn', 'Glasshouse Home is the TV’s Home');
     desc.textContent = st.lgHomeOpen
       ? t('home.isOnLgOpen', 'LG’s Home is open for now. Glasshouse Home comes back when something else is opened, or Home is pressed.')
       : st.active
         ? t('home.isOnDesc', 'It opens in LG’s Home’s place: with the Home and Back buttons, and when the TV wakes on Home.')
         : t('home.isOnPending', 'Switched on, but LG’s Home is still in its place. Switching off and on again tries once more.');
   } else {
-    state.textContent = t('home.isOff', 'LG’s Home is the TV’s Home');
-    desc.textContent = t('home.isOffDesc', 'Nothing of LG’s is changed: Glasshouse Home is laid over LG’s Home while on, and switching off takes it away.');
+    desc.textContent = '';
   }
-  const dot = q('home-dot');
-  // Orange only when something needs attention: switched on but not in LG's
-  // Home's place, or a switch-off left unfinished. LG's Home opened on purpose
-  // (its tile, or holding Home) leaves Glasshouse Home the TV's Home.
-  if (dot) dot.className = 'ps-dot' + (st.restorePending ? ' warn' : st.enabled ? (st.active || st.lgHomeOpen ? ' good' : ' warn') : '');
+  desc.hidden = !desc.textContent;
+  desc.className = 'pv-sub' + ((st.restorePending || (st.enabled && !st.active && !st.lgHomeOpen)) ? ' warn' : '');
+  const exp = q('home-exp');
+  if (exp) exp.hidden = !st.supported.ok || !(st.enabled || homeLauncherOpen);
+  const notes = q('home-notes');
+  if (notes) notes.hidden = desc.hidden && (!restartNote || restartNote.hidden) && (!exp || exp.hidden);
   const more = q('home-more');
   if (more) {
-    more.hidden = !st.supported.ok || !st.enabled;
-    more.classList.toggle('for-launcher', homeLauncherOn());
+    // Glasshouse Bar shows the same Apps and Inputs rows as a launcher does.
+    more.hidden = !st.supported.ok || !(st.enabled || homeBarOn());
+    more.classList.toggle('for-launcher', homeLauncherOn() || homeBarOn());
+    more.classList.toggle('for-bar', homeBarOn());
   }
   renderHomeLauncher();
   const autoRow = q('home-autolaunch-row');
@@ -279,36 +384,56 @@ function renderHome() {
     hide.disabled = !homeWritable();
   }
   /*
-   * The choice of launcher: the one in use marked, and one whose press waits
-   * for a second marked as waiting. Each button keeps its name.
+   * The choice of launcher: each as a 16:9 miniature TV screen with its name
+   * and a short line beneath. The active one and a card awaiting confirmation
+   * carry a badge on the screen itself so the launcher's name stays visible.
    */
   const lgBtn = q('home-mode-lg');
   const chosenId = homeLauncherOn() ? st.launchers.chosen : null;
   const again = t('home.pressAgain', 'Press again to confirm');
-  const choice = (el, name, on, armed, hidden, disabled) => {
+  const inUse = t('ss.inUse', 'In use');
+  const ownKept = homeLaunchersKept().find(l => l.id === 'own');
+  let customSub = t('home.customShort', 'Your own web app or page');
+  if (ownKept) {
+    if (ownKept.kind === 'web' && ownKept.address) {
+      try { customSub = new URL(ownKept.address).host; } catch (e) { customSub = ownKept.address; }
+    } else {
+      customSub = ownKept.title || customSub;
+    }
+  }
+  const choice = (el, kind, name, sub, on, armed, hidden, disabled) => {
     if (!el) return;
     el.hidden = hidden;
     el.disabled = disabled;
-    el.className = on ? 'on' : armed ? 'warn' : '';
-    el.textContent = armed ? again : name;
+    el.className = 'hm-card' + (on ? ' on' : armed ? ' warn' : '');
+    const badge = armed ? again : on ? inUse : '';
+    el.innerHTML = `<span class="hm-screen">
+        ${renderLauncherPreview(kind, st)}
+        <span class="hm-badge"${badge ? '' : ' hidden'}>${esc(badge)}</span>
+      </span>
+      <span class="hm-meta">
+        <span class="hm-name">${esc(name)}</span>
+        <span class="hm-sub">${esc(sub)}</span>
+      </span>`;
   };
   if (btn) {
     const wantOn = !(st.enabled || st.restorePending);
     const armed = homeArmed === (wantOn ? 'on' : 'off');
     if (st.restorePending) {
       if (lgBtn) lgBtn.hidden = true;
-      btn.disabled = !homeWritable();
-      btn.className = armed ? 'warn' : '';
-      btn.textContent = armed ? again : t('home.retryRestore', 'Retry restoring LG Home');
+      choice(btn, 'gh', t('home.retryRestore', 'Retry restoring LG Home'), t('home.restorePending', 'LG Home restoration is incomplete'), false, armed, false, !homeWritable());
     } else {
-      choice(lgBtn, t('home.lgHome', 'LG Home'), !st.enabled, st.enabled && armed, false, !homeWritable());
-      choice(btn, t('home.title', 'Glasshouse Home'), st.enabled && !chosenId, !st.enabled && armed, false, !homeWritable());
+      choice(lgBtn, 'lg', t('home.lgHome', 'LG Home'), t('home.lgHomeShort', 'LG\u2019s built-in home screen'), !st.enabled && !homeBarOn(), (st.enabled || homeBarOn()) && (armed || homeArmed === 'bar:off'), false, !homeWritable());
+      choice(btn, 'gh', t('home.title', 'Glasshouse Home'), t('home.ghShort', 'Clock, rows, wallpapers & preview'), st.enabled && !chosenId, !st.enabled && armed, false, !homeWritable());
     }
   }
   const unavailable = !!st.restorePending || !st.supported.ok;
-  choice(q('home-mode-minimal'), t('home.minimalName', 'Glasshouse Minimal'), chosenId === 'minimal', homeArmed === 'use:minimal',
+  choice(q('home-mode-minimal'), 'minimal', t('home.minimalName', 'Glasshouse Minimal'), t('home.minimalShort', 'Plain text lists on black'), chosenId === 'minimal', homeArmed === 'use:minimal',
     unavailable || !homeLaunchersAll().some(l => l.id === 'minimal'), !homeWritable() || homeLauncherBusy);
-  choice(q('home-mode-launcher'), t('home.custom', 'Custom'), !!chosenId && chosenId !== 'minimal', homeArmed === 'use:own',
+  // Offered where the input bar is: both are overlays over the picture.
+  choice(q('home-mode-bar'), 'bar', t('home.bar.name', 'Glasshouse Bar'), t('home.bar.short', 'Bottom bar over the picture'), homeBarOn(), homeArmed === 'bar:on',
+    !st.bar || !st.bar.offered || !!st.restorePending, !homeWritable() || homeLauncherBusy);
+  choice(q('home-mode-launcher'), 'custom', t('home.custom', 'Custom'), customSub, !!chosenId && chosenId !== 'minimal', homeArmed === 'use:own',
     unavailable, !homeWritable() || homeLauncherBusy);
   const hist = q('home-history-note');
   if (hist) hist.hidden = st.history;
@@ -430,13 +555,9 @@ function homeItem(kind, id) {
     const showLogos = !homeLayout || homeLayout.showTvLogos !== false;
     return { title: tv.name, icon: showLogos ? tv.logo : '', sub: tv.missing ? t('home.tv.gone', 'Not in the playlist any more') : tv.group };
   }
-  const list = kind === 'app' ? homeCat.apps : kind === 'dev' ? homeCat.devices : homeCat.channels;
+  const list = kind === 'app' ? homeCat.apps : homeCat.channels;
   const it = list.find(x => x.id === id);
   if (!it) return null;
-  // The TV's own tuner: no HDMI port, as its tile on Glasshouse Home says.
-  if (kind === 'dev' && it.tuner) return { title: it.name, sub: t('ctl.liveTv', 'Live TV') };
-  if (kind === 'dev' && it.unused) return { title: it.name, sub: t('home.dev.unused', 'Nothing connected'), unused: true };
-  if (kind === 'dev') return { title: it.name, sub: it.via ? t('home.dev.through', 'HDMI {port}, through {via}', { port: it.port, via: it.via }) : t('home.dev.port', 'HDMI {port}', { port: it.port }) };
   if (kind === 'ch') return { title: it.number + ' ' + it.name };
   return { title: it.title, icon: it.icon };
 }
@@ -464,6 +585,10 @@ function renderHomeRows() {
       <div class="prot-table">${homeRecRow(usable)}</div>
     </details>`;
     }
+    // Inputs are configured on the Inputs tab; only row order and visibility stay here.
+    if (kind === 'dev') {
+      return `<div class="home-row" data-kind="dev"><div class="home-row-head"><span class="prot-title">${esc(HOME_ROWS.dev())}</span>${rowMove}</div></div>`;
+    }
     const order = homeCat.order[kind] || [];
     // A Last opened row is in the order the server sends; moving a tile means choosing Your order first.
     const recent = homeSort(kind) === 'recent';
@@ -475,14 +600,11 @@ function renderHomeRows() {
       if (id === 'lg-home' && homeLauncherOn()) return '';
       const hidden = kind !== 'ch' && homeLayout.hidden[kind].includes(id);
       const folded = kind === 'app' && (homeLayout.folder || []).includes(id);
-      // Hidden or not, an input with nothing plugged in is left out by the row's switch.
-      const leftOut = kind === 'dev' && it.unused && homeLayout.hideUnused === true;
       const icon = it.icon ? `<img class="rk-ico" src="${esc(api(it.icon))}" alt="">` : '';
-      return `<div class="prot-row home-tile${hidden || folded || leftOut ? ' home-hidden' : ''}">
+      return `<div class="prot-row home-tile${hidden || folded ? ' home-hidden' : ''}">
         <div class="prot-main"><div class="prot-title">${icon}<span translate="no">${esc(it.title)}</span></div>
           ${it.sub ? `<div class="prot-desc">${esc(it.sub)}</div>` : ''}</div>
         <div class="prot-status">
-          ${leftOut ? `<span class="pill idle">${esc(t('home.leftOut', 'Left out'))}</span>` : ''}
           <button type="button" class="pill idle home-move" ${movable && i > 0 ? '' : 'disabled'} onclick="homeMoveTile('${kind}', ${i}, -1)" aria-label="${esc(t('home.earlier', 'Earlier'))}">↑</button>
           <button type="button" class="pill idle home-move" ${movable && i < order.length - 1 ? '' : 'disabled'} onclick="homeMoveTile('${kind}', ${i}, 1)" aria-label="${esc(t('home.later', 'Later'))}">↓</button>
           ${kind === 'app' ? homePlaceSelect(id, hidden, folded, usable) :
@@ -495,7 +617,7 @@ function renderHomeRows() {
     return `<details class="home-row" data-kind="${kind}"${open.includes(kind) ? ' open' : ''}>
       <summary><span class="prot-title">${esc(HOME_ROWS[kind]())}</span>
         ${rowMove}</summary>
-      <div class="prot-table">${homeSortRow(kind, usable)}${kind === 'dev' ? homeUnusedRow(usable) : ''}${tiles || `<div class="sub">${esc(kind === 'ch' ? t('home.ch.empty', 'No channels yet. Add them below.') : kind === 'iptv' ? t('home.tv.rowEmpty', 'No channels yet. Add them in Internet TV below, or from the row on the TV.') : t('home.rowEmpty', 'Nothing to show in this row yet.'))}</div>`}</div>
+      <div class="prot-table">${homeSortRow(kind, usable)}${tiles || `<div class="sub">${esc(kind === 'ch' ? t('home.ch.empty', 'No channels yet. Add them below.') : kind === 'iptv' ? t('home.tv.rowEmpty', 'No channels yet. Add them in Internet TV below, or from the row on the TV.') : t('home.rowEmpty', 'Nothing to show in this row yet.'))}</div>`}</div>
       ${kind === 'ch' ? homeChannelPicker() : ''}
     </details>`;
   }).join('');
@@ -522,18 +644,6 @@ function homeRecRow(usable) {
 
 function homeRecommended() {
   homeSaveLayout({ recommended: homeLayout.recommended !== true });
-}
-
-// The Inputs row's one choice of what it shows.
-function homeUnusedRow(usable) {
-  const on = homeLayout.hideUnused === true;
-  // An On and Off pill, as the tab's other switches are.
-  return `<div class="prot-row">
-    <div class="prot-main"><div class="prot-title">${esc(t('home.hideUnused', 'Hide inputs with nothing connected'))}</div>
-      <div class="prot-desc">${esc(t('home.hideUnusedDesc', 'Leaves inputs with nothing plugged in out of the Inputs row, instead of showing them greyed out. They still show while arranging.'))}</div></div>
-    <div class="prot-status">${renderToggle({ id: 'home-hide-unused', cls: on ? 'good' : 'idle', label: on ? t('common.on', 'On') : t('common.off', 'Off'),
-      on, disabled: !usable, onclick: 'homeHideUnused()' })}</div>
-  </div>`;
 }
 
 function homeSort(kind) { return homeLayout.sort && homeLayout.sort[kind] === 'recent' ? 'recent' : 'custom'; }
@@ -663,8 +773,35 @@ function homeSetPlace(id, place) {
 
 function homeResetLayout() { homeSaveLayout({ reset: true }); }
 
+function homeBarOn() { return !!(homeStatus && homeStatus.bar && homeStatus.bar.enabled); }
+
+/*
+ * Glasshouse Bar, chosen or put back to LG's Home: a second press within five
+ * seconds acts, as the other choices.
+ */
+async function homeChooseBar(on) {
+  if (!homeStatus || !homeWritable() || homeLauncherBusy) return;
+  if (homeBarOn() === on) return;
+  const want = 'bar:' + (on ? 'on' : 'off');
+  if (homeArmed !== want) {
+    homeArmed = want;
+    clearTimeout(homeArmTimer);
+    homeArmTimer = setTimeout(() => { homeArmed = null; renderHome(); }, 5000);
+    return renderHome();
+  }
+  homeArmed = null;
+  clearTimeout(homeArmTimer);
+  homeLauncherBusy = true;
+  renderHome();
+  try { await homePost('/api/home/bar', { on }); } catch (e) { showErr(e.message); }
+  homeLauncherBusy = false;
+  loadHome();
+}
+
 function homeChooseMode(wantOn) {
   if (!homeStatus) return;
+  // LG Home from Glasshouse Bar.
+  if (!wantOn && homeBarOn()) { homeChooseBar(false); return; }
   // Custom's settings belong to Custom alone.
   homeLauncherOpen = false;
   if (homeStatus.restorePending) { homeSwitch(); return; }
@@ -694,7 +831,13 @@ async function homeSwitch() {
   const activeBtn = want === 'off' && !homeStatus.restorePending && lgBtn ? lgBtn : btn;
   if (btn) btn.disabled = true;
   if (lgBtn) lgBtn.disabled = true;
-  if (activeBtn) activeBtn.textContent = t('apps.service.updating', 'Updating…');
+  const badge = activeBtn && activeBtn.querySelector('.hm-badge');
+  if (badge) {
+    badge.textContent = t('apps.service.updating', 'Updating…');
+    badge.hidden = false;
+  } else if (activeBtn) {
+    activeBtn.textContent = t('apps.service.updating', 'Updating…');
+  }
   try {
     // Glasshouse Home's own button: the custom launcher left set up, but not chosen.
     if (want === 'on' && homeStatus.launchers && homeStatus.launchers.chosen) await homePost('/api/home/launcher', { choose: false });
@@ -1029,10 +1172,6 @@ function homeGroupsShown() {
     // Hidden rows can come last, so the last shown one is marked to drop its line.
     g.querySelectorAll('.prot-row').forEach(r => r.classList.toggle('last', r === shown[shown.length - 1]));
   });
-}
-
-function homeHideUnused() {
-  homeSaveLayout({ hideUnused: homeLayout.hideUnused !== true });
 }
 
 // Added channels are the Channels row; this finds more to add. Built once, then only its list redraws.
