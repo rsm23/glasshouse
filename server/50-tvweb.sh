@@ -306,7 +306,11 @@ home_open_at_boot() {
     '{"configNames":["com.webos.service.tvpower.fullHomeBootingPowerOnReasons"]}' 2>/dev/null | tr -d '\n' |
     sed -n 's/.*fullHomeBootingPowerOnReasons": *\(\[[^]]*\]\).*/\1/p')
   # LG's list on a G5; the same where a TV has none.
-  [ -n "$reasons" ] || reasons='["aiKey","lastPowerOn","localKey","remoteKey","seniorHelp"]'
+  if [ -z "$reasons" ]; then
+    reasons='["aiKey","lastPowerOn","localKey","remoteKey","seniorHelp"]'
+    # A CX (webOS 5.6.2) reports lastWarm at cold boot and has no configured list.
+    case "$webos_major" in 5|6) reasons='["aiKey","lastPowerOn","localKey","remoteKey","seniorHelp","lastWarm"]' ;; esac
+  fi
   case "$reasons" in
     *"\"$reason\""*) ;;
     *) echo "$(date): Glasshouse Home not opened: power-on reason ${reason:-unknown}"; return 0 ;;

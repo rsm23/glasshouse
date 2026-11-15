@@ -287,9 +287,8 @@ Some changes can only be checked on TVs the maintainers don't have, such as newe
 
 ## Fork appearance
 
-This fork uses a tvOS-inspired Liquid Glass layer only on Glasshouse Home on
-the TV. Keep its styles separate from upstream styles. The web dashboard and
-TV settings dashboard retain upstream styling.
-For official updates, use the [merge helper](development/FORK-UI.md#merge-an-official-update)
-and review the appearance before committing. A changed theme baseline must be
-intentional; never refresh it to hide a merge regression.
+Glasshouse Home uses its original styles. The legacy fork stylesheet remains
+empty, with its hash checked so an upstream merge cannot restore the retired
+glass theme. For official updates, use the
+[merge helper](development/FORK-UI.md#merge-an-official-update) and review the
+appearance before committing. Never refresh the baseline to hide a regression.

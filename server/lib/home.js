@@ -129,6 +129,9 @@ var FULL_HOME_REASONS = ['aiKey', 'lastPowerOn', 'localKey', 'remoteKey', 'senio
  * 2 s and was then covered, so it is opened after that.
  */
 var WAKE_SETTLE_MS = 4500;
+// Standalone Home opens early; on a CX, LG Home/input still arrived 4.1-4.7 s after Active.
+var STANDALONE_WAKE_MS = 750;
+var STANDALONE_REOPEN_MS = 8000;
 // How long after opening it Home is opened once more if the input comes back in front.
 var WAKE_REOPEN_MS = 4000;
 // After a wake on webOS 11, how long the view is left before it is opened
@@ -985,11 +988,13 @@ function saveList(key, value) {
 function cached(key, ttl, load, cb) {
   var hit = listCache[key];
   if (hit && nowMs() - hit.at < ttl) return cb(hit.value);
-  var saved = hit ? null : savedList(key);
+  // Native launch points can be slow after idle; keep the app row usable during their refresh.
+  var saved = hit ? (key === 'lp' ? hit.value : null) : savedList(key);
   if (saved) {
-    cb(saved);
-    if (listLoading[key]) return;
+    var loading = listLoading[key];
     listLoading[key] = true;
+    cb(saved);
+    if (loading) return;
     return load(function (value) {
       listLoading[key] = false;
       if (!value) return;
@@ -1749,6 +1754,8 @@ function openAirPlay(cb) {
  */
 function open(body, cb) {
   var kind = body && body.kind;
+  // A tile choice must win over the boot input handoff, even before its app draws.
+  cancelWake();
   var id = body && typeof body.id === 'string' ? body.id : '';
   console.log('home: open ' + kind + ' ' + id);
   // Only the view opens tiles: asked to, it is up, whether or not it beat first.
@@ -2725,6 +2732,8 @@ function beat(body) {
     viewFocus = { focused: body.focused, visible: String(body.visible || ''), at: lastBeatAt };
   }
   beats++;
+  if (wakeRequest && isStandalone() && foreground === HOME_APP && !viewCovered() && powerActive &&
+      body && body.focused === true && body.visible === 'visible') cancelWake();
   if (viewInFront()) watchBeat(beatGraceMs);
   return { ok: true, enabled: readConfig().enabled, standalone: isStandalone(), covered: viewCovered(), saver: powerState === 'Screen Saver',
            build: buildId, wallpapers: wallpapers.status(),
@@ -2851,11 +2860,12 @@ function homeKey(down) {
 function reopenAfterWake(was, id) {
   var reopen = wakeReopen;
   var homeId = isStandalone() ? HOME_APP : LG_HOME;
-  if (nowMs() > reopen.until || (id && id !== homeId && id !== reopen.input)) {
+  var nativeHome = lgHomeOpensOnClose() && (id === LG_HOME || id === LG_FULLHOME);
+  if (nowMs() > reopen.until || (id && id !== homeId && id !== reopen.input && !nativeHome)) {
     wakeReopen = null;
     return;
   }
-  if (id !== reopen.input || was !== homeId) return;
+  if (nativeHome || id !== reopen.input || was !== homeId) return;
   wakeReopen = null;
   var current = readConfig();
   if (!current.enabled || escaped || !powerActive || !isHomeInPlace()) return;
@@ -3005,10 +3015,11 @@ function powerStateChanged(raw) {
   if (!readConfig().enabled) return;
   var request = { input: isInputApp(foreground) ? foreground : '' };
   wakeRequest = request;
+  // sam can report no window, or the resident standalone page, while the CX resumes.
   function canOpen() {
     return wakeRequest === request && readConfig().enabled &&
       names.powerState(powerState).systemOn && powerActive && !escaped && isHomeInPlace() &&
-      isInputApp(foreground) && foreground === request.input;
+      (isInputApp(foreground) && foreground === request.input || isStandalone() && (!foreground || foreground === HOME_APP));
   }
   wakeTimer = setTimeout(function () {
     wakeTimer = null;
@@ -3019,7 +3030,8 @@ function powerStateChanged(raw) {
       luna('com.webos.service.tvpower/power/getPowerOnReason', {}, function (r) {
         if (wakeRequest !== request) return;
         var reason = r && typeof r.reason === 'string' ? r.reason : '';
-        if (FULL_HOME_REASONS.indexOf(reason) === -1 || !canOpen()) return cancelWake();
+        var warmStart = /^[56]\./.test(String(webosVersion || '')) && reason === 'lastWarm';
+        if ((FULL_HOME_REASONS.indexOf(reason) === -1 && !warmStart) || !canOpen()) return cancelWake();
         var homeId = isStandalone() ? HOME_APP : LG_HOME;
         var over = request.input;
         cancelWake();
@@ -3028,7 +3040,7 @@ function powerStateChanged(raw) {
         var mine = wakeOpen = { over: over };
         function opened(res) {
           if (!res.ok) return console.error('home: could not open Glasshouse Home after the wake');
-          wakeReopen = { input: over, until: nowMs() + WAKE_REOPEN_MS };
+          wakeReopen = { input: over, until: nowMs() + (lgHomeOpensOnClose() ? STANDALONE_REOPEN_MS : WAKE_REOPEN_MS) };
           watchStart('after the wake', beats, nowMs());
         }
         function openNow() {
@@ -3185,7 +3197,7 @@ function init(opts) {
   });
   webosVersion = opts.webosVersion || null;
   lgHomeWatchMs = opts.lgHomeWatchMs || LG_HOME_WATCH_MS;
-  wakeSettleMs = typeof opts.wakeSettleMs === 'number' ? opts.wakeSettleMs : WAKE_SETTLE_MS;
+  wakeSettleMs = typeof opts.wakeSettleMs === 'number' ? opts.wakeSettleMs : lgHomeOpensOnClose() ? STANDALONE_WAKE_MS : WAKE_SETTLE_MS;
   installFn = opts.installApp || null;
   if (opts.injectKey) injectKeyFn = opts.injectKey;
   hdmiInputsFn = opts.hdmiInputs || null;

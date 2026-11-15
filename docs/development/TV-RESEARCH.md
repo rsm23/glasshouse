@@ -3648,3 +3648,33 @@ refuses to start any service named in
 one that is not running fails at once. The C2 has neither file. On the C2 the
 hub starts `/usr/sbin/accountmanager` on demand, and with a program that exits
 at once mounted over it, the same call was still waiting after 90 s.
+
+## CX Home startup reason and screensaver resume (webOS 5.6.2)
+
+On an OLED48CX6LB, firmware 04.64.00, `general.homeAutoLaunch` and
+`option.quickStartMode` both read `on`. The configuration service reports
+`com.webos.service.tvpower.fullHomeBootingPowerOnReasons` missing. Its bootd
+log reports `lastWarm` at 32.148 s, Live TV in front at 32.420 s, and LG Home
+at 56.203 s. The Glasshouse boot log records `Glasshouse Home not opened:
+power-on reason lastWarm`. The fallback therefore accepts that reason on
+webOS 5 and 6, while retaining the input and owner-choice checks.
+
+The resident Home page remains `document.hidden === false` while the screen
+saver covers it; its heartbeat reports the resting state. On this CX the
+loaded page recorded DOM ready at 684 ms and load at 691 ms, while scores
+had been cleared under the saver. Resume must preserve the last scores and
+use the heartbeat's covered state as well as page visibility. Home checks its
+covered state immediately on window focus instead of waiting for the five-second
+heartbeat interval. A measured exit took 4.119 s with interval polling and
+0.330 s with the focus check; weather and all six score rows remained present
+through the saver and return.
+
+Two remote wakes reported Active to the server 4.224 s and 4.126 s before
+LG Home's automatic launch. In the second bootd trace, Live TV returned
+0.449 s after LG Home. An early standalone launch therefore keeps its
+same-input recovery window for eight seconds across that native handoff.
+
+With the 0.75-second standalone wait, two remote wakes logged the Home launch
+0.600 s and 0.528 s after the server's Active message. Its watchdog observed
+the view's heartbeat within two and one seconds after those launches. Home
+remained visible through the subsequent native handoff.

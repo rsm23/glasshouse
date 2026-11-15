@@ -1376,13 +1376,8 @@ async function visitHomeWidgets(browser, base, problems) {
       problems.push('Home widgets: settings did not reach Home: ' + JSON.stringify(actual));
     }
     if (await page.locator('#widget-weather .wk-chart svg').count() !== 2) problems.push('Home widgets: today’s weather graphs are missing');
-    const weatherClock = await page.locator('#widget-weather').evaluate(el => ({
-      time: el.querySelector('.widget-weather-time').textContent,
-      meridiem: el.querySelector('.widget-weather-meridiem').textContent,
-      dateHidden: el.querySelector('.widget-weather-date').hidden
-    }));
-    if (weatherClock.time !== await page.locator('#hm').textContent() || weatherClock.meridiem !== actual.meridiem || !weatherClock.dateHidden)
-      problems.push('Home widgets: Weather did not follow the 12-hour clock and hidden-date settings');
+    if (await page.locator('#widget-weather .widget-weather-clock').count())
+      problems.push('Home widgets: Weather still shows its date and time header');
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('Enter');
     await page.locator('#widget--panel').waitFor({ state: 'visible' });
@@ -1406,23 +1401,16 @@ async function visitHomeWidgets(browser, base, problems) {
     layout.widgets.clock = { format: '24', date: true };
     layout.widgets.custom[0].enabled = true;
     version++;
-    await page.clock.setSystemTime(new Date(2026, 10, 13, 23, 59, 30));
-    await page.clock.fastForward(15000);
-    await page.waitForFunction(() => document.getElementById('when').style.display === 'none' &&
-      document.querySelector('#widget-weather .widget-weather-time').textContent === '23:59');
+    await page.clock.fastForward(5000);
+    await page.waitForFunction(() => document.getElementById('when').style.display === 'none');
     await page.locator('#widget-message').waitFor();
-    const beforeMidnight = await page.locator('.widget-weather-date').textContent();
-    const clockReads = weatherReads;
-    await page.clock.fastForward(60000);
-    await page.waitForFunction(() => document.querySelector('.widget-weather-time').textContent === '00:00');
-    if (await page.locator('.widget-weather-date').textContent() === beforeMidnight ||
-        await page.locator('.widget-weather-meridiem').textContent() !== '' ||
-        weatherReads !== clockReads) problems.push('Home widgets: Weather clock did not cross midnight independently of weather polling');
+    if (await page.locator('#widget-weather .widget-weather-clock').count())
+      problems.push('Home widgets: hiding the clock added a date and time header to Weather');
     weatherUnavailable = true;
     await page.reload();
     await page.locator('#widget-weather .widget-detail').filter({ hasText: 'Weather unavailable' }).waitFor();
-    if (!await page.locator('.widget-weather-time').textContent() || !await page.locator('.widget-weather-date').isVisible())
-      problems.push('Home widgets: unavailable weather hid its clock or date');
+    if (await page.locator('#widget-weather .widget-weather-clock').count())
+      problems.push('Home widgets: unavailable weather added a date and time header');
     weatherUnavailable = false;
     layout.widgets.weather.enabled = false;
     layout.widgets.custom[0].enabled = true;
@@ -2517,8 +2505,8 @@ async function visitHomeColours(browser, base, problems) {
     layout.tileHighlight = null;
     version++;
     await page.clock.fastForward(5000);
-    await page.waitForFunction(expected => getComputedStyle(document.querySelector('.tile.focus')).backgroundColor === expected, 'rgba(55, 70, 92, 0.96)');
-    await check('#d4e6f4', '#5fc4ee', 'rgba(55, 70, 92, 0.96)', 'rgba(24, 32, 45, 0.78)');
+    await page.waitForFunction(expected => getComputedStyle(document.querySelector('.tile.focus')).backgroundColor === expected, 'rgba(20, 19, 16, 0.86)');
+    await check('#d4e6f4', '#5fc4ee', 'rgba(20, 19, 16, 0.86)', 'rgba(12, 11, 10, 0.45)');
   } finally { await page.close(); }
 }
 
@@ -4859,9 +4847,72 @@ async function visitTvHuesync(browser, base, problems) {
   } finally { await page.unrouteAll({ behavior: 'wait' }); await page.close(); }
 }
 
-async function visitHomeLiquidGlass(browser, base, problems) {
+async function visitHomeWidgetResume(browser, base, problems) {
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  page.on('pageerror', error => problems.push('Widget resume: ' + error.message));
+  const widgets = require('../server/lib/home-widgets').normalise({
+    weather: { enabled: true, location: { name: 'Paris', latitude: 48.85, longitude: 2.35 } },
+    football: { enabled: true, leagues: [{ id: 'eng.1', name: 'Premier League' }] }
+  });
+  const layout = { rows: ['app'], order: { app: [] }, hidden: { app: [] }, channels: [],
+    showClock: false, showLastOn: false, picture: false, livePreview: false, hintSeen: true, searchHintSeen: true, widgets };
+  let covered = false, hold = false, held = [], unavailable = false;
+  const score = { ok: true, available: true, matches: [{ id: 'resume', league: 'Sample league',
+    home: { name: 'Resume United', score: 2 }, away: { name: 'Away', score: 1 } }], nextMatches: [], mode: 'live' };
+  await page.route('**/api/home**', route => {
+    const pathname = new URL(route.request().url()).pathname;
+    const reply = body => route.fulfill({ json: body });
+    if (pathname === '/api/home/catalogue') return reply({ ok: true, layout, layoutVersion: 'resume', apps: [], devices: [], channels: [], order: { app: ['lg-home'] } });
+    if (pathname === '/api/home/widgets/weather' || pathname === '/api/home/widgets/football') {
+      const body = pathname.endsWith('/football') ? unavailable ? { ok: true, available: false, matches: [] } : score : require('../test/mocks/widget-forecast')();
+      if (hold) return new Promise(resolve => held.push(async () => { await reply(body); resolve(); }));
+      return reply(body);
+    }
+    return reply({ ok: true, enabled: true, active: true, supported: { ok: true, standalone: true }, layout,
+      build: 'resume', layoutVersion: 'resume', covered, saver: covered });
+  });
+  try {
+    await page.clock.install();
+    await page.goto(base + '/assets/home.html');
+    await page.locator('#widget-football .fw-side').filter({ hasText: 'Resume United' }).waitFor();
+    await page.waitForFunction(() => document.querySelector('#widget-weather .widget-value').textContent === '13°C');
+    covered = true;
+    await page.clock.fastForward(5000);
+    await page.waitForFunction(() => document.documentElement.classList.contains('resting'));
+    hold = true; covered = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    try { await page.waitForFunction(() => !document.documentElement.classList.contains('resting'), null, { timeout: 500 }); }
+    catch (error) { problems.push('Widget resume: window focus waited for the next heartbeat to resume'); }
+    await page.clock.fastForward(5000);
+    await page.waitForFunction(() => !document.documentElement.classList.contains('resting'));
+    if (!await page.locator('#widget-football').textContent().then(text => text.includes('Resume United')))
+      problems.push('Widget resume: screensaver return erased scores while refresh was pending');
+    if (await page.locator('#widget-weather .widget-value').textContent() !== '13°C')
+      problems.push('Widget resume: screensaver return erased weather while refresh was pending');
+    if (!await page.locator('#widget-football .widget-status').textContent().then(text => /Loading/.test(text)))
+      problems.push('Widget resume: cached scores were not marked as refreshing');
+    hold = false; await Promise.all(held.splice(0).map(release => release()));
+    await page.locator('#widget-football .fw-side').filter({ hasText: 'Resume United' }).waitFor();
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    hold = true;
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); });
+    if (!await page.locator('#widget-football').textContent().then(text => text.includes('Resume United')))
+      problems.push('Widget resume: visible Home erased scores while refresh was pending');
+    hold = false; await Promise.all(held.splice(0).map(release => release()));
+    await page.evaluate(() => window.GlasshouseWidgets.covered(true));
+    unavailable = true;
+    await page.evaluate(() => window.GlasshouseWidgets.covered(false));
+    await page.waitForFunction(() => !document.querySelector('#widget-football').textContent.includes('Resume United'));
+
+  } finally {
+    hold = false; await Promise.all(held.splice(0).map(release => release()));
+    await page.close();
+  }
+}
+
+async function visitHomeAppearance(browser, base, problems) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  page.on('pageerror', e => problems.push('Liquid Glass: ' + e.message));
+  page.on('pageerror', e => problems.push('Home appearance: ' + e.message));
   const widgets = require('../server/lib/home-widgets').normalise({
     weather: { enabled: true, location: { name: 'Paris, France', latitude: 48.85, longitude: 2.35 } },
     football: { enabled: true, teams: [{ id: '160', name: 'Paris Saint-Germain' }] },
@@ -4886,68 +4937,58 @@ async function visitHomeLiquidGlass(browser, base, problems) {
     await page.locator('#widget-weather').waitFor();
     await page.locator('#widget-football').waitFor();
     const home = await page.locator('#when').evaluate(el => ({ width: el.offsetWidth, height: el.offsetHeight, radius: getComputedStyle(el).borderRadius }));
-    if (home.width !== 360 || home.height !== 200 || home.radius !== '28px') problems.push('Liquid Glass: Home material changed widget slot geometry or did not load');
+    if (home.width !== 360 || home.height !== 200 || home.radius !== '0px') problems.push('Home appearance: original widget geometry was not restored');
+    const appearance = await page.locator('#when, .home-widget, .tile.focus').evaluateAll(elements => elements.map(el => {
+      const style = getComputedStyle(el);
+      return { id: el.id, image: style.backgroundImage, blur: style.backdropFilter || style.webkitBackdropFilter };
+    }));
+    if (appearance.some(style => style.image !== 'none' || style.blur && style.blur !== 'none')) {
+      problems.push('Home appearance: glass styling remains: ' + JSON.stringify(appearance));
+    }
     await page.locator('#widget-weather').click();
     await page.locator('#widget--panel').waitFor();
     const panel = await page.locator('#widget--panel').evaluate(el => {
       const box = el.getBoundingClientRect();
-      return { inset: box.left > 0 && box.top > 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+      return { fullScreen: box.left === 0 && box.top === 0 && box.width === innerWidth && box.height === innerHeight,
         focus: el.contains(document.activeElement) };
     });
-    if (!panel.inset || !panel.focus) problems.push('Liquid Glass: forecast sheet or focus escaped the stage');
+    if (!panel.fullScreen || !panel.focus) problems.push('Home appearance: original forecast panel or focus was not restored');
     await page.keyboard.press('Escape');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const transition = await page.locator('#when').evaluate(el => getComputedStyle(el).transitionDuration);
-    if (transition !== '0s') problems.push('Liquid Glass: reduced motion retained widget transitions');
-    // Simulate an engine without @supports: the base material and focus must stand alone.
-    await page.evaluate(() => {
-      const sheet = document.getElementById('look').sheet;
-      for (let i = sheet.cssRules.length - 1; i >= 0; i--) if (sheet.cssRules[i].type === CSSRule.SUPPORTS_RULE) sheet.deleteRule(i);
-    });
+    if (transition !== '0s') problems.push('Home appearance: reduced motion retained widget transitions');
     await page.locator('#when').click();
     const focus = await page.locator('#when').evaluate(el => getComputedStyle(el).outlineWidth);
-    if (focus !== '3px') problems.push('Liquid Glass: fallback lost the remote focus ring');
+    if (focus !== '2px') problems.push('Home appearance: fallback lost the remote focus ring');
     await page.keyboard.press('ArrowDown');
-    async function widgetSpace(tall) {
-      await page.waitForFunction(expected => {
-        const widget = document.getElementById('widget-weather');
-        return !document.body.classList.contains('widget-focused') && (widget.offsetHeight > 260) === expected;
-      }, tall);
+    async function widgetSpace() {
+      await page.waitForFunction(() => !document.body.classList.contains('widget-focused') &&
+        document.querySelector('#widget-football .fw-scrolling'));
       const geometry = await page.evaluate(() => {
-        const widgets = [...document.querySelectorAll('#widgets > .home-widget')].filter(el => el.offsetHeight);
+        const widgets = [...document.querySelectorAll('#widgets > div')].filter(el => el.offsetHeight);
         const firstRow = [...document.querySelectorAll('#rows .row')].find(el => el.offsetHeight);
-        const weather = document.getElementById('widget-weather');
-        return { heights: widgets.map(el => el.offsetHeight), bottom: Math.max(...widgets.map(el => el.getBoundingClientRect().bottom)),
-          row: firstRow.getBoundingClientRect().top,
-          chart: weather.querySelector('.wk-chart > svg').getBoundingClientRect().height,
-          chartDrawing: Number(weather.querySelector('.wk-chart > svg').getAttribute('viewBox').split(' ')[3]),
-          clock: document.getElementById('when').offsetHeight,
-          scores: document.querySelector('#widget-football .widget-body').clientHeight };
+        return { heights: widgets.map(el => el.offsetHeight), widths: widgets.map(el => el.offsetWidth),
+          bottom: Math.max(...widgets.map(el => el.getBoundingClientRect().bottom)), row: firstRow.getBoundingClientRect().top };
       });
-      if (geometry.heights.some(height => tall ? height < 400 : height !== 200) || geometry.bottom + 24 > geometry.row ||
-          geometry.clock !== 200 || tall && (geometry.chart < 100 || geometry.chartDrawing < 100 || geometry.scores < 300)) {
-        problems.push('Bottom-row widget space: ' + JSON.stringify({ tall, geometry }));
-      }
-      return geometry.heights[0];
+      if (geometry.heights.some(height => height !== 200) || geometry.widths.some(width => width !== 360) ||
+          geometry.bottom + 24 > geometry.row) problems.push('Uniform widget geometry: ' + JSON.stringify(geometry));
     }
     for (const [view, fixed] of [['default', false], ['alternative', false], ['default', true], ['alternative', true]]) {
       layout.rowsBottom = true; layout.view = view;
       layout.widgetPlacement = fixed ? require('../server/lib/home-widgets').placement(layout) : null;
       await page.reload();
-      const expandedHeight = await widgetSpace(true);
+      await widgetSpace();
       await page.keyboard.press('ArrowDown');
       await page.waitForFunction(() => document.querySelector('.row.active').getAttribute('data-key') === 'dev');
-      await page.waitForFunction(height => document.getElementById('widget-weather').offsetHeight < height, expandedHeight);
-      const smallerHeight = await widgetSpace(true);
-      if (smallerHeight >= expandedHeight) problems.push('Bottom-row widgets did not shrink above the input row');
+      await widgetSpace();
       await page.keyboard.press('ArrowUp');
-      await widgetSpace(true);
+      await widgetSpace();
       await page.keyboard.press('ArrowUp');
       await page.waitForFunction(() => document.body.classList.contains('widget-focused'));
       await page.keyboard.press('ArrowDown');
       layout.rowsBottom = false;
       await page.reload();
-      await widgetSpace(false);
+      await widgetSpace();
     }
   } finally { await page.close(); }
 }
@@ -5000,7 +5041,7 @@ function groups(web, tv) {
     { job: 'home', tabs: [], visits: [visitHomeArrangement, visitHomeVisibility, visitHomeColours, visitHomeInputsEditor, visitHomeEditor,
       visitHomeRecentsHidden, visitHomeUploads, visitHomeShuffle, visitHomeLauncher, visitHomeReadiness, visitAudioOverride, visitHomeRecents, visitHomeGuide,
       visitHomeFadeAndInputs] },
-    { job: 'home', tabs: [], visits: [visitHomeInternetTv, visitIptvChannels, visitHomeWidgets, visitWidgetLayout, visitWidgetStore, visitHomeFootball, visitHomeLiquidGlass, require('./check-calendar')] },
+    { job: 'home', tabs: [], visits: [visitHomeInternetTv, visitIptvChannels, visitHomeWidgets, visitWidgetLayout, visitWidgetStore, visitHomeFootball, visitHomeWidgetResume, visitHomeAppearance, require('./check-calendar')] },
     /*
      * Scrolling and motion read the row's place frame by frame, and missed
      * frames with the other groups sharing CI's four cores: 3 of 15 runs

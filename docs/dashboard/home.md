@@ -19,14 +19,8 @@ Preview cards at the top of the **Home** tab switch between five launcher option
 
 ![Glasshouse Home on an OLED55G36LA (webOS 9.2): clock and the Apps, Inputs and Channels rows over an uploaded afternoon wallpaper](../screenshots/home.jpg)
 
-> [!NOTE]
-> The Liquid Glass preview below uses an emulated TV in a browser; it is not a physical-TV capture.
-
-![Liquid Glass Home, browser preview](../screenshots/liquid-glass-home-preview.png)
-
-This fork uses a tvOS-inspired Liquid Glass appearance: rounded widget surfaces,
-soft highlights and a bright outline on the focused app or widget. TVs without
-blur support use shaded surfaces. The uploaded wallpaper remains the background.
+Home uses its original appearance, with simple app tiles and a focus outline.
+All widgets keep the same 200-pixel height in both views, including with bottom rows.
 
 ## What is on screen
 
@@ -391,7 +385,7 @@ Under **Choose your launcher** on the web dashboard's **Home** tab, preview card
   * Hold the remote's **Home** button for 1 second (a short press on LG's Home returns to Glasshouse Home).
   * Stop the Glasshouse server: if Glasshouse Home stops answering or the server is stopped/uninstalled, LG's Home automatically takes its place back.
   * Glasshouse Home not opening: if a short press of **Home** brings nothing from Glasshouse Home, LG's Home opens instead. Where the TV's web app manager, which runs Glasshouse Home, has stopped, this is decided after five seconds, and the web app manager is started again first and Glasshouse Home given one more try. Where it is running, Glasshouse Home may only be slow to load, as on the first press after a reboot, so it is given 20 seconds. An app opened from Glasshouse Home is given 30 seconds to show its window before Glasshouse Home counts as not answering, as some, such as Nuvio, show LG's loading screen for several seconds first. A press of **Home** that only ends the screen saver opens nothing, as on LG's own Home, and is not taken for one that should open Glasshouse Home.
-* **Cold boot & standby:** [Open Home at power-on](#open-home-at-power-on) controls whether the TV opens the Home screen when switched on or stays on the last input (LG's Home Auto Launch). With Quick Start+ (Active Standby) on, Glasshouse Home opens immediately on wake (and on TVs like the C4 on webOS 10.3.1 that start on their last input anyway, Glasshouse Home is opened over it when Open Home at power-on is on). On a cold boot (Quick Start+ off), Glasshouse Home takes over about 25–40 seconds after power-on; pressing Home during startup keeps the TV on the current input with a brief notice until ready.
+* **Cold boot & standby:** [Open Home at power-on](#open-home-at-power-on) controls whether the TV opens the Home screen when switched on or stays on the last input (LG's Home Auto Launch). With Quick Start+ (Active Standby) on, Glasshouse Home opens automatically after the last input settles on wake (and on TVs like the C4 on webOS 10.3.1 that start on their last input anyway, Glasshouse Home is opened over it when Open Home at power-on is on). On a cold boot (Quick Start+ off), Glasshouse Home takes over about 25–40 seconds after power-on; pressing Home during startup keeps the TV on the current input with a brief notice until ready.
 * **Hide LG's Home while the TV starts (webOS 9 optional setting):** Replaces LG's Home layout with a blank screen during the first seconds of a cold boot so LG's launcher never flashes on screen.
 
 > [!WARNING]
@@ -491,7 +485,7 @@ Opens the Home screen when the TV is switched on, rather than staying on the las
 The **Layout** section configures the on-screen placement of rows and status elements:
 
 * **Clock and date:** On by default and configured under **Top widgets** on the web dashboard. The TV app also has its visibility switch. Switched off, another widget can use its slot; with no widgets on, the top strip keeps one empty slot so rows do not jump.
-* **Rows along the bottom:** Places the rows along the bottom of the screen (as on LG's launcher) rather than in the middle. The row in focus sits at the bottom and subsequent rows wait below the screen: moving down scrolls the rows up by one. Widgets use the free height above the rows and shrink as rows move up. Off by default.
+* **Rows along the bottom:** Places the rows along the bottom of the screen (as on LG's launcher) rather than in the middle. The row in focus sits at the bottom and subsequent rows wait below the screen: moving down scrolls the rows up by one. Widgets keep their shared compact height as rows move up. Off by default.
 
     ![Glasshouse Home with the clock off and the rows along the bottom](../screenshots/home-bottom.jpg)
 

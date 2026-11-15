@@ -7,17 +7,33 @@ something is wrong, and Home Assistant and the TV's own browser fail quietly.
 
 ## Fork appearance
 
-`check-fork-ui.py` checks the isolated Home Liquid Glass style against the
+`check-fork-ui.py` checks the empty legacy Home appearance hook against the
 tracked hash manifest, its loading order, upstream selectors, server inlining,
 deployment and CI hooks. `test-fork-ui.py` mutates isolated fixture files and
 merges temporary Git repositories to check that regressions are refused before
 a commit. Both run in `check-all.sh` and CI. See [fork merges](FORK-UI.md).
 
-The Home browser group checks compact widget geometry, forecast-sheet bounds
-and focus, reduced motion and a Home fallback with `@supports` rules removed.
-It uses synthetic weather and football. The appearance guard also rejects a
-Liquid Glass stylesheet on either the web dashboard or TV settings dashboard.
+The Home browser group checks equal 360 × 200 widget geometry in both layouts,
+automatic and fixed placement, row navigation, football overflow scrolling,
+the original appearance without glass, full-screen forecast-panel bounds and
+focus, and reduced motion. It uses synthetic weather and football. The appearance
+guard also rejects a Home appearance stylesheet on either settings dashboard.
 Physical-TV rendering and remote behavior still need a real-TV check.
+
+`test-home-weather-resume.js` holds a forecast refresh and checks that a usable
+cached forecast answers immediately, that concurrent readers share the fetch,
+and that the background completion does not reply twice. `test-home-boot.js`
+runs the boot launch function against synthetic settings and Luna replies:
+CX `lastWarm` and remote starts launch Home, while network and timer starts do not.
+The Home suite covers an expired native app list refreshing behind cached tiles,
+standalone wakes with no foreground or a resident page, the 0.75-second CX
+launch, recovery across a late native Home/input handoff, a tile choice
+cancelling that recovery, a focused heartbeat
+cancelling an unnecessary launch, and cancellation by a new app or auto launch off.
+`visitHomeWidgetResume` holds weather and score replies across screensaver and
+visibility transitions, checks that window focus resumes before the next
+heartbeat and that cached scores show a loading label, and
+that an unavailable reply removes them. All data is synthetic.
 
 ## On every pull request
 
@@ -101,9 +117,8 @@ return to the normal refresh interval.
 The ES5 check includes `assets/home-football-view.js` alongside the other Home
 widget scripts.
 
-The widget check verifies Weather's clock with the separate clock off, shared
-12/24-hour and date settings, midnight rollover without extra weather reads,
-and unavailable weather. It also toggles Home Assistant's separate weather
+The widget check verifies that Weather has no date or time header, including
+with the separate clock off and with unavailable weather. It also toggles Home Assistant's separate weather
 badge and checks that it does not overlap three fixed-position widgets in either Home
 view. Forecast-widget and Home Assistant weather replies use separate fixtures.
 
@@ -301,7 +316,7 @@ shows the Picture tab.
 | [`check-strings.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L37-L38) | Dashboard text without a translation key, English joined from pieces with `+`, and translations made from English that has since changed. [Translating the dashboards](../STRINGS.md) has the rules. |
 | [`check-screensavers.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L40-L41) | Screen saver QML that the TV's QtQuick version cannot load, `entityList` manifest bounds, and placeholders (`level`, `stats`, `choice`, `ha`, `ha-list`, `color`) a folder's `uses` does not name. |
 | [`check-drift.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L43-L44) | The [entity reference](../HOME-ASSISTANT-ENTITIES.md) out of step with the entities the server publishes, and a dashboard file missing from `deploy.sh`'s list, which would never be installed. |
-| [`Fork appearance`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L46-L47) | Lost Liquid Glass styles, loading hooks, deployment assets or known selectors after an upstream merge. |
+| [`Fork appearance`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L46-L47) | Changed Home appearance baseline, loading hooks, deployment assets or known selectors after an upstream merge. |
 | [`check-entity-stability.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L50-L51) | A Home Assistant entity from the last release that has gone, been renamed or changed domain, which leaves it unavailable and stops every automation that used it. A deliberate removal is listed in [`scripts/retired-entities.txt`](https://github.com/rorygallagher2024/glasshouse/blob/main/scripts/retired-entities.txt) with the reason. |
 | [`shellcheck`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L54-L55) | Mistakes in `deploy.sh`, `tvwebctl`, the boot script, `check-all.sh` and `tv.sh`. |
 | [`TypeScript`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L57-L58) | Type errors, from the JSDoc types in the server's JavaScript. |

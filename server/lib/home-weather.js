@@ -45,9 +45,15 @@ function read(settings, cb) {
   if (!settings.enabled || !settings.location) return cb(unavailable());
   var key = JSON.stringify([settings.location, settings.units, settings.windUnits]);
   if (cache && cache.key === key && now() < cache.next) return cb(answer(cache));
-  if (pending) { if (pending.key === key) pending.waiters.push(cb); else cb(unavailable()); return; }
   var entry = cache && cache.key === key ? cache : { key: key, data: null, updated: 0, next: 0 };
-  var job = { key: key, waiters: [cb] }; pending = job;
+  var saved = answer(entry);
+  if (pending) {
+    if (pending.key !== key) return cb(unavailable());
+    if (saved.available) { saved.loading = true; return cb(saved); }
+    pending.waiters.push(cb); return;
+  }
+  var job = { key: key, waiters: saved.available ? [] : [cb] }; pending = job;
+  if (saved.available) { saved.loading = true; cb(saved); }
   var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + settings.location.latitude + '&longitude=' + settings.location.longitude +
     '&current=temperature_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,wind_speed_10m' +
     '&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max,precipitation_probability_max' +

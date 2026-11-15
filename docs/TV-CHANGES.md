@@ -7,15 +7,18 @@ event data stays in memory. Disconnect removes local credentials and requests
 Google token revocation. New connections request only read access to the calendar
 list and events. It installs no additional service or boot hook.
 
-In this fork, Glasshouse Home loads an additional Liquid Glass-inspired
-stylesheet. It changes Home tiles, widget surfaces, detail sheets and focus
-indicators. Older browser engines use shaded materials without backdrop blur.
-With rows along the bottom, widgets use the free height above the rows for
-larger charts and more scores, shrinking when rows move up.
+Glasshouse Home uses its original appearance without the glass theme. Widgets
+keep a shared 200-pixel height in both layouts, including with bottom rows.
 
-The Weather widget includes the TV's date and time, using the clock widget's
-format settings even when that widget is off, freeing a top slot.
-
+On webOS 5 and 6, Open Home at power-on also handles a wake before the TV
+reports an input or when the resident Home page needs bringing forward. Its
+launch wait is 0.75 seconds; a one-time recovery follows the same boot input
+for eight seconds across LG Home's late handoff, and a tile choice cancels it. A
+visible, focused Home heartbeat cancels that launch. The cold-boot fallback
+accepts the CX's `lastWarm` reason when LG provides no reason list; Wake-on-LAN
+and timer starts keep their existing behaviour. Home keeps the last scores
+while refreshing after the screen saver, and serves usable cached weather
+without waiting for its provider. These caches remain in memory.
 
 ## Audio capabilities and DTS forwarding
 

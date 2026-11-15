@@ -1,19 +1,15 @@
 # Home widgets
 
-Widgets occupy 360 × 200 spaces above Glasshouse Home's app and input
-rows. With **Rows along the bottom**, data widgets grow into the free space above
-the rows in both views. Weather charts grow and Football scores shows more
-matches at once, with its height limited to the available results. The clock
-and text widgets stay compact. Data widgets shrink as rows move up, keeping the rows clear.
+Widgets occupy equal 360 × 200 spaces above Glasshouse Home's app and input
+rows in both views. Their height stays fixed with **Rows along the bottom**,
+including while navigating between rows.
 Clock and date starts on; Weather, Football scores and imported widgets start off.
 Open the web dashboard, choose **Home > Home customisation > Top widgets >
 Manage widgets**. The Home page shows only the current placement summary.
 LG Home, Glasshouse Minimal and custom launchers have their own layouts.
 
-On the TV, this fork gives Home widgets rounded glass-like surfaces and a bright
-focus outline. **OK** opens an inset forecast or detail sheet.
-
-![Home forecast sheet, emulated browser preview with sample weather](../screenshots/liquid-glass-forecast-preview.png)
+On the TV, widgets use Home's original appearance, with a focus outline and no
+glass background. **OK** opens the full-screen forecast or detail panel.
 
 The dialog has three tabs: **Widgets** for visibility and settings, **Layout**
 for positions and order, and **Store** for browsing and importing. On a computer,
@@ -110,7 +106,7 @@ layout is kept and a message explains why.
 ## Clock and date
 
 Choose **Follow the TV**, **12-hour clock** or **24-hour clock**. **Show date**
-is on by default. These choices also apply to the date and time in Weather.
+is on by default.
 The TV app retains the clock visibility switch; the other controls are on the
 web dashboard.
 
@@ -123,19 +119,13 @@ city or time zone. Correct a wrong time on the TV; see [network time](../ntp.md)
 Assistant. Its data and visibility are independent of this widget. With fixed
 widget positions, that badge fits beside the left slot.
 
-The compact widget shows the TV's date and time, a condition icon, current
-temperature and condition, and today's temperature and wind graphs. Select it
+The compact widget shows a condition icon, current temperature and condition,
+and today's temperature and wind graphs. Select it
 with **OK** to open larger
 graphs and a **10-day forecast**, including today. Each day shows its condition,
 high and low temperatures, maximum wind speed and rain probability. Forecast
 days follow the selected city's local date. A provider response with fewer
 days shows the available days.
-
-Turn off **Clock and date** to free its slot for another widget; Weather keeps
-showing the time. Its clock uses the TV's time and Home's display language,
-independently of the forecast city's time zone, and remains visible when
-weather data is unavailable. **Time format** and **Show date** under **Clock
-and date** apply even when that widget is off.
 
 ![Expanded weather, browser preview with sample data](../screenshots/home-widgets-forecast-preview.png)
 
@@ -165,6 +155,10 @@ After that, Home shows **Weather unavailable**. Missing chart or forecast data
 gets an empty-state message; missing numbers use a dash. Zero is a valid
 reading. At city midnight, yesterday's hourly data is cleared until a new
 reading arrives; past forecast days are removed.
+
+On return from the screen saver, the last usable forecast appears while a
+refresh runs. An expired cached forecast is returned at once, marked as last
+available, and refreshed in the background within the same six-hour limit.
 
 All views share the server's in-memory cache, which clears on restart.
 Home pauses weather and TV-statistics polling while hidden or covered by an
@@ -221,7 +215,9 @@ in a continuous loop; a list that fits stays still. Focus the widget to pause.
 Reduced-motion preferences disable automatic scrolling; the expanded list
 remains available.
 
-Scores refresh once a minute while Home is visible. Available next matches
+Scores refresh once a minute while Home is visible. Returning from the screen
+saver keeps the last scores on screen with **Loading scores…** until the next
+reply arrives; a failed refresh still removes unavailable results. Available next matches
 appear while the latest results load. Large or slow selections return available
 rows within one second and check loading progress once a second. Polling and scrolling stop
 while Home is hidden or covered; provider requests already queued may finish.

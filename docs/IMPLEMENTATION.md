@@ -1772,9 +1772,28 @@ for and the app bootd logged as foreground (`/var/log/bootd.log`) is an input
 still in front; it then starts the server without its 5 s wait, as the page
 shows the Glasshouse mark until the server answers. Switched back on before
 it had powered off, the TV wakes from Active Standby without a boot, so the
-server opens Glasshouse Home instead, 1.5 s after the wake, while the first
+server opens Glasshouse Home instead, 0.75 s after the wake on standalone
+webOS 5 and 6, or 4.5 s on other versions, while the first
 input is still in front. A source choice, standby, switch-off or server stop
 cancels that launch, including while the power-on reason is being read.
+Standalone webOS 5 and 6 also allow that wake launch before sam reports a
+foreground app, or when it still names the resident Home page. A focused,
+visible heartbeat cancels the launch once Home has resumed. For eight seconds,
+the same boot input returning over Home is answered once, including across LG
+Home's late automatic handoff. A tile choice cancels that recovery before its
+app draws; a different app or input also cancels it. On a CX (5.6.2), the cold-boot fallback also accepts
+`lastWarm` where the TV has no configured full-Home reason list.
+
+The in-memory launch-point list, like its saved copy at server start, can
+answer a catalogue while its expired native list refreshes in the background.
+Widget views retain scores across screensaver and visibility changes, mark them
+as loading during refresh, and replace them with the next result or failure.
+The weather provider returns a usable cached forecast immediately while a
+single shared fetch refreshes it; loading replies are polled once a second.
+Window focus checks the covered state immediately on a CX, whose page remains
+visible under the saver. The six-hour weather expiry and hidden-view polling
+pause remain in force.
+
 Auto launch is held off only after a successful takeover; a refused takeover
 puts its saved value back. Switching off waits for any pending settings work
 before restoring it, and an already-off value needs no write or snapshot.

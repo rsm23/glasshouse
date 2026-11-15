@@ -420,6 +420,26 @@ step('after a start the rows come from the lists last read, and a change read be
   });
 });
 
+step('expired in-memory catalogue stays available while native app lists refresh', function (done) {
+  var now = Date.now(), hold = false, held = [];
+  start(null, { now: function () { return now; }, luna: function (uri, p, cb) {
+    if (hold && uri === 'com.webos.applicationManager/listLaunchPoints') return held.push(function () { luna(uri, p, cb); });
+    luna(uri, p, cb);
+  } });
+  home.catalogue(function (initial) {
+    now += 31000;
+    hold = true;
+    var resumed = false;
+    home.catalogue(function (next) { resumed = true; assert.deepEqual(next.order.app, initial.order.app); });
+    until(function () { return resumed; }, 20, function () {
+      assert.ok(resumed, 'Home must render its cached tiles without waiting for the native app list after idle');
+      assert.strictEqual(held.length, 1);
+      hold = false; held.shift()();
+      done();
+    });
+  });
+});
+
 step('saved web pages are apps of their own, opened in the browser at their address', function (done) {
   start(null);
   tv.savedPages = true;
@@ -1081,6 +1101,85 @@ step('woken from Active Standby with auto launch held off, Glasshouse Home opens
         home.disable(function () { done(); });
       });
     });
+    });
+  });
+});
+
+step('standalone Home opens after a remote wake with no foreground app', function (done) {
+  start({ enabled: true }, { webosVersion: '5.6.2', wakeSettleMs: 1 });
+  tv.settings.homeAutoLaunch = 'on';
+  tv.settings.quickStartMode = 'on';
+  foreground('');
+  powerState('Active');
+  powerState('Suspend');
+  power(false);
+  power(true);
+  powerState('Active');
+  until(function () { return tv.launched.length > 0; }, 20, function () {
+    assert.deepEqual(tv.launched, [OLD_APP], 'remote wake should open standalone Home even before an input is reported');
+    done();
+  });
+});
+
+step('standalone wake handles a resident Home and lastWarm, but keeps app choices and auto launch off', function (done) {
+  var cases = [
+    { front: OLD_APP, reason: 'remoteKey', wanted: 'on', open: true },
+    { front: OLD_APP, reason: 'remoteKey', wanted: 'on', responding: true, open: false },
+    { front: 'com.webos.app.livetv', reason: 'lastWarm', wanted: 'on', open: true },
+    { front: '', reason: 'wakeOnLan', wanted: 'on', open: false },
+    { front: '', reason: 'remoteKey', wanted: 'off', open: false },
+    { front: '', reason: 'remoteKey', wanted: 'on', choose: 'netflix', open: false }
+  ];
+  (function run() {
+    if (!cases.length) return done();
+    var scenario = cases.shift();
+    start({ enabled: true }, { webosVersion: '5.6.2', wakeSettleMs: 1 });
+    tv.settings.homeAutoLaunch = scenario.wanted;
+    tv.settings.quickStartMode = 'on';
+    tv.powerOnReason = scenario.reason;
+    foreground(scenario.front);
+    powerState('Active'); powerState('Suspend'); power(false); power(true); powerState('Active');
+    if (scenario.choose) foreground(scenario.choose);
+    if (scenario.responding) home.beat({ focused: true, visible: 'visible' });
+    function check() { assert.deepEqual(tv.launched, scenario.open ? [OLD_APP] : [], JSON.stringify(scenario)); run(); }
+    if (scenario.open) return until(function () { return tv.launched.length > 0; }, 20, check);
+    wait(20, check);
+  })();
+});
+
+step('CX wake opens Home promptly and survives the late native Home and input handoff', function (done) {
+  start({ enabled: true }, { webosVersion: '5.6.2', wakeSettleMs: undefined });
+  tv.settings.homeAutoLaunch = 'on'; tv.settings.quickStartMode = 'on';
+  foreground('com.webos.app.livetv');
+  powerState('Active'); powerState('Suspend'); power(false); power(true); powerState('Active');
+  until(function () { return tv.launched.length > 0; }, 1200, function () {
+    assert.deepEqual(tv.launched, [OLD_APP], 'Home must launch before the old 4.5-second settling delay');
+    foreground(OLD_APP);
+    wait(4700, function () {
+      foreground(LG_HOME);
+      foreground(OLD_APP);
+      var before = tv.launched.length;
+      foreground('com.webos.app.livetv');
+      until(function () { return tv.launched.length > before; }, 20, function () {
+        assert.strictEqual(tv.launched.length, before + 1, 'the boot input cannot cover Home after LG Home appeared late');
+        done();
+      });
+    });
+  });
+});
+
+step('a tile chosen during a fast CX wake cancels the late input recovery', function (done) {
+  start({ enabled: true }, { webosVersion: '5.6.2', wakeSettleMs: 1 });
+  tv.settings.homeAutoLaunch = 'on'; tv.settings.quickStartMode = 'on';
+  foreground('com.webos.app.livetv');
+  powerState('Active'); powerState('Suspend'); power(false); power(true); powerState('Active');
+  until(function () { return tv.launched.length > 0; }, 20, function () {
+    foreground(OLD_APP);
+    home.open({ kind: 'app', id: 'netflix' }, function (result) {
+      assert.ok(result.ok);
+      var before = tv.launched.length;
+      foreground('com.webos.app.livetv');
+      wait(20, function () { assert.strictEqual(tv.launched.length, before, 'a pending Netflix choice is not covered by Home'); done(); });
     });
   });
 });
