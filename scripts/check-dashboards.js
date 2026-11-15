@@ -393,6 +393,91 @@ async function visitInputBarBehindHome(browser, base, problems) {
   }
 }
 
+async function visitHomeBarPrewarm(browser, base, problems) {
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  page.on('pageerror', e => problems.push('Glasshouse Bar: ' + e.message));
+  let port = 1, iconHits = 0, catHits = 0;
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await page.addInitScript(() => {
+    window.PalmSystem = { launchParams: '{"preload":"full"}' };
+    window.PalmServiceBridge = function () {};
+    window.PalmServiceBridge.prototype.call = function (uri, body) {
+      if (this.onservicecallback) this.onservicecallback(JSON.stringify({ returnValue: true }));
+    };
+    window.close = function () { window.closed = true; };
+  });
+  await page.route('http://localhost:8080/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/assets/devicons.js') return route.continue({ url: base + '/assets/devicons.js' });
+    if (url.pathname === '/api/home/icon') {
+      iconHits++;
+      return route.fulfill({ status: 200, contentType: 'image/png', body: png });
+    }
+    if (url.pathname === '/api/home/now') return route.fulfill({ json: { kind: 'input', port, behindHome: false } });
+    if (url.pathname === '/api/home/catalogue') {
+      catHits++;
+      return route.fulfill({
+        json: {
+          ok: true,
+          layout: {},
+          order: { app: ['app1'], dev: ['hdmi1', 'hdmi2'] },
+          apps: [{ id: 'app1', title: 'Test App', icon: '/api/home/icon?id=app1' }],
+          devices: [
+            { id: 'hdmi1', name: 'HDMI 1', input: 'hdmi1', port: 1 },
+            { id: 'hdmi2', name: 'HDMI 2', input: 'hdmi2', port: 2 }
+          ]
+        }
+      });
+    }
+    return route.fulfill({ json: {} });
+  });
+  try {
+    await page.goto(base + '/assets/homebar-app/index.html');
+    await page.waitForSelector('#row .ico');
+    await page.waitForFunction(() => document.querySelectorAll('#row .tile').length === 3);
+    const pre = await page.evaluate(() => {
+      window.__icoNode = document.querySelector('#row .ico');
+      return { on: document.body.classList.contains('on'), tiles: document.querySelectorAll('#row .tile').length };
+    });
+    if (pre.on) problems.push('Glasshouse Bar: showed window during preload');
+    if (pre.tiles !== 3 || iconHits < 1 || catHits < 1) problems.push('Glasshouse Bar: did not prewarm row and icons while hidden');
+    port = 2;
+    const beforeCat = catHits;
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('webOSRelaunch')));
+    await page.waitForSelector('body.on');
+    await page.waitForFunction(n => window.performance.getEntriesByType('resource').filter(r => r.name.indexOf('/api/home/catalogue') !== -1).length > n, beforeCat);
+    const post = await page.evaluate(() => ({
+      sameNode: document.querySelector('#row .ico') === window.__icoNode,
+      nowNames: Array.from(document.querySelectorAll('#row .tile.now .nm')).map(el => el.textContent),
+      closed: !!window.closed
+    }));
+    if (!post.sameNode) problems.push('Glasshouse Bar: redrew icon DOM node when opened with changed active input');
+    if (post.nowNames.length !== 1 || post.nowNames[0] !== 'HDMI 2') problems.push('Glasshouse Bar: active input dot was ' + JSON.stringify(post.nowNames));
+    if (post.closed) problems.push('Glasshouse Bar: closed on first open');
+
+    // A preload relaunch while open is ignored; distinct keyfilter press ids
+    // toggle immediately (even within 200 ms) while duplicates of the same press do not.
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('webOSRelaunch', { detail: { preload: 'full' } })));
+    const afterPreload = await page.evaluate(() => ({ cls: document.body.className, closed: !!window.__closed }));
+    if (afterPreload.cls !== 'on' || afterPreload.closed) problems.push('Glasshouse Bar: preload relaunch toggled bar: ' + JSON.stringify(afterPreload));
+
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('webOSRelaunch', { detail: { glasshouse: 'bar', press: 10 } })));
+    const afterClose = await page.evaluate(() => document.body.className);
+    if (afterClose !== '') problems.push('Glasshouse Bar: rapid press 10 did not start close: ' + JSON.stringify(afterClose));
+
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('webOSRelaunch', { detail: { glasshouse: 'bar', press: 10 } })));
+    const afterDup = await page.evaluate(() => document.body.className);
+    if (afterDup !== '') problems.push('Glasshouse Bar: duplicate press 10 cancelled close: ' + JSON.stringify(afterDup));
+
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('webOSRelaunch', { detail: { glasshouse: 'bar', press: 11 } })));
+    await page.waitForTimeout(200);
+    const afterReopen = await page.evaluate(() => ({ cls: document.body.className, closed: !!window.__closed }));
+    if (afterReopen.cls !== 'on' || afterReopen.closed) problems.push('Glasshouse Bar: rapid press 11 did not cancel fade-out: ' + JSON.stringify(afterReopen));
+  } finally {
+    await page.close();
+  }
+}
+
 async function visitHomeWeather(browser, base, problems) {
   const page = await browser.newPage();
   page.on('pageerror', e => problems.push('Home weather: ' + e.message));
@@ -549,6 +634,9 @@ async function visitHomePreviewWebos4(browser, base, problems) {
     await page.clock.install();
     await page.goto(base + '/assets/home.html');
     await page.waitForSelector('.tile');
+    if (!await page.locator('.tile.dev.tuner .dhead .dico svg').count()) {
+      problems.push('Home preview on webOS 4: the TV tuner tile has no icon');
+    }
     await page.clock.fastForward(400);
     await page.waitForTimeout(100);
     const type = await page.evaluate(() => {
@@ -1774,14 +1862,52 @@ async function visitHomeVisibility(browser, base, problems) {
     hidden: { app: [], dev: [], ch: [] }, channels: [], hintSeen: true,
     showLastOn: false, showAppCount: false, showCec: false };
   let version = 1, releaseCatalogue = null;
+  const zlib = require('zlib');
+  const crc32 = buf => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+      c ^= buf[i];
+      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const b = Buffer.alloc(12 + data.length);
+    b.writeUInt32BE(data.length, 0); b.write(type, 4, 4, 'ascii');
+    data.copy(b, 8); b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length);
+    return b;
+  };
+  const iconPng = (r, g, b, transBg) => {
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(24, 0); ihdr.writeUInt32BE(24, 4); ihdr[8] = 8; ihdr[9] = 6;
+    const raw = Buffer.alloc(24 * (1 + 24 * 4));
+    for (let y = 0; y < 24; y++) {
+      const row = y * 97;
+      for (let x = 0; x < 24; x++) {
+        const inside = !transBg || (x >= 8 && x < 16 && y >= 8 && y < 16);
+        const o = row + 1 + x * 4;
+        raw[o] = r; raw[o + 1] = g; raw[o + 2] = b; raw[o + 3] = inside ? 255 : 0;
+      }
+    }
+    return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', ihdr),
+      chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+  };
+  const darkTransPng = iconPng(0, 0, 0, true), brightPng = iconPng(255, 255, 255, false);
   const reply = (route, body) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   await page.route('**/api/home/**', route => {
-    const pathname = new URL(route.request().url()).pathname;
+    const url = new URL(route.request().url());
+    const pathname = url.pathname;
+    if (pathname === '/api/home/icon') {
+      const body = url.searchParams.get('id') === 'airplay' ? darkTransPng : brightPng;
+      return route.fulfill({ contentType: 'image/png', body });
+    }
     if (pathname === '/api/home/now') return reply(route, { kind: 'input', port: 1, title: 'Player' });
     if (pathname === '/api/home/catalogue') {
-      const body = { ok: true, layout, layoutVersion: String(version), apps: [],
+      const body = { ok: true, layout, layoutVersion: String(version),
+        apps: [{ id: 'airplay', title: 'AirPlay', icon: '/api/home/icon?id=airplay' },
+          { id: 'opaque', title: 'Opaque', icon: '/api/home/icon?id=opaque' }],
         devices: [{ id: 'player', name: 'Player', port: 1, address: '1.0.0.0' }], channels: [],
-        sources: { channels: 0 }, order: { app: ['lg-home'], dev: ['player'], ch: [] } };
+        sources: { channels: 0 }, order: { app: ['airplay', 'opaque', 'lg-home'], dev: ['player'], ch: [] } };
       const snapshot = JSON.parse(JSON.stringify(body));
       releaseCatalogue = () => reply(route, snapshot);
       return;
@@ -1789,16 +1915,28 @@ async function visitHomeVisibility(browser, base, problems) {
     return reply(route, { ok: true, build: 'one', layoutVersion: String(version) });
   });
   async function check(shown) {
-    const actual = await page.evaluate(() => ({
-      source: document.getElementById('srcTitle').textContent.trim(),
-      last: !!document.querySelector('.tile.dev.last'),
-      count: !!document.querySelector('[data-key="app"] h2 span'),
-      cec: document.querySelector('.tile.dev .st span').textContent.trim(),
-      clock: document.getElementById('clock').getBoundingClientRect().left
-    }));
+    const actual = await page.evaluate(() => {
+      const tile = document.querySelector('.tile.dev');
+      const pathEl = tile.querySelector('.path');
+      const st = tile.querySelector('.st');
+      const scale = document.getElementById('stage').getBoundingClientRect().width / 1920 || 1;
+      const tr = tile.getBoundingClientRect(), pr = pathEl.getBoundingClientRect(), sr = st.getBoundingClientRect();
+      return {
+        source: document.getElementById('srcTitle').textContent.trim(),
+        last: !!document.querySelector('.tile.dev.last'),
+        count: !!document.querySelector('[data-key="app"] h2 span'),
+        cec: tile.querySelector('.st span').textContent.trim(),
+        gap: Math.round((sr.top - pr.bottom) / scale * 10) / 10,
+        bottomPad: Math.round((tr.bottom - sr.bottom) / scale * 10) / 10,
+        clock: document.getElementById('clock').getBoundingClientRect().left
+      };
+    });
     if (actual.source !== (shown ? 'Player' : '') || actual.last !== shown || actual.count !== shown ||
         actual.cec !== (shown ? 'CEC 1.0.0.0' : '')) {
       problems.push('Home visibility: details did not follow the loaded switches: ' + JSON.stringify(actual));
+    }
+    if (!(actual.gap >= 10) || !(actual.bottomPad >= 16)) {
+      problems.push('Home visibility: input tile path and status are cramped: ' + JSON.stringify(actual));
     }
     return actual.clock;
   }
@@ -1868,6 +2006,24 @@ async function visitHomeVisibility(browser, base, problems) {
       titles: [].slice.call(document.querySelectorAll('.row > h2')).filter(h => h.offsetHeight).length
     }));
     if (!(alt.when > alt.source) || alt.titles) problems.push('Home visibility: Alternative View did not apply: ' + JSON.stringify(alt));
+    await page.waitForSelector('.tile.app img.dark-ico');
+    const iconBg = await page.evaluate(() => [].slice.call(document.querySelectorAll('.tile.app img')).map(i => ({
+      src: i.getAttribute('src'), dark: i.classList.contains('dark-ico'), bg: getComputedStyle(i).backgroundColor
+    })));
+    const ap = iconBg.find(i => i.src.includes('id=airplay')), op = iconBg.find(i => i.src.includes('id=opaque'));
+    if (!ap || !ap.dark || ap.bg !== 'rgb(236, 231, 223)' || !op || op.dark) {
+      problems.push('Home visibility: dark transparent icon check failed: ' + JSON.stringify(iconBg));
+    }
+    layout.showAppLabels = false;
+    version++;
+    await page.clock.fastForward(5000);
+    await release();
+    const labelBox = await page.evaluate(() => {
+      const stage = document.getElementById('stage');
+      const nm = document.querySelector('.tile.app .nm');
+      return { cls: stage.classList.contains('no-app-labels'), h: nm ? nm.offsetHeight : -1 };
+    });
+    if (!labelBox.cls || labelBox.h !== 0) problems.push('Home visibility: App labels off left app titles visible: ' + JSON.stringify(labelBox));
   } finally { await page.close(); }
 }
 
@@ -2305,19 +2461,28 @@ async function visitHomeColours(browser, base, problems) {
   await page.route('**/api/home/**', route => {
     const pathname = new URL(route.request().url()).pathname;
     const body = pathname === '/api/home/catalogue'
-      ? { ok: true, layout, layoutVersion: String(version), apps: [], devices: [], channels: [],
-          sources: { channels: 0 }, order: { app: ['lg-home'], dev: [], ch: [] } }
+      ? { ok: true, layout, layoutVersion: String(version), apps: [{ id: 'netflix', title: 'Netflix' }], devices: [], channels: [],
+          sources: { channels: 0 }, order: { app: ['netflix', 'lg-home'], dev: [], ch: [] } }
       : { ok: true, build: 'one', layoutVersion: String(version) };
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   });
   const rgb = hex => 'rgb(' + hex.slice(1).match(/../g).map(v => parseInt(v, 16)).join(', ') + ')';
-  async function check(text, accent) {
-    const actual = await page.evaluate(() => ({
-      text: getComputedStyle(document.getElementById('clock')).color,
-      focus: getComputedStyle(document.querySelector('.tile.focus')).outlineColor
-    }));
+  const rgba = (hex, a) => 'rgba(' + hex.slice(1).match(/../g).map(v => parseInt(v, 16)).join(', ') + ', ' + a + ')';
+  const shadeRgb = (hex, f, a) => 'rgba(' + hex.slice(1).match(/../g).map(v => Math.round(parseInt(v, 16) * f)).join(', ') + ', ' + a + ')';
+  async function check(text, accent, focusBg, idleBg) {
+    const actual = await page.evaluate(() => {
+      const tiles = document.querySelectorAll('.row .tile');
+      return {
+        text: getComputedStyle(document.getElementById('clock')).color,
+        focus: getComputedStyle(document.querySelector('.tile.focus')).outlineColor,
+        focusBg: getComputedStyle(document.querySelector('.tile.focus')).backgroundColor,
+        idleBg: tiles[1] ? getComputedStyle(tiles[1]).backgroundColor : null
+      };
+    });
     if (actual.text !== rgb(text)) problems.push('Home colours: text ' + text + ' rendered as ' + actual.text);
     if (actual.focus !== rgb(accent)) problems.push('Home colours: accent ' + accent + ' rendered as ' + actual.focus);
+    if (focusBg && actual.focusBg !== focusBg) problems.push('Home colours: tile focus bg expected ' + focusBg + ', got ' + actual.focusBg);
+    if (idleBg && actual.idleBg !== idleBg) problems.push('Home colours: tile idle bg expected ' + idleBg + ', got ' + actual.idleBg);
   }
   try {
     await page.clock.install();
@@ -2337,6 +2502,23 @@ async function visitHomeColours(browser, base, problems) {
       await page.waitForFunction(expected => getComputedStyle(document.getElementById('clock')).color === expected, rgb(text));
       await check(text, colours ? colours.accent : text);
     }
+    // Custom tile highlight fill applies in standard view, Alternative View, and resets to the view default.
+    layout.tileHighlight = '#1c4f82';
+    version++;
+    await page.clock.fastForward(5000);
+    await page.waitForFunction(expected => getComputedStyle(document.querySelector('.tile.focus')).backgroundColor === expected, rgba('#1c4f82', 0.86));
+    await check('#ece7df', '#ece7df', rgba('#1c4f82', 0.86));
+    layout.view = 'alternative';
+    layout.colours = { text: '#d4e6f4', accent: '#5fc4ee' };
+    version++;
+    await page.clock.fastForward(5000);
+    await page.waitForSelector('#stage.alternative .tile:not(.focus)');
+    await check('#d4e6f4', '#5fc4ee', rgba('#1c4f82', 0.86), shadeRgb('#1c4f82', 0.6, 0.45));
+    layout.tileHighlight = null;
+    version++;
+    await page.clock.fastForward(5000);
+    await page.waitForFunction(expected => getComputedStyle(document.querySelector('.tile.focus')).backgroundColor === expected, 'rgba(55, 70, 92, 0.96)');
+    await check('#d4e6f4', '#5fc4ee', 'rgba(55, 70, 92, 0.96)', 'rgba(24, 32, 45, 0.78)');
   } finally { await page.close(); }
 }
 
@@ -2345,7 +2527,7 @@ async function visitHomeArrangement(browser, base, problems) {
   page.on('pageerror', e => problems.push('Home arranging: ' + e.message));
   const layout = {
     rows: ['app', 'dev', 'ch'], order: { app: [], dev: [], ch: [] },
-    hidden: { app: [], dev: [], ch: [] }, channels: [], hintSeen: true, searchHintSeen: true
+    hidden: { app: [], dev: [], ch: [] }, folder: [], channels: [], hintSeen: true, searchHintSeen: true
   };
   const defaultOrder = ['netflix', 'youtube', 'lg-home'];
   const saves = [];
@@ -2371,10 +2553,12 @@ async function visitHomeArrangement(browser, base, problems) {
         layout.rows = ['app', 'dev', 'ch'];
         layout.order = { app: [], dev: [], ch: [] };
         layout.hidden = { app: [], dev: [], ch: [] };
+        layout.folder = [];
       } else {
         if (patch.order) Object.assign(layout.order, patch.order);
         if (patch.rows) layout.rows = patch.rows;
         if (patch.hidden) layout.hidden = patch.hidden;
+        if (patch.folder) layout.folder = patch.folder;
       }
       body = { ok: true, layout };
     }
@@ -2421,6 +2605,31 @@ async function visitHomeArrangement(browser, base, problems) {
     await saved;
     await resetCatalogue;
     await page.waitForTimeout(50);
+    // Up from the top row reaches the bottom bar without losing the focused app, and Down returns.
+    await page.keyboard.press('ArrowUp');
+    if (!await page.locator('#btnHide.focus').count()) {
+      problems.push('Home arranging: Up from top row did not focus the bottom bar');
+    }
+    await page.keyboard.press('ArrowDown');
+    if (await page.locator('#banner .btn.focus').count()) {
+      problems.push('Home arranging: Down did not return from the top-row bar jump');
+    }
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowRight');
+    if (!await page.locator('#btnFolder.focus').count()) {
+      problems.push('Home arranging: Right did not focus Into or out of More apps');
+    }
+    await page.keyboard.press('Enter');
+    if (!await page.locator('#bannerState', { hasText: '(in More apps)' }).count()) {
+      problems.push('Home arranging: Into or out of More apps from top row did not folder the app');
+    }
+    // Green toggles More apps even while a tile is picked up, dropping the held state.
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { keyCode: 404, bubbles: true })));
+    if (await page.locator('.tile.held').count() || !await page.locator('#bannerState', { hasText: 'YouTube (in More apps)' }).count()) {
+      problems.push('Home arranging: Green key did not folder the held app cleanly');
+    }
     // An update noticed while arranging must still reload after arranging ends.
     build = 'second';
     const beat = page.waitForResponse(r => new URL(r.url()).pathname === '/api/home/beat');
@@ -2733,7 +2942,8 @@ async function visitHomeEditor(browser, base, problems) {
   const page = await browser.newPage();
   page.on('pageerror', e => problems.push('Home editor: ' + e.message));
   let layout = { rows: ['app', 'dev', 'ch'], order: { app: [], dev: [], ch: [] },
-    hidden: { app: [], dev: [], ch: [] }, channels: ['a'], hintSeen: true, searchHintSeen: true };
+    hidden: { app: [], dev: [], ch: [] }, channels: ['a'], appNames: {}, hintSeen: true, searchHintSeen: true };
+  const baseApps = [{ id: 'one', title: 'One' }, { id: 'two', title: 'Two' }];
   const channels = ['a', 'b', 'c'].map(id => ({ id, name: id.toUpperCase(), number: id }));
   const saves = [];
   let release = null, refuse = false, pendingRestore = false, portChanged = false;
@@ -2742,7 +2952,9 @@ async function visitHomeEditor(browser, base, problems) {
     let body;
     if (pathname === '/api/home') body = { ok: true, supported: { ok: !portChanged }, installed: true,
       enabled: !pendingRestore, restorePending: pendingRestore, active: true, writable: true, layout, history: true };
-    else if (pathname.endsWith('/catalogue')) body = { ok: true, apps: [{ id: 'one', title: 'One' }, { id: 'two', title: 'Two' }], devices: [],
+    else if (pathname.endsWith('/catalogue')) body = { ok: true,
+      apps: baseApps.map(a => layout.appNames[a.id] ? { id: a.id, title: layout.appNames[a.id], defaultTitle: a.title, renamed: true } : a),
+      devices: [],
       channels: channels.filter(c => layout.channels.includes(c.id)),
       order: { app: layout.order.app.length ? layout.order.app : ['one', 'two', 'lg-home'], dev: [], ch: layout.channels }, layout };
     else if (pathname.endsWith('/channels')) body = { ok: true, channels };
@@ -2753,6 +2965,8 @@ async function visitHomeEditor(browser, base, problems) {
       else {
         if (patch.channels) layout.channels = patch.channels;
         if (patch.order) Object.assign(layout.order, patch.order);
+        if (patch.appNames) Object.entries(patch.appNames).forEach(([k, v]) => { if (v) layout.appNames[k] = v; else delete layout.appNames[k]; });
+        if (typeof patch.showAppLabels === 'boolean') layout.showAppLabels = patch.showAppLabels;
         body = { ok: true, layout: JSON.parse(JSON.stringify(layout)) };
         if (saves.length === 1) await new Promise(resolve => { release = resolve; });
       }
@@ -2785,7 +2999,22 @@ async function visitHomeEditor(browser, base, problems) {
     const refused = page.waitForResponse(r => new URL(r.url()).pathname === '/api/home/layout');
     await appRows.first().getByRole('button', { name: 'Later', exact: true }).click();
     await refused; await ready();
-    if (await appRows.first().locator('[translate="no"]').textContent() !== 'One') problems.push('Home editor: refused move remained visible');
+    if (await appRows.first().locator('[translate="no"]').inputValue() !== 'One') problems.push('Home editor: refused move remained visible');
+    refuse = false;
+    const appName = appRows.first().locator('.home-app-name');
+    const renameSave = page.waitForResponse(r => new URL(r.url()).pathname === '/api/home/layout');
+    await appName.fill('Custom One');
+    await appName.press('Enter');
+    await renameSave;
+    if (JSON.stringify(saves[saves.length - 1]) !== JSON.stringify({ appNames: { one: 'Custom One' } })) {
+      problems.push('Home editor: renaming an app did not save appNames: ' + JSON.stringify(saves[saves.length - 1]));
+    }
+    const labelSave = page.waitForResponse(r => new URL(r.url()).pathname === '/api/home/layout');
+    await page.locator('#home-show-app-labels').click();
+    await labelSave;
+    if (JSON.stringify(saves[saves.length - 1]) !== JSON.stringify({ showAppLabels: false })) {
+      problems.push('Home editor: toggling App labels did not save showAppLabels');
+    }
     pendingRestore = true;
     await page.reload();
     await page.waitForSelector('#home-switch:not(:disabled)');
@@ -3016,7 +3245,7 @@ async function visitHomeLauncher(browser, base, problems) {
   page.on('pageerror', e => problems.push('Home launcher: ' + e.message));
   const layout = { rows: ['app', 'dev', 'ch'], order: { app: [], dev: [], ch: [] },
     hidden: { app: [], dev: [], ch: [] }, channels: [], hintSeen: true, searchHintSeen: true };
-  let kept = [], chosen = null, launcherUpload = true;
+  let kept = [], chosen = null, launcherUpload = true, enabled = true, barOffered = false, barEnabled = false;
   const sent = [];
   const minimal = { id: 'minimal', kind: 'builtin', title: 'Glasshouse Minimal', source: 'builtin' };
   const status = () => ({ chosen, launchers: [minimal].concat(kept).map(l => Object.assign({}, l, { chosen: l.id === chosen })) });
@@ -3030,8 +3259,24 @@ async function visitHomeLauncher(browser, base, problems) {
       else if (req.remove) { kept = kept.filter(l => l.id !== req.remove); if (chosen === req.remove) chosen = null; }
       else if ('choose' in req) chosen = req.choose || null;
       body = { ok: true, launchers: status() };
+    } else if (pathname === '/api/home/enable') {
+      sent.push('enable');
+      barEnabled = false;
+      enabled = true;
+      body = { ok: true };
+    } else if (pathname === '/api/home/disable') {
+      sent.push('disable');
+      enabled = false;
+      body = { ok: true };
+    } else if (pathname === '/api/home/bar') {
+      const req = route.request().postDataJSON();
+      sent.push('bar:' + Boolean(req.on));
+      barEnabled = Boolean(req.on);
+      if (barEnabled) enabled = false;
+      body = { ok: true };
     } else if (pathname === '/api/home') {
-      body = { ok: true, supported: { ok: true }, installed: true, enabled: true, active: true, writable: true, layout,
+      body = { ok: true, supported: { ok: true }, installed: true, enabled, active: enabled, writable: true, layout,
+        bar: barOffered ? { offered: true, enabled: barEnabled, standing: 'supported' } : { offered: false, enabled: false },
         launchers: status(), launcherUpload, wallpapers: { choices: ['black'], choice: 'black', slots: {} } };
     } else {
       body = { ok: true, layout, apps: [], devices: [], channels: [], order: { app: [], dev: [], ch: [] }, sources: { channels: 0 } };
@@ -3084,6 +3329,34 @@ async function visitHomeLauncher(browser, base, problems) {
     await stateNames(/ha\.local:8123/);
     if (sent.join() !== '{"choose":"own"}') problems.push('Home launcher: Custom with one set up sent ' + sent.join());
     await page.locator('#home-launcher').waitFor();
+    // All five launcher choices act on a single click, including from LG Home and Glasshouse Bar.
+    barOffered = true;
+    await page.evaluate(() => loadHome());
+    await page.locator('#home-mode-bar').waitFor({ state: 'visible' });
+    sent.length = 0;
+    await page.locator('#home-mode-lg').click();
+    await page.waitForFunction(() => /\bon\b/.test(document.getElementById('home-mode-lg').className));
+    if (sent.join() !== 'disable') problems.push('Home launcher: single-click LG Home sent ' + sent.join());
+    sent.length = 0;
+    await page.locator('#home-switch').click();
+    await page.waitForFunction(() => /\bon\b/.test(document.getElementById('home-switch').className));
+    if (sent.join() !== '{"choose":false},enable') problems.push('Home launcher: single-click Glasshouse Home from LG Home sent ' + sent.join());
+    sent.length = 0;
+    await page.locator('#home-mode-bar').click();
+    await page.waitForFunction(() => /\bon\b/.test(document.getElementById('home-mode-bar').className));
+    if (sent.join() !== 'bar:true') problems.push('Home launcher: single-click Glasshouse Bar sent ' + sent.join());
+    sent.length = 0;
+    await page.locator('#home-mode-minimal').click();
+    await page.waitForFunction(() => /\bon\b/.test(document.getElementById('home-mode-minimal').className));
+    if (sent.join() !== '{"choose":"minimal"},enable') problems.push('Home launcher: single-click Glasshouse Minimal from Bar sent ' + sent.join());
+    sent.length = 0;
+    await page.locator('#home-mode-lg').click();
+    await page.waitForFunction(() => /\bon\b/.test(document.getElementById('home-mode-lg').className));
+    if (sent.join() !== 'disable') problems.push('Home launcher: single-click LG Home from Minimal sent ' + sent.join());
+    sent.length = 0;
+    await page.locator('#home-mode-launcher').click();
+    await page.waitForFunction(() => /\bon\b/.test(document.getElementById('home-mode-launcher').className));
+    if (sent.join() !== '{"choose":"own"},enable') problems.push('Home launcher: single-click Custom from LG Home sent ' + sent.join());
     launcherUpload = false;
     await page.evaluate(() => loadHome());
     await page.locator('#home-launcher-upload-off').waitFor();
@@ -3836,7 +4109,7 @@ async function visitHomeInternetTv(browser, base, problems) {
     await page.goto(base + '/assets/home.html');
     await page.waitForSelector('.row[data-key="iptv"] .tile');
     const names = await page.locator('.row[data-key="iptv"] .tile .nm').allTextContents();
-    if (names[0] !== 'BBC News' || names[2] !== 'Guide') fail('row names ' + JSON.stringify(names));
+    if (names[0] !== 'BBC News' || names[2] !== 'IPTV Guide') fail('row names ' + JSON.stringify(names));
     await page.waitForFunction(() => window.played.includes('http://s.test/x1.m3u8'));
     if (streams[0] !== 'x1' || !(await page.evaluate(() => window.played)).includes('http://s.test/x1.m3u8')) fail('the focused channel was not previewed');
     if (!await waitUntil(page, () => leases.some(l => l.on === true && l.full === false))) fail('no lease while previewing');
@@ -3958,7 +4231,7 @@ async function visitHomeInternetTv(browser, base, problems) {
     await page.goto(base + '/assets/home.html');
     await loaded;
     await page.waitForSelector('.row[data-key="iptv"] .tile');
-    if (await page.locator('.row[data-key="iptv"] .tile .nm').first().textContent() !== 'Guide') fail('a lineup without favourites has no Guide tile');
+    if (await page.locator('.row[data-key="iptv"] .tile .nm').first().textContent() !== 'IPTV Guide') fail('a lineup without favourites has no IPTV Guide tile');
     await key(13);
     await page.waitForSelector('#stage.guiding .gr');
     await key(13);
@@ -4679,12 +4952,51 @@ async function visitHomeLiquidGlass(browser, base, problems) {
   } finally { await page.close(); }
 }
 
+async function visitAdblockCards(browser, base, problems) {
+  const page = await browser.newPage();
+  const fail = message => problems.push('adblock cards: ' + message);
+  page.on('pageerror', error => fail(error.message));
+  let mode = 'ads';
+  const writes = [];
+  let acceptDialog = false;
+  page.on('dialog', d => acceptDialog ? d.accept() : d.dismiss());
+  try {
+    await page.route('**/api/privacy', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.adblock = { enabled: mode !== 'off', mode, custom: null };
+      await route.fulfill({ json: data });
+    });
+    await page.route('**/api/control', async route => {
+      const cmd = route.request().postDataJSON();
+      if (cmd.action === 'setAdBlock') { writes.push(cmd.value); mode = cmd.value; }
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.goto(base + '/?tab=privacy');
+    await page.locator('#pv-adv > summary').click();
+    await page.waitForSelector('#ab-cards #ab-ads.hm-card.on');
+    if (await page.locator('#ab-cards button.hm-card').count() !== 3) fail('expected 3 tier cards');
+    if (await page.locator('#ab-ads .ab-lrow').count() !== 3) fail('expected 3 ledger rows per card');
+    await page.locator('#ab-off').click();
+    await page.waitForFunction(() => document.getElementById('ab-off').classList.contains('on'));
+    acceptDialog = true;
+    await page.locator('#ab-full').click();
+    await page.waitForFunction(() => {
+      const el = document.getElementById('ab-full');
+      return el.classList.contains('on') && el.classList.contains('ab-warn');
+    });
+    await page.locator('#ab-ads').click();
+    await page.waitForFunction(() => !document.getElementById('adblock-reconnect').hidden);
+    if (JSON.stringify(writes) !== JSON.stringify(['off', 'full', 'ads'])) fail('unexpected tier writes: ' + JSON.stringify(writes));
+  } finally { await page.unrouteAll({ behavior: 'wait' }); await page.close(); }
+}
+
 function groups(web, tv) {
   return [
-    { job: 'tabs', tabs: web.map(t => ({ path: '/?tab=' + t, label: 'web ' + t })), visits: [visitHomeAnimations, visitHuesyncSettings, visitInputsAndRemote, visitSaverEntitySlots] },
+    { job: 'tabs', tabs: web.map(t => ({ path: '/?tab=' + t, label: 'web ' + t })), visits: [visitHomeAnimations, visitHuesyncSettings, visitInputsAndRemote, visitAdblockCards, visitSaverEntitySlots] },
     { job: 'tabs', tabs: tv.map(t => ({ path: '/assets/dashboard.html?tab=' + t, label: 'TV ' + t })),
       visits: [visitTvDashboard, visitTvAudio, visitTvPictureWrites, visitPictureUnavailable, visitTvNonOled, visitTvHuesync] },
-    { job: 'home', tabs: [], visits: [visitHomePicture, visitHomePreview, visitHomePreviewOptions, visitHomePreviewWebos4, visitHomePreviewSize, visitHomePreviewSizeDetails, visitInputBarBehindHome, visitHomeUpDown, visitHomePointerOff, visitHomeOrder, visitHomeAvailability, visitHomeSearch, visitHomeWeather, visitHomeWeatherSetting] },
+    { job: 'home', tabs: [], visits: [visitHomePicture, visitHomePreview, visitHomePreviewOptions, visitHomePreviewWebos4, visitHomePreviewSize, visitHomePreviewSizeDetails, visitInputBarBehindHome, visitHomeBarPrewarm, visitHomeUpDown, visitHomePointerOff, visitHomeOrder, visitHomeAvailability, visitHomeSearch, visitHomeWeather, visitHomeWeatherSetting] },
     { job: 'home', tabs: [], visits: [visitHomeArrangement, visitHomeVisibility, visitHomeColours, visitHomeInputsEditor, visitHomeEditor,
       visitHomeRecentsHidden, visitHomeUploads, visitHomeShuffle, visitHomeLauncher, visitHomeReadiness, visitAudioOverride, visitHomeRecents, visitHomeGuide,
       visitHomeFadeAndInputs] },

@@ -23,6 +23,7 @@ var assert = require('assert');
 var fs = require('fs');
 var os = require('os');
 var path = require('path');
+var compat = require('../server/lib/compat');
 var home = require('../server/lib/home');
 
 console.log('Running test-home.js ...');
@@ -1478,9 +1479,19 @@ step('webOS 7, which has no defaultApps setting, still starts: it takes the plac
   });
 });
 
-step('switched on where it is not offered, as after a firmware update to webOS 12, it is switched off at start', function (done) {
-  start({ enabled: true }, { webosVersion: '12.0.0' });
+// No version is known not to run Glasshouse Home; these give lib/compat a
+// limit for the steps that need one, and take it away again.
+function homeLimit(from) {
+  compat.FEATURES.home.from = from;
+  compat.FEATURES.home.tooOld = function () { return 'Glasshouse Home needs webOS ' + from + ' or later.'; };
+}
+function noHomeLimit() { delete compat.FEATURES.home.from; delete compat.FEATURES.home.tooOld; }
+
+step('switched on where it is not offered, it is switched off at start', function (done) {
+  homeLimit(3);
+  start({ enabled: true }, { webosVersion: '2.2.3' });
   home.start(function () {
+    noHomeLimit();
     assert.strictEqual(home.enabled(), false);
     assert.ok(tv.events.indexOf('mount') === -1, 'LG\'s Home is not touched');
     assert.ok(!taken());
@@ -1488,42 +1499,33 @@ step('switched on where it is not offered, as after a firmware update to webOS 1
   });
 });
 
-step('webOS 11 is offered, experimental; webOS 12 and later only with allowExperimentalHome', function (done) {
+step('webOS 11 is offered as tried; webOS 12, untried, is offered with the links to report how it went', function (done) {
   start(null, { webosVersion: '11.2.0' });
   home.status(function (st11) {
-    assert.strictEqual(st11.supported.ok, true, 'no setting needed on webOS 11');
+    assert.strictEqual(st11.supported.ok, true);
     assert.strictEqual(st11.supported.experimental, true);
+    assert.strictEqual(st11.supported.untried, undefined);
     start(null, { webosVersion: '12.0.0' });
-    home.status(function (st0) {
-      assert.strictEqual(st0.supported.ok, false, 'untried there, so not offered by default');
-      start(null, { webosVersion: '12.0.0', allowExperimental: function () { return true; } });
-      home.status(function (st) {
-        assert.strictEqual(st.supported.ok, true);
-        assert.strictEqual(st.supported.experimental, true);
-        done();
-      });
+    home.status(function (st) {
+      assert.strictEqual(st.supported.ok, true, 'offered, untried');
+      assert.strictEqual(st.supported.untried, true);
+      assert.ok(/issues\/new/.test(st.supported.report.problem) && /issues\/new/.test(st.supported.report.works));
+      done();
     });
   });
 });
 
-step('webOS 8 is offered only with allowExperimentalHome, using takeover', function (done) {
+step('webOS 8, untried, is offered and uses takeover', function (done) {
   start(null, { webosVersion: '8.3.1' });
-  home.status(function (st0) {
-    assert.strictEqual(st0.supported.ok, false, 'untried there, so not offered by default');
-    home.enable(function (errRes) {
-      assert.strictEqual(errRes.ok, false, 'enable rejected without allowExperimentalHome');
-      start(null, { webosVersion: '8.3.1', allowExperimental: function () { return true; } });
-      home.status(function (st) {
-        assert.strictEqual(st.supported.ok, true);
-        assert.strictEqual(st.supported.experimental, true);
-        assert.strictEqual(st.supported.standalone, undefined, 'uses takeover rather than standalone');
-        done();
-      });
-    });
+  home.status(function (st) {
+    assert.strictEqual(st.supported.ok, true);
+    assert.strictEqual(st.supported.untried, true);
+    assert.strictEqual(st.supported.standalone, undefined, 'uses takeover rather than standalone');
+    done();
   });
 });
 
-step('webOS 5 and 6 are offered, experimental, standalone, without restarting sam; webOS 3 standalone only with allowExperimentalHome', function (done) {
+step('webOS 5 and 6 are offered, experimental, standalone, without restarting sam; webOS 3, untried, standalone', function (done) {
   start(null, { webosVersion: '5.5.0' });
   home.status(function (st5) {
     assert.strictEqual(st5.supported.ok, true, 'no setting needed on a CX');
@@ -1552,15 +1554,12 @@ step('webOS 5 and 6 are offered, experimental, standalone, without restarting sa
             assert.strictEqual(st4.supported.previewOptions, false, 'webOS 4 omits live preview options');
             assert.strictEqual(st4.supported.restartsApps, undefined);
             start(null, { webosVersion: '3.9.3' });
-            home.status(function (st3) {
-              assert.strictEqual(st3.supported.ok, false, 'untried on webOS 3, so not offered by default');
-              start(null, { webosVersion: '3.9.3', allowExperimental: function () { return true; } });
-              home.status(function (st3on) {
-                assert.strictEqual(st3on.supported.ok, true);
-                assert.strictEqual(st3on.supported.standalone, true, 'run as on webOS 4');
-                assert.strictEqual(st3on.supported.previewOptions, false, 'webOS 3 omits live preview options');
-                done();
-              });
+            home.status(function (st3on) {
+              assert.strictEqual(st3on.supported.ok, true, 'offered on webOS 3, untried');
+              assert.strictEqual(st3on.supported.untried, true);
+              assert.strictEqual(st3on.supported.standalone, true, 'run as on webOS 4');
+              assert.strictEqual(st3on.supported.previewOptions, false, 'webOS 3 omits live preview options');
+              done();
             });
           });
         });
@@ -2166,11 +2165,24 @@ step('the default port stages the page at 8080', function (done) {
   });
 });
 
-step('switching on is refused on an untried webOS, changing nothing', function (done) {
-  start(null, { webosVersion: '8.0.0' });
+step('webOS 2, untried, runs it standalone with the Home press read from the remote, as webOS 3', function (done) {
+  start(null, { webosVersion: '2.2.3' });
+  home.status(function (st) {
+    assert.strictEqual(st.supported.ok, true);
+    assert.strictEqual(st.supported.untried, true);
+    assert.strictEqual(st.supported.standalone, true);
+    assert.strictEqual(st.supported.previewOptions, false);
+    done();
+  });
+});
+
+step('switching on is refused where it cannot run, changing nothing', function (done) {
+  homeLimit(3);
+  start(null, { webosVersion: '2.2.3' });
   home.enable(function (r2) {
+    noHomeLimit();
     assert.strictEqual(r2.ok, false);
-    assert.ok(/webOS 8\.0\.0/.test(r2.error));
+    assert.ok(/webOS 3 or later/.test(r2.error), r2.error);
     assert.deepEqual(tv.events, []);
     done();
   });
@@ -2732,17 +2744,17 @@ step('the picture details stay off until switched on, and the server is told of 
 step('last watched, the app count, CEC addresses and channel logos show until switched off, one at a time', function (done) {
   start(null);
   var l = home.layout();
-  assert.deepEqual([l.showLastOn, l.showAppCount, l.showCec, l.showTvLogos], [true, true, true, true]);
-  home.setLayout({ showCec: false, showTvLogos: false }, function (r) {
-    assert.deepEqual([r.layout.showLastOn, r.layout.showAppCount, r.layout.showCec, r.layout.showTvLogos], [true, true, false, false]);
-    home.setLayout({ showLastOn: false, showAppCount: 'no' }, function (r2) {
-      assert.deepEqual([r2.layout.showLastOn, r2.layout.showAppCount, r2.layout.showCec, r2.layout.showTvLogos], [false, true, false, false]);
+  assert.deepEqual([l.showLastOn, l.showAppCount, l.showAppLabels, l.showCec, l.showTvLogos], [true, true, true, true, true]);
+  home.setLayout({ showCec: false, showTvLogos: false, showAppLabels: false }, function (r) {
+    assert.deepEqual([r.layout.showLastOn, r.layout.showAppCount, r.layout.showAppLabels, r.layout.showCec, r.layout.showTvLogos], [true, true, false, false, false]);
+    home.setLayout({ showLastOn: false, showAppCount: 'no', showAppLabels: 'no' }, function (r2) {
+      assert.deepEqual([r2.layout.showLastOn, r2.layout.showAppCount, r2.layout.showAppLabels, r2.layout.showCec, r2.layout.showTvLogos], [false, true, false, false, false]);
       var saved = home.normalise(JSON.parse(fs.readFileSync(path.join(dir, 'home.json'), 'utf8')));
-      assert.deepEqual([saved.showLastOn, saved.showAppCount, saved.showCec, saved.showTvLogos], [false, true, false, false]);
+      assert.deepEqual([saved.showLastOn, saved.showAppCount, saved.showAppLabels, saved.showCec, saved.showTvLogos], [false, true, false, false, false]);
       home.setLayout({ showAppCount: false }, function (r3) {
-        assert.deepEqual([r3.layout.showLastOn, r3.layout.showAppCount, r3.layout.showCec, r3.layout.showTvLogos], [false, false, false, false]);
-        home.setLayout({ showLastOn: true, showAppCount: true, showCec: true, showTvLogos: true }, function (r4) {
-          assert.deepEqual([r4.layout.showLastOn, r4.layout.showAppCount, r4.layout.showCec, r4.layout.showTvLogos], [true, true, true, true]);
+        assert.deepEqual([r3.layout.showLastOn, r3.layout.showAppCount, r3.layout.showAppLabels, r3.layout.showCec, r3.layout.showTvLogos], [false, false, false, false, false]);
+        home.setLayout({ showLastOn: true, showAppCount: true, showAppLabels: true, showCec: true, showTvLogos: true }, function (r4) {
+          assert.deepEqual([r4.layout.showLastOn, r4.layout.showAppCount, r4.layout.showAppLabels, r4.layout.showCec, r4.layout.showTvLogos], [true, true, true, true, true]);
           done();
         });
       });
@@ -2935,6 +2947,34 @@ step('only #rrggbb colours are kept, since the view writes them into its stylesh
     });
   }
   rejectNext();
+});
+
+step('tile highlight accepts #rrggbb only, stays independent of colours presets, and resets to null', function (done) {
+  start(null);
+  home.status(function (st) {
+    assert.strictEqual(st.layout.tileHighlight, null, 'default is view fill');
+    assert.ok(Array.isArray(st.highlightPresets) && st.highlightPresets[0].id === 'default' && st.highlightPresets[0].colour === null);
+    var bad = ['red;}body{display:none', '#12345', 123, { toString: {} }];
+    function nextBad() {
+      if (bad.length) {
+        return home.setLayout({ tileHighlight: bad.shift() }, function (r) {
+          assert.strictEqual(r.layout.tileHighlight, null);
+          nextBad();
+        });
+      }
+      home.setLayout({ tileHighlight: '#1A2B3C' }, function (r2) {
+        assert.strictEqual(r2.layout.tileHighlight, '#1a2b3c');
+        home.setLayout({ colours: { text: '#d4e6f4', accent: '#5fc4ee' } }, function (r3) {
+          assert.strictEqual(r3.layout.tileHighlight, '#1a2b3c', 'kept when colours preset changes');
+          home.setLayout({ tileHighlight: null }, function (r4) {
+            assert.strictEqual(r4.layout.tileHighlight, null);
+            done();
+          });
+        });
+      });
+    }
+    nextBad();
+  });
 });
 
 step('a failed save switches nothing', function (done) {
@@ -3432,6 +3472,34 @@ step('media servers, USB drives, AirPlay, Screen Share and All Inputs appear in 
                 done();
               });
             });
+          });
+        });
+      });
+    });
+  });
+});
+
+step('custom appNames rename apps in the catalogue and last opened, and clear back to default', function (done) {
+  start({ enabled: true });
+  foreground('netflix');
+  home.setLayout({ appNames: { netflix: '  Flix  ', youtube: '   ' } }, function (r) {
+    assert.ok(r.ok, r.error);
+    assert.deepEqual(r.layout.appNames, { netflix: 'Flix' });
+    home.catalogue(function (c) {
+      var nf = c.apps.filter(function (a) { return a.id === 'netflix'; })[0];
+      assert.strictEqual(nf.title, 'Flix');
+      assert.strictEqual(nf.defaultTitle, 'Netflix');
+      assert.strictEqual(nf.renamed, true);
+      home.now(function (n) {
+        assert.strictEqual(n.title, 'Flix');
+        home.setLayout({ appNames: { netflix: '' } }, function (r2) {
+          assert.ok(r2.ok);
+          assert.strictEqual(r2.layout.appNames.netflix, undefined, 'empty string removes app override');
+          home.catalogue(function (c2) {
+            var nf2 = c2.apps.filter(function (a) { return a.id === 'netflix'; })[0];
+            assert.strictEqual(nf2.title, 'Netflix');
+            assert.strictEqual(nf2.defaultTitle, undefined);
+            done();
           });
         });
       });

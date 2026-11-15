@@ -32,6 +32,7 @@ var names = require('./names');
 var writeJsonAtomic = require('./util').writeJsonAtomic;
 var wallpapers = require('./home-wallpapers');
 var takeover = require('./home-takeover');
+var compat = require('./compat');
 var recent = require('./home-recent');
 var recentApps = require('./home-recent-apps');
 var search = require('./home-search');
@@ -52,7 +53,7 @@ var SETTINGS = 'com.webos.service.settings/';
 var ROWS = ['app', 'rec', 'dev', 'ch', 'iptv'];
 // How a row is ordered: as arranged ('custom'), or the tile opened last first ('recent').
 var SORTS = ['custom', 'recent'];
-var SHOW_KEYS = ['showClock', 'showLastOn', 'showAppCount', 'showCec', 'showTvLogos', 'showPointer'];
+var SHOW_KEYS = ['showClock', 'showLastOn', 'showAppCount', 'showAppLabels', 'showCec', 'showTvLogos', 'showPointer'];
 // Where the weather badge's weather comes from: nowhere, Home Assistant's pushes, or Open-Meteo.
 var WEATHER_SOURCES = ['off', 'ha', 'internet'];
 // The live preview beside the clock: 356x200, 512x288 or 640x360 on the 1920x1080 view.
@@ -155,6 +156,20 @@ var COLOUR_PRESETS = [
   { id: 'ice', text: '#d4e6f4', accent: '#5fc4ee' },
   { id: 'rose', text: '#f4dcdc', accent: '#ec7f8c' },
   { id: 'lilac', text: '#e0d9f6', accent: '#a98ff0' }
+];
+/*
+ * Tile highlight colours offered on the TV app (any #rrggbb can be picked on
+ * the browser dashboard). Default (null) uses the view's built-in charcoal fill
+ * (#141310).
+ */
+var HIGHLIGHT_PRESETS = [
+  { id: 'default', colour: null },
+  { id: 'charcoal', colour: '#141310' },
+  { id: 'slate', colour: '#1c2430' },
+  { id: 'navy', colour: '#12223d' },
+  { id: 'forest', colour: '#142b1d' },
+  { id: 'wine', colour: '#2d1620' },
+  { id: 'plum', colour: '#221930' }
 ];
 var COLOUR_RE = /^#[0-9a-f]{6}$/;
 
@@ -267,7 +282,8 @@ var pictureDetailsFn = function () {};
  * pointed it at their app; only cleanLegacy calls it now.
  * @type {function(string, function(Object): void): void}
  */
-var allowExperimentalFn = function () { return false; };
+// The TV, for the compatibility table and its report links: { webos, model, firmware, glasshouse }.
+var tvInfoFn = function () { return { webos: webosVersion }; };
 var setHomeKeyFn = function (id, cb) { cb({ ok: true, none: true }); };
 // Whether the remote's keys can be read (lib/remotebuttons), for webOS 3's Home button.
 var readsHomeKeyFn = function () { return false; };
@@ -437,6 +453,7 @@ function defaults() {
     widgets: widgets.normalise(null),
     showLastOn: true,
     showAppCount: true,
+    showAppLabels: true,
     showCec: true,
     showTvLogos: true,
     // The Magic Remote's pointer on the view (#1212).
@@ -487,6 +504,8 @@ function defaults() {
     showMediaServers: false,
     // Custom names keyed by device id (e.g. 'hdmi2:apple-tv' or 'hdmi1').
     deviceNames: {},
+    // Custom app labels keyed by app id.
+    appNames: {},
     // Transparent tiles on the Glasshouse Input bar: off by default so stepping
     // through inputs does not repaint translucent tiles over the picture.
     inputBarTransparent: false,
@@ -496,6 +515,8 @@ function defaults() {
     // { text, accent } as #rrggbb, or null for the view's own colours. Pure
     // white until one is chosen.
     colours: { text: '#ffffff', accent: '#ffffff' },
+    // Tile highlight fill colour as #rrggbb, or null for the view's own fill.
+    tileHighlight: null,
     // null until chosen: the first start keeps an empty layout an earlier build left.
     hideLgHomeAtStart: null,
     // LG's Home auto launch as it was before Glasshouse Home switched it off,
@@ -582,9 +603,11 @@ function normalise(raw) {
   d.hideUnused = raw.hideUnused === true;
   d.showMediaServers = raw.showMediaServers === true;
   d.deviceNames = validDeviceNames(raw.deviceNames);
+  d.appNames = validAppNames(raw.appNames);
   d.inputBarTransparent = raw.inputBarTransparent === true;
   // null, saved, is the view's own look; none saved keeps the default.
   if (Object.prototype.hasOwnProperty.call(raw, 'colours')) d.colours = validColours(raw.colours);
+  d.tileHighlight = validHexColour(raw.tileHighlight);
   if (typeof raw.hideLgHomeAtStart === 'boolean') d.hideLgHomeAtStart = raw.hideLgHomeAtStart;
   if (typeof raw.lgAutoLaunch === 'string' && raw.lgAutoLaunch) d.lgAutoLaunch = raw.lgAutoLaunch;
   if (typeof raw.lgAutoLaunchCheck === 'string' && raw.lgAutoLaunchCheck) d.lgAutoLaunchCheck = raw.lgAutoLaunchCheck;
@@ -598,13 +621,19 @@ function validDarkening(v) {
   return n >= 0 && n <= 100 ? n : 100;
 }
 
-function validColours(v) {
-  if (!v || typeof v.text !== 'string' || typeof v.accent !== 'string') return null;
-  var text = v.text.toLowerCase(), accent = v.accent.toLowerCase();
-  return COLOUR_RE.test(text) && COLOUR_RE.test(accent) ? { text: text, accent: accent } : null;
+function validHexColour(v) {
+  if (typeof v !== 'string') return null;
+  var s = v.toLowerCase();
+  return COLOUR_RE.test(s) ? s : null;
 }
 
-function validDeviceNames(v, base) {
+function validColours(v) {
+  if (!v || typeof v !== 'object') return null;
+  var text = validHexColour(v.text), accent = validHexColour(v.accent);
+  return text && accent ? { text: text, accent: accent } : null;
+}
+
+function validCustomNames(v, base, maxKeys) {
   var out = {};
   if (base && typeof base === 'object') {
     Object.keys(base).forEach(function (k) { out[k] = base[k]; });
@@ -620,12 +649,15 @@ function validDeviceNames(v, base) {
     if (typeof val !== 'string') return;
     val = val.replace(/\s+/g, ' ').trim();
     if (!val) delete out[k];
-    else if (Object.keys(out).length < 32 || Object.prototype.hasOwnProperty.call(out, k)) {
+    else if (Object.keys(out).length < maxKeys || Object.prototype.hasOwnProperty.call(out, k)) {
       out[k] = val.slice(0, 60);
     }
   });
   return out;
 }
+
+function validDeviceNames(v, base) { return validCustomNames(v, base, 32); }
+function validAppNames(v, base) { return validCustomNames(v, base, 200); }
 
 function validSnapshot(s) {
   return !!(s && typeof s === 'object' && s.settings && typeof s.settings === 'object' &&
@@ -747,6 +779,7 @@ function setLayout(body, cb) {
     view: body.view !== undefined ? body.view : c.view,
     showLastOn: typeof body.showLastOn === 'boolean' ? body.showLastOn : c.showLastOn,
     showAppCount: typeof body.showAppCount === 'boolean' ? body.showAppCount : c.showAppCount,
+    showAppLabels: typeof body.showAppLabels === 'boolean' ? body.showAppLabels : c.showAppLabels,
     showCec: typeof body.showCec === 'boolean' ? body.showCec : c.showCec,
     showTvLogos: typeof body.showTvLogos === 'boolean' ? body.showTvLogos : c.showTvLogos,
     showPointer: typeof body.showPointer === 'boolean' ? body.showPointer : c.showPointer,
@@ -774,9 +807,11 @@ function setLayout(body, cb) {
     hideUnused: typeof body.hideUnused === 'boolean' ? body.hideUnused : c.hideUnused,
     showMediaServers: typeof body.showMediaServers === 'boolean' ? body.showMediaServers : c.showMediaServers,
     deviceNames: body.deviceNames !== undefined ? oneNamePerPort(validDeviceNames(body.deviceNames, c.deviceNames), body.deviceNames) : c.deviceNames,
+    appNames: body.appNames !== undefined ? validAppNames(body.appNames, c.appNames) : c.appNames,
     inputBarTransparent: typeof body.inputBarTransparent === 'boolean' ? body.inputBarTransparent : c.inputBarTransparent,
     // null puts the view's own colours back.
-    colours: body.colours !== undefined ? body.colours : c.colours
+    colours: body.colours !== undefined ? body.colours : c.colours,
+    tileHighlight: body.tileHighlight !== undefined ? body.tileHighlight : c.tileHighlight
   });
   var widgetCount = widgets.count(next.widgets, next.showClock);
   if (widgetCount > 3 || widgetCount > 2 && (next.showLastOn || next.picture || next.livePreview && !next.previewInTile)) return cb({ ok: false,
@@ -901,10 +936,11 @@ function layoutOf(c) {
     excludedRecents: c.excludedRecents,
     searchHintSeen: c.searchHintSeen, picture: c.picture, livePreview: c.livePreview, search: c.search, recommended: c.recommended,
     fade: c.fade, wallDrift: c.wallDrift, wallCrossfade: c.wallCrossfade, smoothScroll: c.smoothScroll, slidePanels: c.slidePanels,
-    darkening: c.darkening, hideUnused: c.hideUnused, showMediaServers: c.showMediaServers, deviceNames: devNamesNow(c.deviceNames), inputBarTransparent: c.inputBarTransparent, showClock: c.showClock, widgets: widgets.forDisplay(c.widgets), widgetPlacement: widgets.placement(c), rowsBottom: c.rowsBottom, view: c.view,
-    showLastOn: c.showLastOn, showAppCount: c.showAppCount, showCec: c.showCec, showTvLogos: c.showTvLogos, showPointer: c.showPointer, weather: c.weather, weatherPlace: c.weatherPlace, previewAlways: c.previewAlways, previewInTile: c.previewInTile, previewSize: c.previewSize, previewSound: c.previewSound, wallAnim: c.wallAnim,
+    darkening: c.darkening, hideUnused: c.hideUnused, showMediaServers: c.showMediaServers, deviceNames: devNamesNow(c.deviceNames), appNames: c.appNames, inputBarTransparent: c.inputBarTransparent, showClock: c.showClock, widgets: widgets.forDisplay(c.widgets), widgetPlacement: widgets.placement(c), rowsBottom: c.rowsBottom, view: c.view,
+    showLastOn: c.showLastOn, showAppCount: c.showAppCount, showAppLabels: c.showAppLabels, showCec: c.showCec, showTvLogos: c.showTvLogos, showPointer: c.showPointer, weather: c.weather, weatherPlace: c.weatherPlace, previewAlways: c.previewAlways, previewInTile: c.previewInTile, previewSize: c.previewSize, previewSound: c.previewSound, wallAnim: c.wallAnim,
     animTheme: c.animTheme, animSky: c.animSky, animLight: c.animLight, animThemes: ANIM_THEMES,
     wallShuffleMinutes: c.wallShuffleMinutes, shuffleMinutes: SHUFFLE_MINUTES, colours: c.colours,
+    tileHighlight: c.tileHighlight,
     // Not saved: { host, by } while the ad blocker blocks LG's search (lib/home-search).
     searchBlocked: search.blocked() };
 }
@@ -1292,7 +1328,12 @@ function build(c, apps, devs, chans, recs, tv) {
   order.rec = cards.map(function (r) { return r.id; });
   return {
     apps: appList.map(function (a) {
-      var app = { id: a.id, title: a.title, icon: a.icon ? '/api/home/icon?id=' + encodeURIComponent(a.id) : null };
+      var custom = c.appNames && c.appNames[a.id];
+      var app = { id: a.id, title: custom || a.title, icon: a.icon ? '/api/home/icon?id=' + encodeURIComponent(a.id) : null };
+      if (custom && custom !== a.title) {
+        app.defaultTitle = a.title;
+        app.renamed = true;
+      }
       if (a.overlay) app.overlay = true;
       return app;
     }),
@@ -1658,8 +1699,8 @@ function now(cb) {
     });
   }
   launchPoints(function (apps) {
-    var title = null;
-    (apps || []).forEach(function (a) { if (a.id === id) title = a.title; });
+    var title = null, namesMap = readConfig().appNames || {};
+    (apps || []).forEach(function (a) { if (a.id === id) title = namesMap[id] || a.title; });
     cb({ kind: 'app', appId: id, since: lastSource.at, title: title });
   });
 }
@@ -2016,11 +2057,11 @@ function change(action, cb) {
 
 function copy(o) { return JSON.parse(JSON.stringify(o)); }
 
-// webOS 3-6 run Glasshouse Home as a standalone app (com.tvweb.home) with the
+// webOS 2-6 run Glasshouse Home as a standalone app (com.tvweb.home) with the
 // Home key directed to it by the remote key filter, avoiding the sam restarts
 // of takeover that break Widevine DRM, ESN, and HDMI EDID audio on webOS 5 and 6.
 function isStandalone() {
-  return /^[3456]\./.test(String(webosVersion || ''));
+  return /^[23456]\./.test(String(webosVersion || ''));
 }
 
 /*
@@ -2028,9 +2069,10 @@ function isStandalone() {
  * KeyFilters folders nor the configd key, #1222), so every Home press opens
  * LG's ribbon. The press is read from the remote instead (lib/remotebuttons),
  * and a short one opens the view over the ribbon; a held one leaves it.
+ * webOS 2, untried, is taken to be the same.
  */
 function homeKeyRead() {
-  return /^3\./.test(String(webosVersion || ''));
+  return /^[23]\./.test(String(webosVersion || ''));
 }
 
 /*
@@ -2056,24 +2098,20 @@ function isHomeInPlace() {
 
 function supported() {
   var v = String(webosVersion || '');
-  // Tried on a B8 (4.4.3), CX (5.5.0), and C1 (6.5.3). webOS 5 and 6 run
-  // standalone too, while the live preview options (Preview sound, Keep the
-  // preview on, Preview in the tile) are omitted only on webOS 3 and 4.
-  if (/^[56]\./.test(v)) return { ok: true, webos: v, experimental: true, standalone: true };
-  if (/^4\./.test(v) || (/^3\./.test(v) && allowExperimentalFn())) return { ok: true, webos: v, experimental: true, standalone: true, previewOptions: false };
-  if (/^9\./.test(v)) return { ok: true, webos: v };
-  // LG's Home is the same native app as on webOS 9; sam is nudged from the
-  // country's blocked list (lib/samrescan). Tried on a 65UQ801C0SB (7.6.0);
-  // webOS 8 is untried and needs allowExperimentalHome.
-  if (/^7\./.test(v) || (/^8\./.test(v) && allowExperimentalFn())) return { ok: true, webos: v, experimental: true };
-  // LG's Home is a Flutter app there, under the same id and folder (#612).
-  // Tried on a G5 (webOS 10.3.1), and a C5, G3, G4 and C3 (11.2.0); a later
-  // version, not tried, needs the setting.
-  if (/^1[01]\./.test(v) || (parseInt(v, 10) >= 12 && allowExperimentalFn())) return { ok: true, webos: v, experimental: true };
-  return {
-    ok: false, webos: v || null,
-    reason: msg('srv.home.untested', 'Glasshouse Home has been tried only on webOS 4, 5, 6, 7, 9, 10 and 11. This TV runs webOS {version}.', { version: v || '?' })
-  };
+  // Which versions it has been tried on, and which it cannot run on: lib/compat.
+  var c = compat.info('home', tvInfoFn());
+  if (c.standing === 'unsupported') return { ok: false, webos: v || null, reason: c.reason };
+  var out = { ok: true, webos: v };
+  // Untried: offered, with a warning and the links to report how it went.
+  if (c.standing === 'untried') { out.untried = true; out.report = c.report; }
+  // webOS 2 to 6 run it as an app of its own, beside LG's Home (isStandalone).
+  if (isStandalone()) out.standalone = true;
+  // The live preview options (Preview sound, Keep the preview on, Preview in
+  // the tile) are omitted on webOS 2 to 4.
+  if (/^[234]\./.test(v)) out.previewOptions = false;
+  // On the C2's webOS 9 it has been in use longest; elsewhere it says it is experimental.
+  if (!/^9\./.test(v)) out.experimental = true;
+  return out;
 }
 
 /*
@@ -3088,6 +3126,7 @@ function status(cb) {
         history: !!(historyModule && historyModule.enabled && historyModule.enabled()),
         wallpapers: wallpapers.status(),
         colourPresets: COLOUR_PRESETS,
+        highlightPresets: HIGHLIGHT_PRESETS,
         layout: layoutOf(c)
       };
       if (c.lgAutoLaunch === 'on' || hal === 'on' || hal === 'off') {
@@ -3162,7 +3201,7 @@ function init(opts) {
   execFn = opts.exec || execFile;
   systemctlPath = opts.systemctl !== undefined ? opts.systemctl
     : SYSTEMCTLS.filter(function (p) { return fs.existsSync(p); })[0] || '';
-  allowExperimentalFn = opts.allowExperimental || function () { return false; };
+  if (typeof opts.tvInfo === 'function') tvInfoFn = opts.tvInfo;
   homeKeysFn = opts.homeKeys || function () {};
   handOverFn = opts.handOverTileHiding || function () {};
   pictureDetailsFn = opts.pictureDetails || function () {};
@@ -3262,8 +3301,8 @@ function start(done) {
     }
     /*
      * Switched on where it is not offered: a webOS 11 TV updated to webOS 12,
-     * say, or allowExperimentalHome taken out. LG's Home is put back rather
-     * than taken on a version it was never tried on.
+     * say, where lib/compat knows it not to work. LG's Home is put back
+     * rather than taken where it cannot work.
      */
     if (c.enabled && !supported().ok) {
       console.log('home: not offered on this TV (' + supported().reason + '); switched off');

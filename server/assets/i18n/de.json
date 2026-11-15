@@ -63,8 +63,8 @@
     "from": "{name} (in More apps)"
   },
   "home.arrange.keys": {
-    "text": "OK nimmt eine Kachel auf oder legt sie ab. Gehalten verschieben die Pfeile sie oder ihre Reihe, Zurück blendet sie aus oder ein bzw. entfernt einen Sender. Links von einer Reihe legt OK ihre Reihenfolge fest.",
-    "from": "OK picks a tile up or puts it down. Held, the arrows move it or its row, and Back hides or shows it, or removes a channel. Left of a row, OK sets its order."
+    "text": "OK nimmt eine Kachel auf oder legt sie ab. Aufgenommen verschieben die Pfeile sie oder ihre Reihe; abgelegt erreichen Hoch oder Runter diese Leiste. Grün verschiebt eine App in „Weitere Apps“ oder heraus, Rot oder Zurück blendet aus oder entfernt. Links von einer Reihe legt OK die Reihenfolge fest.",
+    "from": "OK picks up or puts down. Held, arrows move it or its row; put down, Up or Down reaches this bar. Green moves an app in or out of More apps, and Red or Back hides or removes it. Left of a row, OK sets its order."
   },
   "home.arrange.moving": {
     "text": "{name} wird verschoben",
@@ -202,10 +202,7 @@
     "text": "Eigene",
     "from": "Custom"
   },
-  "home.colours.desc": {
-    "text": "Die Schrift auf Glasshouse Home und der Akzent, der die gewählte Kachel umrahmt und markiert, was zuletzt lief. Der leisere Text ist ein dunklerer Ton der Textfarbe.",
-    "from": "The text on Glasshouse Home, and the accent that frames the chosen tile and marks what was last on. The quieter text is a shade of the text colour."
-  },
+  "home.colours.desc": {"from": "The text on Glasshouse Home, the highlight behind the chosen tile, and the accent that frames it and marks what was last on. The quieter text is a shade of the text colour.", "text": "Der Text auf Glasshouse Home, die Hervorhebung hinter der gewählten Kachel sowie die Akzentfarbe für deren Rahmen und die zuletzt genutzte Quelle. Gedimmter Text ist eine Abstufung der Textfarbe."},
   "home.colours.glasshouse": {
     "text": "Glasshouse",
     "from": "Glasshouse"
@@ -698,13 +695,12 @@
  "home.search.placeholder": {"text": "Film oder Serie", "from": "Film or series"},
  "home.tv.addTitle": {"text": "Sender hinzufügen", "from": "Add channels"},
  "home.tv.find": {"text": "Sender suchen", "from": "Find a channel"},
- "home.tv.guide": {"text": "Programmführer", "from": "Guide"},
+ "home.tv.guide": {"text": "IPTV-Programmführer", "from": "IPTV Guide"},
  "home.tv.rowLogin": {"text": "{name} hat die Anmeldung abgelehnt: im Dashboard prüfen", "from": "{name} refused the login: check it on the dashboard"},
  "home.tv.rowFailedSince": {"text": "{name} nicht erreichbar, Liste vom {date} wird angezeigt", "from": "Couldn’t reach {name}, showing the list from {date}"},
  "home.tv.rowFailed": {"text": "{name} nicht erreichbar", "from": "Couldn’t reach {name}"},
  "home.tv.rowUpdating": {"text": "Wird aktualisiert", "from": "Updating"},
  "home.tv.rowFrom": {"text": "{n} von {name} hinzugefügt", "from": "{n} added from {name}"},
- "home.tv.guideDesc": {"text": "Was jetzt und später läuft", "from": "What is on now and later"},
  "home.tv.addDesc": {"text": "Aus der Wiedergabeliste", "from": "From your playlist"},
  "home.tv.addArrange": {"text": "Sender hinzufügen: OK öffnet die Liste", "from": "Add channels: OK opens the list"},
  "home.tv.via": {"text": "Internet-TV, {group}: {title}", "from": "Internet TV, {group}: {title}"},
@@ -755,10 +751,9 @@
  "home.choose": {"text": "Launcher auswählen", "from": "Choose your launcher"},
  "home.custom": {"text": "Eigener", "from": "Custom"},
  "home.minimalName": {"text": "Glasshouse Minimal", "from": "Glasshouse Minimal"},
- "home.pressAgain": {"text": "Zum Bestätigen erneut drücken", "from": "Press again to confirm"},
  "home.experimentalAny": {"text": "Experimentell: Es funktioniert möglicherweise nicht immer wie erwartet. Glasshouse Home, Glasshouse Minimal und eigene Launcher ersetzen jeweils LGs Startbildschirm. Wenn einer nicht richtig funktioniert, halten Sie die Home-Taste der Fernbedienung eine Sekunde gedrückt, um LGs Startbildschirm zu öffnen, oder wählen Sie hier LG Home, um zurückzuwechseln. In der ersten halben Minute nach einem Kaltstart zeigt Home eine Meldung, dass es startet.", "from": "Experimental: it may not always work as expected. Glasshouse Home, Glasshouse Minimal and custom launchers each replace LG’s Home screen. If one misbehaves, hold Home on the remote for a second to open LG’s Home, or choose LG Home here to switch back. For the first half minute after the TV starts from cold, Home shows a message that it is starting."},
  "home.restartsAppsAny": {"text": "Auf diesem Fernseher startet der Wechsel weg von LG Home oder zurück, oder das Gedrückthalten von Home für LGs Startbildschirm, die App-Verwaltung des Fernsehers neu, die geöffnete Apps schließt.", "from": "On this TV, switching away from LG Home or back to it, or holding Home for LG’s Home, restarts the TV’s app manager, which closes the apps that are open."},
- "home.launcher.doneOffCustom": {"text": "Fertig. Drücken Sie oben auf Eigener und dann erneut, um ihn zum Startbildschirm des Fernsehers zu machen.", "from": "Done. Press Custom above, then again, to make it the TV’s Home."},
+ "home.launcher.doneOffCustom": {"text": "Fertig. Drücken Sie oben auf Eigener, um ihn zum Startbildschirm des Fernsehers zu machen.", "from": "Done. Press Custom above to make it the TV’s Home."},
  "home.showTvLogosDescName": {"text": "Bei Internet-TV: das Logo der Playlist für jeden Sender. Aus zeigt stattdessen den Namen des Senders.", "from": "On Internet TV: the playlist’s logo for each channel. Off shows the channel’s name in its place."},
  "home.widgets.celsius": {"from": "Celsius (°C)", "text": "Celsius (°C)"},
  "home.widgets.chooseCity": {"from": "Choose a city before switching weather on.", "text": "Vor dem Einschalten des Wetters eine Stadt auswählen."},
@@ -1111,5 +1106,29 @@
  "inputs.showMediaServers": {"text": "Medienserver anzeigen", "from": "Show media servers"},
  "inputs.showMediaServersDesc": {"text": "Zeigt im Netzwerk gefundene DLNA-Medienserver neben den TV-Eingängen an. Aus blendet alle aktuellen und künftigen Medienserver aus.", "from": "Shows DLNA media servers discovered on your network alongside your TV’s inputs. Leave off to hide all current and future media servers."},
  "inputs.bar.transparent": {"text": "Transparente Kacheln", "from": "Transparent tiles"},
- "inputs.bar.transparentDesc": {"text": "Lässt das Bild durch die Kacheln der Leiste scheinen.", "from": "Lets the picture show through the bar’s tiles."}
+ "inputs.bar.transparentDesc": {"text": "Lässt das Bild durch die Kacheln der Leiste scheinen.", "from": "Lets the picture show through the bar’s tiles."},
+ "srv.compat.bar.old": {"text": "webOS 3 hat keine Tastenfilter für die Fernbedienung, die die Eingangsleiste und die Glasshouse Bar öffnen.", "from": "webOS 3 has no remote key filters, which open the input bar and Glasshouse Bar."},
+ "srv.compat.bar.new": {"text": "Ab webOS 11 gehören die Tasten der Fernbedienung LG und können keine App von Glasshouse öffnen.", "from": "From webOS 11 the remote's keys are LG's own, and cannot open an app of Glasshouse's."},
+ "home.compat.untried": {"text": "Für Glasshouse Home, Minimal und eigene Launcher liegt noch keine Meldung vor, dass sie unter webOS {version} funktionieren. Falls einer Probleme macht, wählen Sie LG Home, um alles zurückzusetzen.", "from": "Glasshouse Home, Minimal and custom launchers have not yet been reported working on webOS {version}. If one misbehaves, choose LG Home to put everything back."},
+ "home.compat.untriedBar": {"text": "Für die Glasshouse Bar liegt noch keine Meldung vor, dass sie unter webOS {version} funktioniert. Falls sie Probleme macht, wählen Sie LG Home, um alles zurückzusetzen.", "from": "Glasshouse Bar has not yet been reported working on webOS {version}. If it misbehaves, choose LG Home to put everything back."},
+ "inputs.compat.untried": {"text": "Für die Eingangsleiste liegt noch keine Meldung vor, dass sie unter webOS {version} funktioniert. Falls sie Probleme macht, stellen Sie die Eingangstaste wieder auf die Liste von LG.", "from": "The input bar has not yet been reported working on webOS {version}. If it misbehaves, set the Input key back to LG’s list."},
+ "tv.compat.untried": {"text": "Noch nicht als funktionierend unter webOS {version} gemeldet. Der Tab „Home“ des Web-Dashboards hat Links, um zu melden, wie es läuft.", "from": "Not yet reported working on webOS {version}. The Home tab of the web dashboard has links to report how it goes."},
+ "compat.reportProblem": {"text": "Problem melden", "from": "Report a problem"},
+ "compat.reportWorks": {"text": "Melden, dass es funktioniert", "from": "Tell us it works"},
+ "home.compat.untriedBoth": {"text": "Für Glasshouse Home, Minimal, eigene Launcher und die Glasshouse Bar liegt noch keine Meldung vor, dass sie unter webOS {version} funktionieren. Falls einer Probleme macht, wählen Sie LG Home, um alles zurückzusetzen.", "from": "Glasshouse Home, Minimal, custom launchers and Glasshouse Bar have not yet been reported working on webOS {version}. If one misbehaves, choose LG Home to put everything back."},
+ "compat.copyDetails": {"text": "Details kopieren", "from": "Copy details"},
+ "compat.copied": {"text": "Kopiert", "from": "Copied"},
+ "compat.copyFailed": {"text": "Kopieren fehlgeschlagen", "from": "Could not copy"},
+ "home.appNameLabel": {"text": "App-Name", "from": "App name"},
+ "home.showAppLabels": {"text": "App-Namen", "from": "App labels"},
+ "home.showAppLabelsDesc": {"text": "Unter jedem App-Symbol auf Glasshouse Home und der Glasshouse Bar. Aus lässt nur die Symbole.", "from": "Under each app icon on Glasshouse Home and Glasshouse Bar. Off leaves the icons on their own."},
+ "home.colours.highlight": {"from": "Tile highlight", "text": "Kachelhervorhebung"},
+ "home.colours.highlightHint": {"from": "The fill colour behind the focused tile on Glasshouse Home. Any colour can be picked on the browser dashboard’s Home tab.", "text": "Die Füllfarbe hinter der fokussierten Kachel auf Glasshouse Home. Im Home-Tab des Browser-Dashboards lässt sich jede beliebige Farbe wählen."},
+ "home.highlight.default": {"from": "Default", "text": "Standard"},
+ "home.highlight.charcoal": {"from": "Charcoal", "text": "Anthrazit"},
+ "home.highlight.slate": {"from": "Slate", "text": "Schiefer"},
+ "home.highlight.navy": {"from": "Navy", "text": "Marineblau"},
+ "home.highlight.forest": {"from": "Forest", "text": "Waldgrün"},
+ "home.highlight.wine": {"from": "Wine", "text": "Weinrot"},
+ "home.highlight.plum": {"from": "Plum", "text": "Pflaume"}
 }

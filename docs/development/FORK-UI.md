@@ -23,6 +23,8 @@ The appearance lives in `server/assets/home-liquid-glass.css`. Keep it separate
 from upstream styles. The server includes it inside Home's existing recolourable
 stylesheet before its script reads it; keep that route hook and Home's stylesheet
 link when resolving upstream changes. The deploy list and packages ship the file.
+An explicitly chosen Tile highlight colour overrides the tile fills; resetting it
+restores the fork material without changing the protected stylesheet.
 
 ## Merge an official update
 
