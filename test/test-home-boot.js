@@ -18,10 +18,15 @@ var script = 'webos_major=5\nluna_mock() {\n  case "$*" in\n' +
   '    *launch*) echo "{\\\"returnValue\\\":true}" ;;\n' +
   '  esac\n}\n' + source + '\nhome_open_at_boot\n';
 fs.writeFileSync(path.join(root, 'run.sh'), script);
-['remoteKey', 'lastWarm', 'wakeOnLan', 'ontimer'].forEach(function (reason) {
+var reasons = ['remoteKey', 'lastWarm', 'wakeOnLan', 'ontimer'];
+(function next() {
+  if (!reasons.length) return console.log('Home boot reasons passed.');
+  var reason = reasons.shift();
   try { fs.unlinkSync(path.join(root, 'opened')); } catch (e) {}
   var env = {}; Object.keys(process.env).forEach(function (key) { env[key] = process.env[key]; }); env.BOOT_TEST_REASON = reason;
-  child.execFileSync('/bin/sh', [path.join(root, 'run.sh')], { env: env });
-  assert.strictEqual(fs.existsSync(path.join(root, 'opened')), reason === 'remoteKey' || reason === 'lastWarm', 'CX cold boot reason ' + reason);
-});
-console.log('Home boot reasons passed.');
+  child.execFile('/bin/sh', [path.join(root, 'run.sh')], { env: env }, function (err) {
+    if (err) throw err;
+    assert.strictEqual(fs.existsSync(path.join(root, 'opened')), reason === 'remoteKey' || reason === 'lastWarm', 'CX cold boot reason ' + reason);
+    next();
+  });
+})();
