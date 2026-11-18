@@ -30,6 +30,11 @@ function between(a, b) {
 var timers = [];
 function el() {
   var e = { className: '', style: {}, attrs: {}, children: [], loads: 0, plays: 0 };
+  e.classList = { toggle: function (name, on) {
+    var classes = e.className.split(' ').filter(function (c) { return c && c !== name; });
+    if (on) classes.push(name);
+    e.className = classes.join(' ');
+  } };
   e.getAttribute = function (k) { return e.attrs.hasOwnProperty(k) ? e.attrs[k] : null; };
   e.setAttribute = function (k, v) { e.attrs[k] = v; };
   e.removeAttribute = function (k) { delete e.attrs[k]; };
