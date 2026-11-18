@@ -2256,6 +2256,18 @@ about:blank`) in front.
   compositor's 120 s timer closes a Home window with nothing under it, sam
   launches the last app (`LAUNCH_LASTAPP on_foreground_null`). A Home that
   comes back that way closes the screen saver as it opens.
+- **G3 (webOS 10.3):** with `option.screenSaverTimer` at 10, Glasshouse
+  Home's video background let go 5 s before 10 minutes after the last key
+  brought no screen saver in the minute after: the timer had not run while
+  the video played. Started from Home at that time instead, the screen saver
+  came at once.
+- **G3 (webOS 10.3): a video screen saver started by tvpower is ended as
+  its video starts.** tvpower went from Screen Saver back to Active 2.4 to
+  2.6 s after `turnOnScreenSaver`, in the same millisecond as the Video
+  screen saver's first clip (4K Dolby Vision) reached the media pipeline,
+  from Home and from the Homebrew Channel alike, and with screenmanager's
+  `setScreenSaverMode` `manual` sent just before. The same app launched
+  through sam, with tvpower left Active, played on until a key.
 
 ## sam losing the screen saver app (webOS 9.2.2, C2)
 
@@ -3766,3 +3778,23 @@ With the 0.75-second standalone wait, two remote wakes logged the Home launch
 0.600 s and 0.528 s after the server's Active message. Its watchdog observed
 the view's heartbeat within two and one seconds after those launches. Home
 remained visible through the subsequent native handoff.
+
+## LG Guide covering Glasshouse Home (C3, webOS 10.2.2)
+
+On 16 November 2026, LG's broadcast Guide was visible while
+`applicationManager/getForegroundAppInfo` still named `com.webos.app.home`,
+with category `home`. `surfacemanager/getForegroundWindowInfo` listed Home as
+`_WEBOS_WINDOW_TYPE_CARD`, `com.webos.app.livemenu` as
+`_WEBOS_WINDOW_TYPE_OVERLAY`, and the volume window as
+`_WEBOS_WINDOW_TYPE_VOLUME`. `getFocusedWindowInfo` named `livemenu`, with
+`type: overlaySurface`.
+
+That evening's Glasshouse log recorded three “view not answering” recoveries
+which gave LG's Home its place. Checking only for a different foreground card
+does not recognise this Guide state. Recovery checks match a focused overlay
+to the foreground window list and keep checking after it closes; an unfocused
+or merely cached overlay does not exempt a stopped Home view.
+
+With the correction installed, navigating Guide for at least 30 s kept it
+open. Successive watchdog checks logged that the view was behind
+`com.webos.app.livemenu`, rather than restoring LG's Home.

@@ -12,9 +12,9 @@ Sets what each number key on the remote opens when it is held: an installed app,
 
 # Remote keys
 
-![Remote keys as tiles in streaming buttons, color keys and other keys, each showing what the key does, with buttons on remotes sold elsewhere folded at the end](../screenshots/apps-remote-keys.png)
+![Remote keys as tiles in streaming buttons, voice assistant buttons, color keys and other keys, each showing what the key does, with buttons on remotes sold elsewhere folded at the end](../screenshots/apps-remote-keys.png)
 
-Configures what individual remote buttons do when pressed. Each key appears as a tile showing its active assignment, grouped under **Streaming buttons**, **Color keys**, and **Other keys**. Selecting a tile opens its available choices beneath the row.
+Configures what individual remote buttons do when pressed. Each key appears as a tile showing its active assignment, grouped under **Streaming buttons**, **Voice assistant buttons**, **Color keys**, and **Other keys**. Selecting a tile opens its available choices beneath the row.
 
 On webOS 11, **Ivi**, **Okko**, **Kinopoisk** and **LG Shop** are also offered under Streaming buttons when LG enables their assignments. They can open an app or input, do nothing, or return to **As LG has it**. A listed button may be absent from the physical remote.
 
@@ -25,6 +25,7 @@ Core keys (**Home**, **Back**, volume, mute, channel, and power) are reserved an
 * **As LG has it:** Keeps the TV's default behavior for that key.
 * **Open an app, an HDMI input, or Live TV:** Launches the selected target directly.
 * **Input bar:** Opens Glasshouse's [input bar](inputs.md#glasshouse-input-bar) overlay instead of LG's inputs list.
+* **Glasshouse Bar:** Opens [Glasshouse Bar](home.md#glasshouse-bar) over whatever is playing, while Glasshouse Home or LG's Home keeps the Home button. Offered on webOS 4 to 10, as the Bar is.
 * **Input switcher:** Opens LG's quick input picker on TVs that support it (such as a C5 on webOS 11).
 * **Screen off:** Blanks the display while audio continues playing; pressing any key turns the screen back on.
 * **Power off:** Puts the TV into standby on key release. When using TVs side by side, assigning this to a Magic Remote's RF button allows putting one TV into standby without an IR signal affecting the other. (The dedicated Power button is unchanged, and power actions are not offered in Quick Access).
