@@ -806,7 +806,8 @@ again, Yellow switching that player to MPEG-TS, a refused format save shown
 with OK to retry, a late save reply leaving a reopened player alone, OK during
 the dwell giving one stream and keeping the player's picture,
 the channel list changing channel after releasing the last stream, Back, the
-guide's schedule, and the add panel listing a playlist's groups. It then
+guide's schedule, Back from a channel picked in the guide returning to the
+same guide row, and the add panel listing a playlist's groups. It then
 drives the channel manager the same way: a hidden group left out, a group's
 channels listed and added whole, a star, a Shift-click run added from the
 bar in one edit, Delete taking a selected channel out, Escape clearing a
@@ -894,3 +895,7 @@ before closing each page, so pending stats replies cannot outlive the page.
 `test-quickaccess-restore.js` checks that what LG had on a Quick Access key is kept the first time it is changed and only then, that As LG has it puts it back, Quick Help on 9 among them, that restoring puts back every key changed, the owner's own choices included, and that a key changed before anything was kept gets LG's default.
 
 `test-remote-availability.js` checks the lightweight Remote availability route: Quick Access needs one settings read, remote keys are checked only as a fallback, and neither path collects the Apps catalogue or writes settings.
+
+`test-remotekeys-webos11.js` also covers known-library Guide and Input key
+patches, unsupported builds, restoring LG’s keys, and compositor restart
+notifications with injected commands.

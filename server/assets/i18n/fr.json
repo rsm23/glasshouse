@@ -3567,5 +3567,7 @@
  "home.widgets.close": {"text": "Fermer", "from": "Close"},
  "home.calendar.openCloud": {"from": "Open Google Cloud", "text": "Ouvrir Google Cloud"},
  "home.widgets.right": {"from": "Move right", "text": "Déplacer à droite"},
- "home.store.weather": {"text": "Utilise la ville et les unités choisies sous Météo. Activer ce widget autorise les requêtes météo.", "from": "Uses the city and units selected under Weather. Turning this widget on permits weather requests."}
+ "home.store.weather": {"text": "Utilise la ville et les unités choisies sous Météo. Activer ce widget autorise les requêtes météo.", "from": "Uses the city and units selected under Weather. Turning this widget on permits weather requests."},
+ "apps.remoteKeys.guideNative": {"text": "Sur cette TV, la touche Guide nécessite une modification du gestionnaire de touches de LG. L’activer redémarre l’écran de la TV une fois, puis à chaque démarrage de la TV.", "from": "On this TV the Guide key needs a change to LG’s key handler. Setting it restarts the TV’s screen once, and again each time the TV starts."},
+ "apps.remoteKeys.inputNative": {"text": "Sur cette TV, la touche Input nécessite une modification du gestionnaire de touches de LG. L’activer, ou revenir à la liste de LG, redémarre l’écran de la TV une fois, et la modification est refaite à chaque démarrage de la TV.", "from": "On this TV the Input key needs a change to LG’s key handler. Setting it, or setting it back to LG’s list, restarts the TV’s screen once, and the change is made again each time the TV starts."}
 }

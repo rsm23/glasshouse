@@ -3567,5 +3567,7 @@
  "home.widgets.close": {"text": "Cerrar", "from": "Close"},
  "home.calendar.openCloud": {"from": "Open Google Cloud", "text": "Abrir Google Cloud"},
  "home.widgets.right": {"from": "Move right", "text": "Mover a la derecha"},
- "home.store.weather": {"text": "Usa la ciudad y las unidades elegidas en Tiempo. Activar este widget permite solicitudes meteorológicas.", "from": "Uses the city and units selected under Weather. Turning this widget on permits weather requests."}
+ "home.store.weather": {"text": "Usa la ciudad y las unidades elegidas en Tiempo. Activar este widget permite solicitudes meteorológicas.", "from": "Uses the city and units selected under Weather. Turning this widget on permits weather requests."},
+ "apps.remoteKeys.guideNative": {"text": "En esta TV, la tecla Guía necesita un cambio en el gestor de teclas de LG. Al configurarla, la pantalla de la TV se reinicia una vez, y de nuevo cada vez que se enciende la TV.", "from": "On this TV the Guide key needs a change to LG’s key handler. Setting it restarts the TV’s screen once, and again each time the TV starts."},
+ "apps.remoteKeys.inputNative": {"text": "En esta TV, la tecla Input necesita un cambio en el gestor de teclas de LG. Al configurarla, o al volver a la lista de LG, la pantalla de la TV se reinicia una vez, y el cambio se vuelve a hacer cada vez que se enciende la TV.", "from": "On this TV the Input key needs a change to LG’s key handler. Setting it, or setting it back to LG’s list, restarts the TV’s screen once, and the change is made again each time the TV starts."}
 }
