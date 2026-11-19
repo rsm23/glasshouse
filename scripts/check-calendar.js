@@ -33,6 +33,7 @@ module.exports = async function visitHomeCalendar(browser, base, problems) {
     return reply({ ok: true, layoutVersion: String(version), build: 'calendar-fixture', covered: false });
   });
   async function editor() {
+    await page.locator('#home-subnav button[data-home-view="appearance"]').click();
     await page.getByRole('button', { name: 'Manage widgets', exact: true }).click();
     await page.locator('[data-widget-pick="calendar"]').click();
     await page.waitForFunction(() => homeCalendarStatus && !homeCalendarBusy);

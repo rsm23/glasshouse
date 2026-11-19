@@ -1032,6 +1032,45 @@ Reported on PR #910 on 27 October 2026.
 - **Exiting an app lands on the last input**, from LG's Exit dialog or Back on
   LG's Apps, not on Home.
 
+## LG's Home after an app closes (OLED55C16LA, webOS 6.5.3, firmware 03.53.45)
+
+- **sam opens LG's Home about 1 s after the app in front closes.** The app's
+  window went at 8932.21 s and `last_input_handler` launched
+  `com.webos.app.home` (`mode: "last_input"`) at 8933.23 s, with
+  `lastInputApp` at `com.webos.app.hdmi1`.
+- **sam skips it when another full-screen app is starting.** Glasshouse Home
+  launched on the closing app's `close` event from
+  `applicationManager/getAppLifeEvents` was in front 0.12 s after it, and
+  `last_input_handler` launched nothing in 10 of 10 closes. sam's strings
+  name the case `skip_launching_last_input_app`.
+- **An app left for another gets `background`, not `close`.** Opening NPO
+  Start over the Glasshouse app gave the Glasshouse app `background`; `close`
+  came only from closing it. Switching inputs (Live TV to HDMI 1, HDMI 1 to
+  HDMI 3 and back) gave the input left `background` each time.
+- **An app opening another and exiting sends `close` while the other
+  starts.** Launching Netflix over YouTube and closing YouTube at once gave
+  `launch netflix`, then `close youtube.leanback.v4`, then
+  `foreground netflix` about 0.5 s later. A preload sends `preload` and
+  `background` (status `preload`), not `launch`.
+- **Switching off, tvpower's steps come before any close.** With the remote's
+  power key, `getPowerState` replied `Request Power Off`, `Request Active
+  Standby`, `Request Suspend` and `Prepare Suspend`, each with state `Active`
+  and `onOff: "off"`, within 0.14 s. sam's closes followed 0.2 to 0.5 s after
+  the first: `windowPolicy` for inputs behind the app in front, `powerOff`
+  for Glasshouse Home, none for AirPlay. State `Suspend` came 1.74 s after
+  the first step. LG's YouTube in front got `background`; a sideloaded
+  YouTube build got `close`, 1.5 s before `Suspend`.
+- **LG's Home takes the screen back while it starts.** Covered about 0.1 s
+  after it showed, its card window went invisible and visible again about
+  0.5 s later with no launch in sam, and sam named it in front. Covering it
+  again at once repeated this up to seven times after one close; covering it
+  once it had been in front 0.6 s did not, in 12 of 12. Its QML shows its
+  window from several launch handlers (`launching`, `relaunching`, the
+  registerApp `relaunch` event, and a launch mode kept until it is ready),
+  and hides it on `background`, so a handler still to run shows it again.
+  Its own `printLog` lines go to a `com.webos.app.home` PmLog context that
+  the firmware does not register, so they are not in `/var/log/messages`.
+
 ## Glasshouse Home's frames (C2, webOS 9.2.2; B8, webOS 4.4.3)
 
 Measured with `scripts/tv.sh <tv> frames` (testing.md), in Alternative View:
@@ -1995,6 +2034,42 @@ manager launched only HDMI 4 in nine minutes of the same file, and set back to
   opens the bar from the key on the TV and wherever else LG's code opens it, so the
   change is made only while the Input key is set to the bar.
 
+## The Home key's launch, native key filters (OLED48C31LA, webOS 11.2.0, firmware 44.00.92)
+
+- **Settings and category do not choose the app.** `general.defaultApps.home`
+  set with `applicationManager/setDefaultApp` to another app was accepted and
+  read back, an app declaring `appCategory: ["home"]` was installed, and the
+  Home key still opened `com.webos.app.home` each time. sam keeps the default
+  apps in the system profile (`OnSystemProfileDefaultAppsChanged`), whose
+  `defaultApps.categories.home` is `com.webos.app.home` in
+  `/etc/webos-profile/platform/dynamic/senior_normal/profile.json`. A profile of
+  its own in that folder (a copy of the folder mounted over it, with
+  `debug/rescan` and `enableProfile`, which answered true) was not found by
+  `getProfiles` and changed nothing.
+- **The id is not in the library.** `libsystemUI.so`'s `handleHomeKeys` calls
+  `launchHomeApp`, which builds `{"launchType":"homeKey","activateType":...,
+  "category":"home","params":...}` and passes it to the launcher's
+  `launchDefaultApp`, slot 0x5c of an object's table. No text there names
+  `com.webos.app.home`, and `ls-monitor` on the public bus shows nothing of the
+  call.
+- **A call that launches by id sits next to it.** The function after
+  `launchHomeApp` launches LG's settings for an always-on display, through slot
+  0xc0 with an id (`com.palm.app.settings`, 21 characters) and parameters
+  (`{"target":"LightingSettings"}`, 29) it builds from literals. With the id and
+  parameters made `com.tvweb.homebar` and `{"glasshouse":"bar"}` (their lengths
+  set in the code and the literals pointed at padding after `.eh_frame`) and
+  `launchHomeApp` made to call it and return, the Home key opened Glasshouse
+  Bar from an app, and LG's Home showed when the app closed.
+- **With the home app in front the key is not launched.** `handleHomeKeys`
+  compares the id of the app in front with the home app's, and where they are
+  the same sends the key to that app (LG's Home scrolled to the top) and does
+  not call `launchHomeApp`. The branch is a `beq.w` after a `memcmp`, 4 bytes
+  that a `nop.w` makes fall through, and then the Home key from LG's Home opens
+  the bar too, 57 bytes changed in all. With Glasshouse Home in front the bar's
+  own check closes it unseen.
+- **The compositor's restart leaves no app.** With Glasshouse Home off nothing
+  opens LG's Home after it, and the screen stays black until an app is launched.
+
 ## Promoted stub apps (G3, webOS 9.2.2)
 
 On 18 October 2026, with a network-wide ad blocker in the house switched off,
@@ -2749,6 +2824,35 @@ Measured on 26 October 2026 on a 50QNED72B6B (43.11.85), Quick Start+ off.
   `com.webos.app.home` from there brought Glasshouse Home to the front.
 - **With Quick Start+ on**, a wake by the remote from Active Standby or
   Suspend had Glasshouse Home in front with no Live TV before it.
+
+## What the TV opens after Wake-on-LAN (G3, webOS 10.3.0)
+
+Measured on 19 November 2026 on an OLED65G39LA (firmware 33.31.24) on
+Wi-Fi, Quick Start+ on, `homeAutoLaunch` `on`, a PS5 on HDMI 2 with
+SIMPLINK on.
+
+- **Woken from Suspend by a magic packet the reason is `wakeOnWiFi`.**
+  bootd launched `com.webos.app.home` as its first app and, 0.03 s later,
+  the last input (`com.webos.app.hdmi2`, caller `com.webos.bootManager`),
+  which was in front 0.2 s in; the PS5 woke over HDMI-CEC. Its `Input App`
+  action ran because `Last App Booting` stayed off. With the remote
+  (`remoteKey`) the same TV woke on Home with no input launched.
+- **`Last App Booting` follows `firstAppByPowerOnReason`.** With
+  `/var/luna/preferences/bootd.json`, a copy of `/etc/palm/bootd.json` with
+  `wakeOnWiFi` and `wakeOnLan` mapped to `com.webos.app.home`, read after a
+  reboot, a wake from Suspend logged `Trigger 'Last App Booting'` and
+  `doExtAppLaunching`, had `com.webos.app.home` in front 1.1 s in and
+  launched no input.
+- **bootd reads `fullHomeBootingPowerOnReasons` once, about 10 s into a
+  boot.** `com.webos.service.config/setConfigs` adding `wakeOnWiFi` returned
+  true and `getConfigs` gave the new list, but a wake still launched the
+  input; after a reboot bootd's own request at 10.2 s still got LG's list,
+  though `getConfigs` gave the new one later.
+- **A magic packet sent to the TV's IP address does not wake it** from
+  Suspend: the sender has no ARP answer for it. Sent to the network's
+  broadcast address it woke in about 3 s.
+- **Auto Power Sync (`simplinkAutoPowerOn`) is not what wakes the device.**
+  The input put in front does.
 
 ## What the TV opens as it starts (C9, webOS 4.10.0)
 

@@ -190,6 +190,7 @@ function homeWidgetReview(zone) {
   const controls = { lastWatched: 'home-show-last', picture: 'home-picture', topPreview: 'home-preview', previewDetails: 'home-picture', weatherLocation: 'home-widget-city' };
   if (['lastWatched', 'picture', 'topPreview', 'previewDetails'].includes(reason)) {
     if (!homeWidgetClose()) return;
+    setHomeSubView('behavior');
   } else {
     homeWidgetSelect(reason === 'weatherLocation' ? 'weather' : reason === 'footballLeagues' ? 'football' : reason === 'calendarSelection' ? 'calendar' : homeWidgetLayoutSelected || 'clock');
   }
