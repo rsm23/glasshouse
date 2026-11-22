@@ -18,10 +18,11 @@ if (nodeMajor < 8) {
 }
 
 var src = fs.readFileSync(path.join(__dirname, '..', 'server', 'assets', 'ui', 'home.js'), 'utf8');
-var m = /async function homeSaveLayout\(patch\) \{[\s\S]*?\n\}\n/.exec(src);
+var m = /async function homeSaveLayout\(patch, onSaved\) \{[\s\S]*?\n\}\n/.exec(src);
 assert.ok(m, 'homeSaveLayout found');
 
 var posts = [];
+var saved = 0;
 var errors = [];
 var throwInLoad = true;
 var ctx = {
@@ -41,11 +42,12 @@ var ctx = {
 vm.createContext(ctx);
 vm.runInContext(m[0] + '\nthis.homeSaveLayout = homeSaveLayout;', ctx);
 
-ctx.homeSaveLayout({ boardCrests: 'both' }).catch(function () {}).then(function () {
+ctx.homeSaveLayout({ boardCrests: 'both' }, function () { saved++; }).catch(function () {}).then(function () {
   assert.strictEqual(ctx.homeSaving, false, 'not left saving after a reload that threw');
-  return ctx.homeSaveLayout({ boardCrests: 'crests' });
+  return ctx.homeSaveLayout({ boardCrests: 'crests' }, function () { saved++; });
 }).then(function () {
   assert.deepEqual(posts, [{ boardCrests: 'both' }, { boardCrests: 'crests' }], 'the next change is saved');
+  assert.strictEqual(saved, 2, 'successful saves call back even when the following reload fails');
   console.log('  ✓ a save that ends in an error does not stop the next one');
   console.log('\nALL test-home-save-ui.js assertions passed!\n');
 }).catch(function (e) { console.error(e); process.exit(1); });
