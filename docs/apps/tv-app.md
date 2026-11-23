@@ -26,6 +26,11 @@ The **Picture** tab has the same settings as the web dashboard's
 slider starts adjusting it: Left and Right change it, faster while held, Up and
 Down take bigger steps, and OK or Back finish.
 
+### OLED care
+
+The **OLED Care** tab shows Screen shift and Logo dimming values in the TV's
+selected language, using the same labels as the web dashboard.
+
 ### Audio capabilities
 
 The **Audio** tab has the same rows as the web dashboard's
