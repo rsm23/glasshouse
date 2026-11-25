@@ -1700,6 +1700,27 @@ rebooted, through a night in standby. lginput2's luna methods include
 `enableLoggingMotion`, `getSensorData` and `enablePrintRfStatus`, none of which
 Glasshouse calls; `getConnectionStatus` and `getDeviceInfo` left it at 0%.
 
+## The ?, 123 and Home Hub buttons in the key filters (C5, webOS 10.3.0)
+
+On an OLED48C56LB (webOS 10.3.0) with an MR25GA, LG's `appLaunch.js` in
+`/usr/lib/qt5/qml/KeyFilters/` names the ? button as `WebOS.Key_webOS_Multikey`: a press calls
+`launchAccessibility`, and a 2 s hold, timed by `longPressTimer`, `launchAccessibilityOverlay`,
+unless `settingsService.disableAccessibilityLaunch`. The key reaches Linux as code 1124,
+`IR_KEY_MULTIKEY`. The Home Hub button (`IR_KEY_INPUT_HUB`, Linux code 1023) reaches the filters
+as `Qt.Key_Video` (`0x010000f3` in `/usr/share/X11/xkb/keycodes/lg`): `appLaunch.js` launches
+`inputHubAction.appId` with the last input (`applicationManager.checkLaunch`), passing the key on
+where that app is already full screen, or, where `inputHubAction.action` is `showInputPicker`,
+shows `com.webos.app.quickinputpicker`.
+
+The 123 button reaches the filters as `WebOS.Key_webOS_ScreenRemote` (Qt `0x01200032`; Linux
+code 994, `IR_KEY_SCREEN_REMOTE`). `appLaunch.js` sends it on to YouTube's window, leaves it to a
+foreground app whose info has `handleScreenRemoteKey` (the web browser shows its own menu) and to
+the screen saver, opens `com.webos.app.multiviewsettings` in multi-view, and otherwise asks
+`systemUIManager/launch` for `com.webos.app.screenremote`: LG's on-screen remote, here a list of
+the user manual, Sport, Quick Help and the four colour keys. That id is not an app
+(`getAppInfo` refuses it); `systemUi.js` closes it as `screenRemoteView`. Held, the button
+toggles audio description, `AD/SAP` printed under it.
+
 ## MR25GA battery (C5, webOS 11.2)
 
 OLED77C5PUA.DUSQLJR, firmware 43.21.31, read on 3 November 2026:
@@ -1936,6 +1957,28 @@ and showed Home's, and under four minutes later Jellyfin was no longer running.
 With `setPreloadPolicy` `isEnabled: false` for `com.webos.app.home` the preload
 manager launched only HDMI 4 in nine minutes of the same file, and set back to
 `true` it launched Home 8 s later.
+
+## Streaming buttons with the screen off open LG's apps (OLED48C56LB, webOS 10.3.0)
+
+With the screen off (`tvpowerd`: `Screen Off`, from `power/turnOffScreen`) a press of
+a streaming button never reaches the JavaScript key filter. About 200 to 260 ms
+after the press sam logs `NL_APP_LAUNCH_BEGIN` for the button's app, with
+`caller_id: com.webos.platformstarfish` and `mode: hotKey`, in the same millisecond
+as `tvpowerd` moves `Screen Off` to `Active`. A launch from the filter has
+`com.webos.surfacemanager` as its caller. Netflix (`netflix`), Prime Video
+(`amazon`), Disney+ (`com.disney.disneyplus-prod`), LG Channels
+(`com.webos.app.lgchannels`) and Rakuten TV (`ui30`) all did it, with Glasshouse
+holding the key as Nothing or as Screen off; with the screen on the same keys
+opened nothing. The Alexa button (`KEY_ALEXAVOICE`) only woke the screen.
+
+The apps are the ones in the settings service's `other.mapping_info`, LG's list of
+streaming buttons (35 entries on this TV, each `{ name: { app_id, launch_param,
+isActive } }`; the list webOS 11's key filters read). With the `lgchannels` entry
+set to `isActive: false` (the rest of the list as it was), the press of LG
+Channels with the screen off woke the TV and opened nothing, and no toast window
+opened; with the entry as LG has it, the same press opened LG Channels five times
+out of five. LG did not write the list back while the screen was off or when it
+woke.
 
 ## Native key filters (C5, webOS 11.2.0)
 

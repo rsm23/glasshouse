@@ -262,15 +262,32 @@ var KEYS = [
   { key: 'googleassistant', symbol: 'WebOS.Key_webOS_GoogleVoice', title: 'Google Assistant' },
   { key: 'voice', symbol: 'WebOS.Key_webOS_Voice', title: 'Microphone', replacesVoice: true },
   { key: 'apps', symbol: 'WebOS.Key_webOS_Apps', title: 'Apps' },
-  // Only webOS 11's native filters let these be changed (NATIVE_ACTIONS,
-  // NATIVE_SETTINGS); the JavaScript filter leaves them out, so its file is
-  // unchanged. Home Hub is the MR25's house-in-a-circle button (IR 1031); the
-  // ? button (IR 1132) is LG's custom button, with an action of its own when held.
-  { key: 'homehub', title: 'Home Hub', nativeOnly: true },
+  // webOS 11's native filters change these (NATIVE_ACTIONS, NATIVE_SETTINGS).
+  // Home Hub is the MR25's house-in-a-circle button (IR 1031); the ? button
+  // (IR 1132) is LG's custom button, with an action of its own when held.
+  //
+  // Home Hub and ? are also filter keys where LG's JavaScript filters name
+  // them, as appLaunch.js does on an OLED48C56LB (webOS 10.3.0): Home Hub as
+  // Qt.Key_Video, opening the app LG sets for it (inputHubAction) or the input
+  // picker; ? opening the accessibility menu on a press and its overlay on a
+  // 2 s hold. Set there, a key takes both press and hold, as the microphone
+  // does, and only webOS 11's native setting cannot be left doing nothing.
+  //
+  // Qt.Key_Video is a plain Qt key that another firmware could give another
+  // button, so Home Hub is offered only where LG's key table
+  // (/usr/share/X11/xkb/keycodes/lg) gives it to the Home Hub button, named
+  // lg: keyTable.
+  { key: 'homehub', symbol: 'Qt.Key_Video', lg: 'IR_KEY_INPUT_HUB', keyTable: true, title: 'Home Hub' },
   // The MR25's AI button reads no value: see NATIVE_SERVICE_KEYS.
   { key: 'ai', title: 'AI', nativeOnly: true, turnsOffVoice: true },
-  { key: 'multikey', title: '? button', nativeOnly: true, noNothing: true },
+  { key: 'multikey', symbol: 'WebOS.Key_webOS_Multikey', title: '? button', noNothing: true },
   { key: 'multikeyhold', title: '? button, held', nativeOnly: true, noNothing: true },
+  // The 123 button, a filter key only: appLaunch.js on an OLED48C56LB (webOS
+  // 10.3.0) shows LG's on-screen remote on a press (systemUIManager,
+  // com.webos.app.screenremote: user manual, Sport, Quick Help and the colour
+  // keys), hands it to YouTube and apps that ask for it, and a hold toggles
+  // audio description. Set, the filter takes all of that.
+  { key: 'screenremote', symbol: 'WebOS.Key_webOS_ScreenRemote', title: '123 button', filterOnly: true },
   // The channel rocker. On webOS 10 and below the JavaScript key filter names
   // it (symbol), where a key that is set is accepted and so no longer changes
   // the channel. On webOS 11 the filter does not carry it; lib/guidepatch has
@@ -321,6 +338,8 @@ var filtersDir = LG_FILTERS_DIR;
 var WEBOS_PLUGIN = '/usr/lib/qt5/qml/WebOS/Global/libwebosglobalplugin.so';
 var webosPlugin = WEBOS_PLUGIN;
 var tvKeys = null;      // the symbols this TV's filters name, read once
+var LG_KEY_TABLE = '/usr/share/X11/xkb/keycodes/lg';
+var keyTablePath = LG_KEY_TABLE;
 var nativeFilters = null; // whether configd names native filters, once answered
 var switcherFound = null; // whether the TV has INPUT_SWITCHER, once answered
 var SubscriptionCtor = null; // luna.Subscription, to follow LG's settings
@@ -353,6 +372,7 @@ function init(opts) {
     exec: opts.guideExec, mounts: opts.guideMounts, mountInfo: opts.guideMountInfo, luna: lunaFn,
     profileOverrideDir: opts.profileOverrideDir, profileWaitMs: opts.profileWaitMs, profilePollMs: opts.profilePollMs });
   filtersDir = opts.filtersDir || LG_FILTERS_DIR;
+  keyTablePath = opts.keyTablePath || LG_KEY_TABLE;
   webosPlugin = opts.webosPlugin || WEBOS_PLUGIN;
   tvKeys = null;
   nativeFilters = null;
@@ -398,6 +418,27 @@ function keyByName(name) {
  * filters only have cases for Yellow and Blue, passing Red and Green straight
  * to the app in front.
  */
+// A filter symbol as LG's key table names its Qt key: Qt.Key_Video is Key_Video, WebOS.Key_webOS_Guide Key_webOS_Guide.
+function qtName(symbol) {
+  return String(symbol || '').replace(/^(Qt|WebOS)\./, '');
+}
+
+/*
+ * LG's key table, as { button name: { code, qt } }: lines such as
+ * "<IR_KEY_INPUT_HUB> = 1031; // Qt::Key_Video=0x010000f3". Empty where the
+ * file cannot be read.
+ */
+function readKeyTable(file) {
+  var out = {};
+  var text = '';
+  try { text = fs.readFileSync(file || keyTablePath, 'utf8'); } catch (e) { return out; }
+  text.split('\n').forEach(function (line) {
+    var m = /<([A-Za-z0-9_]+)>\s*=\s*(\d+)\s*;\s*\/\/\s*Qt::(\w+)\s*=/.exec(line);
+    if (m) out[m[1]] = { code: parseInt(m[2], 10), qt: m[3] };
+  });
+  return out;
+}
+
 function keysOnTv() {
   if (tvKeys) return tvKeys;
   var src = '';
@@ -417,8 +458,15 @@ function keysOnTv() {
     }
     return plugin.indexOf(symbol.replace(/^WebOS\./, '') + '\u0000') !== -1;
   }
+  var table = null;
   tvKeys = KEYS.filter(function (k) {
     if (k.nativeOnly || k.nativeMapping) return false;
+    if (k.keyTable) {
+      // A plain Qt key: only where this firmware gives it to that button.
+      if (src.indexOf(k.symbol) === -1) return false;
+      if (!table) table = readKeyTable();
+      return !!(table[k.lg] && table[k.lg].qt === qtName(k.symbol));
+    }
     if ((k.color && hasColor) || src.indexOf(k.symbol) !== -1) return true;
     return !!k.fromPlugin && inPlugin(k.symbol);
   });
@@ -908,7 +956,7 @@ function apply(cb) {
     var inChain = list.some(ours);
     // Nothing set and nothing installed: configd is not written, as it can
     // never forget the value again, and a TV that never sets a key keeps none.
-    if (!Object.keys(map).length && !home && !starting && !inChain) return cb(true);
+    if (!Object.keys(map).length && !home && !starting && !inChain) return applyFilterTable(function () { cb(true); });
     var src = filterSource();
     var current = null;
     try { current = fs.readFileSync(filterFile(), 'utf8'); } catch (e) {}
@@ -925,12 +973,19 @@ function apply(cb) {
       if (!ok) return cb(false);
       var rest = withoutOurs(list);
       var full = [{ file: filterFile(), handler: HANDLER }].concat(rest);
+      // LG's list of streaming buttons follows; a failure there is logged, and does not undo the filter.
+      var withTable = function (ok2) {
+        applyFilterTable(function (okTable) {
+          if (!okTable) console.log('remotekeys: LG\'s list of streaming buttons could not be set');
+          cb(ok2);
+        });
+      };
       var done = function (ok2) {
         if (ok2) console.log('remotekeys: filter first in the chain');
-        cb(ok2);
+        withTable(ok2);
       };
       if (!inChain) return writeChain(full, done);
-      if (!changed) return cb(true);
+      if (!changed) return withTable(true);
       // configd tells the compositor nothing when the same list is written
       // again, so a changed file takes the entry out and back in (a CX kept
       // running the old file through two rewrites of it).
@@ -1092,7 +1147,7 @@ function nativeKeys(tv, lg) {
       if (refusedBlocks[appId] && !lg.blocks[appId]) return false;
       return !!((tv.apps && tv.apps[appId]) || lg.blocks[appId]);
     }
-    if (k.nativeOnly) return false;
+    if (k.nativeOnly || k.filterOnly) return false;
     var entry = lg.mapping[k.key] || mappingEntry(tv.list, k.key);
     return !!(entry && typeof entry === 'object' && entry.isActive !== false);
   });
@@ -1107,6 +1162,32 @@ function mappingWanted(map, key, lgEntry) {
     return off;
   }
   return { launch_param: null, app_id: map[key], isActive: true };
+}
+
+/*
+ * Where the JavaScript filter runs, a streaming button set here is answered by
+ * the filter while the picture is on, and LG's own handler never sees it. With
+ * the screen off the press goes to LG's wake path instead: about 200 ms after
+ * it, as the screen wakes, sam logs a launch of the app LG's list names for the
+ * button, from com.webos.platformstarfish with mode hotKey, whatever the filter
+ * would have done (a C5, webOS 10.3.0, Nothing set for LG Channels). With that
+ * entry switched off the same press only woke the TV. So the list is set to
+ * match: an app or an input the key opens is launched from it, and any other
+ * choice (Nothing, an action, a media key, one of Glasshouse's bars) switches
+ * the entry off.
+ */
+function opensApp(id) {
+  if (!id) return false;
+  if (id.indexOf('action:') === 0 || id.indexOf(MEDIA_PREFIX) === 0) return false;
+  return id !== INPUT_BAR && id !== HOME_BAR && id !== INPUT_SWITCHER;
+}
+
+function filterMappingWanted(map, key, lgEntry) {
+  if (!Object.prototype.hasOwnProperty.call(map, key)) return undefined;
+  if (opensApp(map[key])) return { launch_param: null, app_id: map[key], isActive: true };
+  var off = copyValue(lgEntry);
+  off.isActive = false;
+  return off;
 }
 
 function actionWanted(map, key, lgValue) {
@@ -1241,7 +1322,7 @@ function applyNativeMap(cb, map, refresh) {
     (nextList || []).forEach(function (entry) {
       Object.keys(entry || {}).forEach(function (name) {
         var def = keyByName(name);
-        if (!def || def.nativeOnly || def.blockCode || NATIVE_ACTIONS[name]) return;
+        if (!def || def.nativeOnly || def.blockCode || NATIVE_ACTIONS[name] || NATIVE_SETTINGS[name]) return;
         var v = reconcile(name, entry[name], function (lgEntry) { return mappingWanted(map, name, lgEntry); },
           lg.mapping, lg.mappingWritten);
         if (v !== undefined) { entry[name] = v; listChanged = true; }
@@ -1305,6 +1386,69 @@ function applyNativeMap(cb, map, refresh) {
       if (!ok) return cb(false, wrote);
       writeActions();
     });
+  });
+}
+
+/*
+ * Sets LG's streaming button list to the keys set here, where the JavaScript
+ * filter runs, and puts back what LG had for a key no longer set. LG's own
+ * entries are kept in remotekeys-lg.json, and the list is followed (watchLg), as
+ * on webOS 11. A TV with no such list has nothing to wake into an app, and is
+ * left alone. mapOverride {} puts LG's all back. One runs at a time, as each
+ * reads the list and writes it whole. cb(ok, wrote).
+ */
+var tableQueue = [];
+function applyFilterTable(cb, mapOverride) {
+  tableQueue.push({ cb: cb, map: mapOverride });
+  if (tableQueue.length === 1) applyFilterTableNext();
+}
+
+function applyFilterTableNext() {
+  var job = tableQueue[0];
+  if (!job) return;
+  applyFilterTableNow(function (ok, wrote) {
+    tableQueue.shift();
+    applyFilterTableNext();
+    job.cb(ok, !!wrote);
+  }, job.map);
+}
+
+function applyFilterTableNow(cb, mapOverride) {
+  var map = mapOverride || readMap();
+  var lg = readLg();
+  if (!Object.keys(map).length && !Object.keys(lg.mapping).length) {
+    watchLg(false);
+    return cb(true, false);
+  }
+  readMapping(function (list) {
+    if (!list) return cb(true, false);
+    var nextList = copyValue(list);
+    var changed = [];
+    nextList.forEach(function (entry) {
+      Object.keys(entry || {}).forEach(function (name) {
+        var def = keyByName(name);
+        if (!def || def.nativeOnly || def.blockCode || NATIVE_ACTIONS[name]) return;
+        var v = reconcile(name, entry[name], function (lgEntry) { return filterMappingWanted(map, name, lgEntry); },
+          lg.mapping, lg.mappingWritten);
+        if (v !== undefined) { entry[name] = v; changed.push(name); }
+      });
+    });
+    var finish = function (ok) {
+      if (!ok) return cb(false, changed.length > 0);
+      try {
+        writeLg(lg);
+      } catch (e) {
+        console.log('remotekeys: could not write ' + lgFile() + ': ' + e.message);
+        return cb(false, changed.length > 0);
+      }
+      watchLg(lgHolds(lg, ['mapping']));
+      if (changed.length) console.log('remotekeys: LG\'s list of streaming buttons changed for ' + changed.join(', ') + ', which it opens an app from while the screen is off');
+      cb(true, changed.length > 0);
+    };
+    if (!changed.length) return finish(true);
+    var settings = {};
+    settings[MAPPING_KEY] = nextList;
+    writeSettings(settings, finish);
   });
 }
 
@@ -1719,7 +1863,7 @@ function lgChanged() {
     var now = Date.now();
     reapplied = reapplied.filter(function (t) { return t <= now && now - t < REAPPLY_WINDOW_MS; });
     if (reapplied.length >= REAPPLY_LIMIT) return;
-    applyNative(function (ok, wrote) {
+    (keysOnTv() ? applyFilterTable : applyNative)(function (ok, wrote) {
       if (!wrote) return;
       reapplied.push(Date.now());
       console.log('remotekeys: LG put its keys back; set again' + (ok ? '' : ', and the TV did not take it'));
@@ -1919,7 +2063,7 @@ function describeKeys(keys, inChain, cb, native) {
           opens: id ? (titles[id] || id) : '',
           elsewhere: !!(cc && k.regions && k.regions.indexOf(cc) === -1)
         };
-        if (k.noNothing) key.noNothing = true;
+        if (k.noNothing && native) key.noNothing = true;
         if (k.turnsOffVoice) key.turnsOffVoice = true;
         if (k.replacesVoice) key.replacesVoice = true;
         if (native && NATIVE_BLOCK_KEYS[k.key]) key.blocksApp = true;
@@ -1974,7 +2118,7 @@ function setOfferedKey(def, action, id, kind, cb) {
   }
   var nativeInput = kind !== 'filter' && def.key === 'input';
   if (action === 'nothing') {
-    if (def.noNothing || nativeInput) return cb({ ok: false, error: msg('srv.remoteKeys.noNothing', 'This key cannot be set to do nothing') });
+    if ((def.noNothing && kind !== 'filter') || nativeInput) return cb({ ok: false, error: msg('srv.remoteKeys.noNothing', 'This key cannot be set to do nothing') });
     map[def.key] = '';
     return save(map, saved);
   }
@@ -2188,15 +2332,15 @@ function powerChanged(state) {
 }
 
 /*
- * On webOS 11, every half hour: LG's server can send the streaming buttons'
- * list again, which puts back LG's apps. Reads only, unless a key set here has
- * been changed back. Nothing elsewhere, where the filter's values are
- * Glasshouse's own. cb(ok).
+ * Every half hour: LG's server can send the streaming buttons' list again,
+ * which puts back LG's apps. Reads only, unless a key set here has been changed
+ * back. cb(ok).
  */
 var RECHECK_MS = 30 * 60 * 1000;
 function recheckNative(cb, refresh) {
   cb = cb || function () {};
-  if (!lunaFn || keysOnTv()) return cb(false);
+  if (!lunaFn) return cb(false);
+  if (keysOnTv()) return applyFilterTable(cb);
   hasNativeFilters(function (yes) {
     if (!yes) return cb(false);
     applyNative(cb, undefined, refresh);
@@ -2234,7 +2378,7 @@ function restore(done) {
   }
   if (fs.existsSync(lgFile()) || guidePatch.holdsKeys()) {
     if (!lunaFn) return cb(false);
-    return applyNative(function (ok) {
+    return (keysOnTv() ? applyFilterTable : applyNative)(function (ok) {
       if (!ok) return cb(false);
       try { fs.unlinkSync(mapFile()); } catch (e) { if (e.code !== 'ENOENT') return cb(false); }
       if (!fs.existsSync(filterFile())) return cb(true);
@@ -2324,6 +2468,8 @@ module.exports = {
   restore: restore,
   filterSource: filterSource,
   KEYS: KEYS,
+  readKeyTable: readKeyTable,
+  qtName: qtName,
   CONFIG_KEY: CONFIG_KEY,
   MAP_KEY: MAP_KEY,
   HANDLER: HANDLER
