@@ -468,6 +468,7 @@ A home screen of your own can take Glasshouse Home's place: a launcher you have 
 
 Under **Choose your launcher** on the web dashboard's **Home** tab, choose **Custom**. Its settings open below it, to set one up, either:
 
+* **Community launchers:** Install third-party launchers from [rorygallagher2024/glasshouse-catalog](https://github.com/rorygallagher2024/glasshouse-catalog) (or test one from an `https://` GitHub repository or `.zip` link when **Install app from a URL or file** is enabled). Each listing names its author, licence, version, and source repository. See [Writing a launcher](../development/WRITING-LAUNCHERS.md) to build and submit one.
 * **Upload a launcher:** a web app as an `.ipk` package, a `.zip` of its folder, or a single `.html` file, up to 50 MB. Native apps can't be used. As with installing an app from a file, this needs **Install app from a URL or file** switched on on the [Apps tab](apps.md#install-app-from-a-url-or-file), or a token.
 * **Or open a web page:** an address starting with `http://` or `https://`, shown full screen. Some sites refuse to be shown inside another page; Home Assistant does unless it is told to allow it ([Writing a launcher](../development/WRITING-LAUNCHERS.md#a-web-page) has the setting).
 
@@ -662,7 +663,7 @@ When enabled, resting on an input or a TV channel for a moment shows it live in 
 Each kind of motion has its own switch:
 
 * **Fade in and out (off by default):** Fades Glasshouse Home out before an app, input, channel, or recent app opens, and back in when returning. **Notifications** and **Search** open over Home without fading.
-* **Wallpaper drift (on by default):** Slow movement of the wallpaper to protect against image retention on OLED panels.
+* **Wallpaper drift (on by default):** The picture shifts sideways by one display pixel every 3.75 seconds without zooming, to reduce image retention on OLED panels.
 * **Wallpaper cross-fade (on by default):** Cross-fades smoothly from one part of the day's background to the next.
 * **Smooth scrolling (on by default):** Rows glide smoothly to the focused tile rather than jumping abruptly.
 * **Sliding panels (on by default):** Slides Recent apps, Search, and More apps smoothly in and out.

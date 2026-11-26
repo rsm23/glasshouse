@@ -1069,8 +1069,8 @@ be. Both are changes, which the library takes up, and a button set to
 **Nothing** stays off in both. The microcontroller's copy is not changed, so a streaming
 button pressed to switch the TV on opens LG's app.
 `tvwebctl restore-keys` writes LG's values back and deletes both files. The
-other keys Glasshouse offers elsewhere (Input, the color keys, Search, Info) are
-not offered: their handling on webOS 11 ignores these values, as does that of
+other keys Glasshouse intercepts elsewhere (Input, Search, Info) are
+not offered through these settings: their handling on webOS 11 ignores these values, as does that of
 Home and **123**. Home Hub, the AI button and the ? button are offered only
 there, and left out of the JavaScript filter, whose file is
 unchanged.
@@ -1209,9 +1209,12 @@ Spying binds its own file there. A mount on it then reaches its peers, so the
 table also covered `/tmp/hosts` or that tool's file, and the tool, which
 copies `/etc/hosts` into its file, failed
 ([#1571](https://github.com/rorygallagher2024/glasshouse/issues/1571)). So
-before the table is bound, both by the server and by `50-tvweb`, the mount at
-`/etc/hosts` is made a slave (`mount --make-slave`): it still takes what
-reaches it from its peers, and no longer passes the table on. A line is the
+before and after the table is bound (and on server start if an already-mounted
+table is shared), both by the server and by `50-tvweb`, the mount at
+`/etc/hosts` is made a slave (`mount --make-slave`): before binding it stops the
+table from reaching peers underneath, and after binding it stops the new mount
+from inheriting `/var/lib`'s shared group and passing later mounts onto
+`adblock_hosts` ([#1712](https://github.com/rorygallagher2024/glasshouse/issues/1712)). A line is the
 blocker's own if it is a comment, a localhost line, one of its sinkholes above
 that header, or a non-sinkhole line naming a host the table decides on, and
 anyone else's otherwise. The last rule is for the Homebrew Channel's update
@@ -2461,3 +2464,7 @@ directly. The web Control page has the same toggles below Playback; they share
 state and write permissions with Ambient Light. Status callbacks check the apps’
 install paths before calling Luna, and unavailable integrations are hidden as
 complete categories and shortcuts.
+
+### Color-key shortcuts on webOS 11
+
+`remotekeys.js` offers the four colors when the native key-filter path and the existing remote-button input reader are available. Assignments use the same `remotekeys.json` map, picker and backup part as other keys. `tvweb.js` passes physical button events to `handleColorButton`; `startColorButtons` restores the worker owner before the periodic native-key check. Only Linux codes 398–401 launch a target: the delayed Qt copies from `inputcommon` are ignored. The worker is wanted independently of MQTT while any color is set and released after the last shortcut is cleared or all keys restored. Nothing is offered because observing a press cannot consume its original action. No native library or LG key assignment is changed.

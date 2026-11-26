@@ -1092,6 +1092,15 @@ Reported on PR #910 on 27 October 2026.
   `launch netflix`, then `close youtube.leanback.v4`, then
   `foreground netflix` about 0.5 s later. A preload sends `preload` and
   `background` (status `preload`), not `launch`.
+- **An overlay app comes forward and closes back to the app under it.** On
+  an OLED65C11LB (webOS 6.5.3, firmware 03.53.45), the eARC Volume Overlay
+  (`com.github.nikolay1243.earcvolume`, `"defaultWindowType": "overlay"` and
+  `"transparent": true` in its `appinfo.json`), launched over Glasshouse
+  Home, gave `launch`, then `foreground` with `windowType`
+  `_WEBOS_WINDOW_TYPE_OVERLAY` (the card under it had `foreground` with
+  `_WEBOS_WINDOW_TYPE_CARD`), then `close` and `stop` when it timed out. The
+  card got no `background`. Launched over Live TV, it left Live TV in front
+  after its close.
 - **Switching off, tvpower's steps come before any close.** With the remote's
   power key, `getPowerState` replied `Request Power Off`, `Request Active
   Standby`, `Request Suspend` and `Prepare Suspend`, each with state `Active`
@@ -2128,6 +2137,28 @@ compositor a new chain destroys the loader, not what it made.
   `umount` of the first answered "target is busy".
 - **After the restart the screen shows LG's Home first.** Glasshouse Home had the
   place again 33 to 37 s after each of two restarts of the service.
+
+## The Guide key on another build (OLED65C35LA, webOS 11.2.0, firmware 43.21.71)
+
+- **The same code, 0x7c8 on.** `libappLaunch.so` is 392,300 bytes here. The
+  `bne` after `isForegroundApp` is at 0x2fa6e and the Guide launch's `{}`
+  literal at 0x30264, both with the same bytes as on the C3. `.rodata` ends
+  with 11 zero bytes, too few for `{"glasshouse":"guide"}`, so the text is put
+  in the 780 zero bytes after `.eh_frame` (0x5d3c8), which the first `PT_LOAD`
+  maps with the rest of its last page (r-x up to 0x5e000).
+- **An input in front takes the key.** The branch logs "handle TVGUide:
+  fullscreen appId, activeFocus, keyfilter, isInput" and, where the app in
+  front is an input, hands the key to it: on HDMI 3 `com.webos.app.hdmi3`
+  launched `com.webos.app.livemenu`, which opened LG's guide, and the key
+  handler launched nothing. The `bne` on `isInput` (0x2fa2c) made a `nop`, the
+  key launched Glasshouse Home's guide from HDMI as well.
+- **The guide opened only with a starred channel.** Home's guide asked for by
+  the key needed a channel in Home's row; with a lineup and no favourite it
+  launched Home and stayed on it.
+- **The first compositor of a boot crashed as it was restarted.** A
+  segmentation fault in `libweston-10.so.0` (`surface-manager`, the boot's pid)
+  was in `/var/log/reports/librdx` after the restart that loaded the copy; the
+  compositor came back and kept running.
 
 ## The Input key's launch, native key filters (OLED48C31LA, webOS 11.2.0, firmware 44.00.92)
 
@@ -3998,6 +4029,13 @@ bind-mounted over the file takes effect once the input app is restarted
 launch. With an input in front, the B8 keeps the input and draws it again after
 a moment; the C2 closes the input and opens Home.
 
+On webOS 9.2.2 (and 10.3.1), when LG's **No Signal Image** setting
+(`general.noSignalScreenSaver`, `"on"` by default) is enabled,
+`noSignalPhotoModel.enabled` is true: `PhotoSlide` (`photoModel:
+noSignalPhotoModel`) displays LG's gallery photos together with
+`textBoxOverPhoto`, while `RandomMoveItem` is hidden by
+`visible: visibleScreensaver && noSignalPhotoModel && !noSignalPhotoModel.enabled && !noSignalPhotoModel.opend`.
+
 A TV boots onto its last input, and the input app is started early in the boot
 (5 s in on the C2, 7 s on the B8), before the Homebrew Channel's start-up runs.
 `com.webos.service.eim/getAllInputStatus` lists each input with `activate`:
@@ -4014,7 +4052,10 @@ root `/hosts` on a `tmpfs`. Life's Good Without Spying 0.11.3 then binds a file
 of its own, `/var/lib/webosbrew/lifesgoodwithoutspying.hosts` on ext4, built
 from a copy of `/etc/hosts`, so it carries the same comment and update entries.
 The comment alone does not say whose layer is on top; the mount table's root
-and filesystem do (#1369).
+and filesystem do (#1369). On webOS 9 and 10, a new bind mount from `/var/lib`
+also inherits `/var/lib`'s `shared:` peer group in `/proc/self/mountinfo`, so a
+mount made over `/etc/hosts` without calling `mount --make-slave /etc/hosts`
+again after binding propagates back onto `/var/lib/tvweb/adblock_hosts` (#1712).
 
 ## AirPlay's app without a tile (C2, webOS 9.2.2)
 
@@ -4169,3 +4210,7 @@ On a B8 (OLED65B8SLC, webOS 4.4.3), no filter names a channel key (only
 can name them. With CH+ set to open the browser, a CH+ press written to the
 remote's input device (`LGE RCU`, event1) brought the browser to the front over
 HDMI 2; set back to As LG has it, the same press left HDMI 2 in front.
+
+## Color-key observation on a C3 with webOS 11.2
+
+An OLED65C31LA on webOS 11.2.0, firmware 43.21.71, reports physical Red, Green, Yellow and Blue presses to Glasshouse’s existing remote-button worker as Linux codes 398, 399, 400 and 401. `inputcommon` can repeat a press later as Qt codes 18874385–18874388; Red was observed again 685 ms after the physical event. A launch shortcut uses only the physical event so a delayed copy cannot reselect a previous input. Local shortcuts from those four events to HDMI 1–4 were confirmed with the physical remote. Reading the event does not consume it or suppress an app’s own use of the color key.
