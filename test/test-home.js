@@ -505,7 +505,10 @@ step('expired in-memory catalogue stays available while native app lists refresh
       assert.ok(resumed, 'Home must render its cached tiles without waiting for the native app list after idle');
       assert.strictEqual(held.length, 1);
       hold = false; held.shift()();
-      done();
+      catalogueAfterRead(function (refreshed) {
+        assert.deepEqual(refreshed.order.app, initial.order.app);
+        done();
+      });
     });
   });
 });

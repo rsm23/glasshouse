@@ -30,6 +30,7 @@ standalone wakes with no foreground or a resident page, the 0.75-second CX
 launch, recovery across a late native Home/input handoff, a tile choice
 cancelling that recovery, a focused heartbeat
 cancelling an unnecessary launch, and cancellation by a new app or auto launch off.
+The expired-list check waits for its simulated refresh reply before resetting the module.
 `visitHomeWidgetResume` holds weather and score replies across screensaver and
 visibility transitions, checks that window focus resumes before the next
 heartbeat and that cached scores show a loading label, and
