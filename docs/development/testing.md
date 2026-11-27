@@ -164,6 +164,8 @@ preserves UTF-8 characters split across chunks, and refuses requests above
 exports keep widget snapshots and private settings while excluding computed
 display definitions and placement, without mutating the live layout.
 
+`test-soundbar.js` uses a simulated LG speaker to check fragmented replies, pairing by model name and device identifier, a bar that rejects some views, Connect reading through the selected bar's open connection, stream cleanup after a dashboard disconnect, supported controls, level offsets, delayed write confirmations, live volume changes with and without a notification, and that a viewer joining is not sent the same state twice. `test-soundbar-ui.js` checks that volume and mute stay tied to the bar and a differing ARC volume from the TV appears separately.
+
 `test-apphosts.js` checks old jail copies, launch resets, new jails and
 recreated `etc` directories, missed watches, atomic writes, symlink refusal,
 write failures, file modes and restoring marked copies when blocking ends.
@@ -328,7 +330,7 @@ shows the Picture tab.
 | [`check-module-calls.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L34-L35) | A call to something a server module no longer exports, such as a caller left behind by a rename. TypeScript reads it as `any` in JavaScript, so only this finds it. |
 | [`check-strings.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L37-L38) | Dashboard text without a translation key, English joined from pieces with `+`, and translations made from English that has since changed. [Translating the dashboards](../STRINGS.md) has the rules. |
 | [`check-screensavers.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L40-L41) | Screen saver QML that the TV's QtQuick version cannot load, `entityList` manifest bounds, and placeholders (`level`, `stats`, `choice`, `ha`, `ha-list`, `color`) a folder's `uses` does not name. |
-| [`check-drift.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L43-L44) | The [entity reference](../HOME-ASSISTANT-ENTITIES.md) out of step with the entities the server publishes, a dashboard file missing from `deploy.sh`'s list, which would never be installed, and [the remotes page](../remotes.md) that is not what the remote catalogue makes. [The remote keys page](remote-keys.md) is checked by `test/test-remote-keys-doc.js` instead, with each key’s LG button name against a TV’s key table. |
+| [`check-drift.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L43-L44) | The [entity reference](../HOME-ASSISTANT-ENTITIES.md) out of step with the entities the server publishes, a dashboard file missing from `deploy.sh`'s list, which would never be installed, and [the remotes page](remotes.md) that is not what the remote catalogue makes. [The remote keys page](remote-keys.md) is checked by `test/test-remote-keys-doc.js` instead, with each key’s LG button name against a TV’s key table. |
 | [`Fork appearance`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L46-L47) | Changed Home appearance baseline, loading hooks, deployment assets or known selectors after an upstream merge. |
 | [`check-entity-stability.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L50-L51) | A Home Assistant entity from the last release that has gone, been renamed or changed domain, which leaves it unavailable and stops every automation that used it. A deliberate removal is listed in [`scripts/retired-entities.txt`](https://github.com/rorygallagher2024/glasshouse/blob/main/scripts/retired-entities.txt) with the reason. |
 | [`shellcheck`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L54-L55) | Mistakes in `deploy.sh`, `tvwebctl`, the boot script, `check-all.sh` and `tv.sh`. |
@@ -397,7 +399,7 @@ before its first read.
 
 `test-saver-entity-slots.js` checks that a Home Assistant screen saver's entity slot declared blank, as Ambient's are, is saved, labelled and cleared, and that a slot the screen saver does not declare is refused.
 
-`test-home.js` also checks that AV and Component inputs, as a 32LM637B reports them, are listed beside HDMI with their connection and open through their own apps, and that Screen Share opens Home Hub's guide where Home Hub's script has it, and is not offered elsewhere. `test-homebar.js` checks that choosing Glasshouse Bar gives LG's Home its place back, installs its app and points the Home key at it, then keeps it preloaded, that a refused Home key removes the app again, that it is not offered where the input bar is not, and that switching it off gives the Home key back and removes the app. It also checks that a remote key set to open the Bar keeps it preloaded, and that its app stays when the Bar stops being the launcher while a key opens it.
+`test-home.js` also checks that AV and Component inputs, as a 32LM637B reports them, are listed beside HDMI with their connection and open through their own apps, and that Screen Share opens Home Hub's guide where Home Hub's script has it, and is not offered elsewhere. `test-homebar.js` checks that choosing Glasshouse Bar gives LG's Home its place back, installs its app and points the Home key at it, then keeps it preloaded, that a refused Home key removes the app again, that it is not offered where the input bar is not, and that switching it off gives the Home key back and removes the app. It also checks that a remote key set to open the Bar keeps it preloaded, and that its app stays when the Bar stops being the launcher while a key opens it. `test-habar.js` checks `haentity.callService` requests, `habar` entity list validation and formatting, restricting service actions to entities configured on the bar, domain toggles and steps (`light`, `climate`, `fan`, `cover`, `lock`, `scene`), preloading, backup-parts round-trips, and Quick Access assignment.
 
 `test-home.js` also checks that a port whose tile changes once a CEC device on it is listed has the view draw its tiles again, and that the tile drawn before still opens that port, and only that port.
 
@@ -645,10 +647,39 @@ scripts/tv.sh 192.168.1.131 frames home wait wait right right right right right 
 ```
 
 `over33` counts frames that took longer than two vsyncs at 60 Hz, and
-`worst` is the longest, in ms. `long` lists long tasks, which webOS 4's
+`worst` is the longest, in ms. `hist` counts frame gaps up to 17, 34, 50, 67,
+100, 150, 250 and 500 ms and over. `long` lists long tasks, which webOS 4's
 browser does not report. `fn` gives each timed function's calls, average and
-longest ms. A gap with nothing in `fn` to explain it is the browser's own
-work: style, layout, painting or decoding images.
+longest ms; the times are inclusive, so `render` contains `applyFocus`.
+`req` gives each request's count, average and longest ms from send to reply,
+`rebuilds` the times the rows were redrawn and `rowsReplaced` the rows that
+redraw replaced, and `errors` the page's script errors (up to ten). A gap with nothing in `fn` to explain it is the browser's
+own work: style, layout, painting or decoding images. The time the page was
+hidden is not counted as a gap; the first gap after it is shown again starts
+at that moment, so a return's own work is in it. Beside each `home: frames`
+line, a `home: luna` line counts the luna-send children the server started
+since the last one, by URI (one `sendKeyCode` per key is the harness's own).
+
+The keys are sent on the TV over loopback, so a TV whose dashboard needs a
+token from the network needs nothing more. A named scenario replaces the
+keys: `scroll` (36 keys along the Apps row and back), `steps` (single steps
+a second apart), `rows` (down and up between rows), `recents` (Recent apps
+opened, scrolled and closed), `return` (the web browser opened, then Home
+10 s after it is in front; the run checks that the browser opened and Home
+returned), `cold` (the view reloaded, printing its start marks as `boot`:
+`navStart`, `opened` at the script's start, `scriptEnd`, `catalogueSent` and
+`catalogueReply`, `firstRender` and `firstRenderMs`, and `firstFrame`, all
+epoch ms) and `scenarios` (the first four in turn). Each run first prints a
+`bench:` line with the TV's webOS, the build it runs (`build.json`: version,
+commit and whether the tree was dirty) and its load average, then the forks
+the whole system made while the keys were pressed (`/proc/stat`, threads
+included). It fails if Home sends no trace within 15 s, a key is refused,
+or `cold` receives no new page-load marks. It refuses to start while a trace
+is already on, so two runs cannot share one.
+
+```bash
+scripts/tv.sh 192.168.1.131 frames return
+```
 
 ## Local TV emulation
 

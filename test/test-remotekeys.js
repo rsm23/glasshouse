@@ -689,7 +689,7 @@ step(function (next) {
     assert.deepEqual(saved, { amazon: 'com.webos.app.home', red: 'netflix' });
     rk.getRemoteKeys(guard(function (r) {
       var amazon = r.keys.filter(function (k) { return k.key === 'amazon'; })[0];
-      assert.strictEqual(amazon.opens, 'Home');
+      assert.strictEqual(amazon.opens, "LG's Home");
       rk.setRemoteKey('amazon', 'lg', '', guard(function () {
         rk.setRemoteKey('red', 'lg', '', guard(function () {
           console.log('  ✓ a key set to the Glasshouse Home app of earlier builds is set to Home at start');
@@ -1478,6 +1478,27 @@ step(function (next) {
       tv.piccapHold.shift()();
       tv.piccapHold = null;
       assert.strictEqual(tv.piccapRunning, true, 'completed held toggle');
+      // With the server answering, it toggles PicCap and the filter asks PicCap nothing (#1757).
+      var posted = [], answer = 200;
+      function FakeXhr() { this.readyState = 0; this.status = 0; }
+      FakeXhr.prototype.open = function (method, url) { this.method = method; this.url = url; };
+      FakeXhr.prototype.setRequestHeader = function (k, v) { this.type = v; };
+      FakeXhr.prototype.send = function () {
+        posted.push(this.method + ' ' + this.url + ' ' + this.type);
+        this.readyState = 4; this.status = answer; this.onreadystatechange();
+      };
+      var fx = loadFilter(null, { XMLHttpRequest: FakeXhr });
+      var before = tv.piccapRunning;
+      assert.strictEqual(fx.handle(1004, true, false), 'accepted');
+      assert.deepEqual(posted, ['POST http://127.0.0.1:8080/api/remotekeys/piccap application/json']);
+      assert.strictEqual(tv.piccapRunning, before, 'PicCap left to the server');
+      assert.ok(!fx.sent.some(function (x) { return /piccap/.test(x.uri); }), 'no call to PicCap from the compositor');
+      // The server not answering: PicCap is asked from the filter, as before.
+      answer = 0;
+      var fy = loadFilter(null, { XMLHttpRequest: FakeXhr });
+      assert.strictEqual(fy.handle(1004, true, false), 'accepted');
+      assert.strictEqual(tv.piccapRunning, !before, 'toggled from the filter without the server');
+      tv.piccapRunning = before;
       // Removing PicCap stops putting the key in configd while keeping the saved label.
       piccapHere = false;
       rk.availabilityChanged();
@@ -1489,10 +1510,83 @@ step(function (next) {
           assert.strictEqual(red.opens, 'Ambient light', 'keeps friendly title while missing');
           rk.setRemoteKey('red', 'lg', '', guard(function () {
             console.log('  ✓ Ambient light toggle toggles PicCap in the filter without repeats and hides when absent');
-            next();
+            // The server's side: the toggle it is given, its answer passed back.
+            var toggles = 0;
+            rk.init({ luna: luna, inputNames: { hdmi1: 'HDMI 1', hdmi2: 'Apple TV' }, stateDir: stateDir, filtersDir: filtersDir,
+              togglePiccap: function (cb) { toggles++; cb({ ok: true, isRunning: true }); } });
+            rk.piccapFromFilter(guard(function (r) {
+              assert.deepEqual([toggles, r.ok], [1, true]);
+              rk.init({ luna: luna, inputNames: { hdmi1: 'HDMI 1', hdmi2: 'Apple TV' }, stateDir: stateDir, filtersDir: filtersDir });
+              rk.piccapFromFilter(guard(function (r2) {
+                assert.strictEqual(r2.ok, false, 'no PicCap, no toggle');
+                console.log('  ✓ the filter asks the server to toggle PicCap, and asks PicCap itself only where the server does not answer');
+                next();
+              }));
+            }));
           }));
         }));
       }), 20);
+    }));
+  }));
+});
+
+// Home is named by what it opens: LG's Home, or Glasshouse Home where it runs under LG's Home's id.
+step(function (next) {
+  rk.getRemoteKeys(guard(function (r) {
+    var home = r.choices.filter(function (c) { return c.id === 'com.webos.app.home'; })[0];
+    assert.deepEqual([home.title, home.icon], ["LG's Home", 'lgHome']);
+    rk.init({ luna: luna, inputNames: { hdmi1: 'HDMI 1', hdmi2: 'Apple TV' }, stateDir: stateDir, filtersDir: filtersDir, homeIsGlasshouse: function () { return true; } });
+    rk.getRemoteKeys(guard(function (r2) {
+      var gh = r2.choices.filter(function (c) { return c.id === 'com.webos.app.home'; })[0];
+      assert.deepEqual([gh.title, gh.icon], ['Glasshouse Home', 'glasshouse']);
+      rk.init({ luna: luna, inputNames: { hdmi1: 'HDMI 1', hdmi2: 'Apple TV' }, stateDir: stateDir, filtersDir: filtersDir });
+      console.log('  ✓ the Home choice says whether it opens LG\'s Home or Glasshouse Home');
+      next();
+    }));
+  }));
+});
+
+// Glasshouse Home with a Home Assistant tile that steps in focus: Channel up
+// and down set to Brightness go to Home while it is in front, and set the
+// brightness anywhere else.
+step(function (next) {
+  fs.writeFileSync(FILTER, rk.filterSource(), 'utf8');
+  var front = true;
+  var f = loadFilter(null, { global: { isForegroundApp: function (id) { return front && id === 'com.webos.app.home'; } } });
+  var UP = 1006;
+  f.tell({ keys: { channelup: 'action:brightnessUp' } });
+  assert.strictEqual(f.handle(UP, true, false), 'accepted', 'brightness without the flag');
+  f.tell({ keys: { channelup: 'action:brightnessUp' }, homeAdjust: true });
+  assert.strictEqual(f.handle(UP, true, false), 'next', 'to Home while its tile is in focus');
+  assert.strictEqual(f.handle(UP, false, false), 'next', 'the release too');
+  front = false;
+  assert.strictEqual(f.handle(UP, true, false), 'accepted', 'brightness once Home is not in front');
+  front = true;
+  f.tell({ keys: { red: 'action:brightnessUp' }, homeAdjust: true });
+  assert.strictEqual(f.handle(1004, true, false), 'accepted', 'only the channel keys are handed to Home');
+
+  // The server's side: written only with a channel key set to Brightness, and only on a change.
+  fs.writeFileSync(MAP, JSON.stringify({ keys: { red: 'action:brightnessUp' } }), 'utf8');
+  var before = tv.keysWrites;
+  rk.setHomeAdjust(true, guard(function (r) {
+    assert.strictEqual(r.changed, false, 'no channel key set to Brightness');
+    assert.strictEqual(tv.keysWrites, before);
+    fs.writeFileSync(MAP, JSON.stringify({ keys: { channelup: 'action:brightnessUp', channeldown: 'action:brightnessDown' } }), 'utf8');
+    rk.setHomeAdjust(true, guard(function (r2) {
+      assert.ok(r2.ok && r2.changed);
+      assert.strictEqual(tv.keys.homeAdjust, true);
+      assert.strictEqual(tv.keys.keys.channelup, 'action:brightnessUp', 'the keys written with it');
+      var writes = tv.keysWrites;
+      rk.setHomeAdjust(true, guard(function (r3) {
+        assert.strictEqual(r3.changed, false);
+        assert.strictEqual(tv.keysWrites, writes, 'not written again');
+        rk.setHomeAdjust(false, guard(function (r4) {
+          assert.ok(r4.ok && r4.changed);
+          assert.strictEqual(tv.keys.homeAdjust, undefined);
+          console.log('  ✓ Channel up and down set to Brightness step a Home Assistant tile in focus on Glasshouse Home');
+          next();
+        }));
+      }));
     }));
   }));
 });

@@ -743,6 +743,28 @@
     <div class="err-note audio-error" id="audio-bt-error" role="alert" hidden></div>
   </div>
 
+  <details class="pv-d audio-more" id="audio-bar" ontoggle="soundbarViewChanged()">
+    <summary><span data-t="audio.bar.title">LG Wi-Fi soundbar</span></summary>
+    <div class="soundbar-head">
+      <p class="sub" id="audio-bar-status" role="status"></p>
+      <button type="button" class="pill idle" id="audio-bar-refresh" onclick="soundbarRequest()" data-t="audio.refresh">Refresh</button>
+    </div>
+    <div class="soundbar-grid">
+      <div id="audio-bar-rows"></div>
+      <section class="soundbar-group" aria-labelledby="audio-bar-connection">
+        <h3 id="audio-bar-connection" data-t="ctl.pointer.transport">Connection</h3>
+        <form class="soundbar-connect" onsubmit="event.preventDefault(); soundbarConnect()">
+          <label for="audio-bar-host" data-t="audio.bar.address">Soundbar IP address</label>
+          <input id="audio-bar-host" type="text" inputmode="decimal" autocomplete="off" required>
+          <div class="soundbar-actions">
+            <button type="submit" class="pill good" id="audio-bar-connect" data-t="audio.bt.connect">Connect</button>
+            <button type="button" class="pill bad" id="audio-bar-forget" onclick="soundbarForget()" data-t="audio.bt.remove" hidden>Remove</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </details>
+
   <details class="pv-d audio-more" id="audio-more">
   <summary><span class="audio-fold"><span data-t="audio.pathTitle">Soundbar and receiver</span><span class="pv-sub" data-t="audio.pathDesc">Whether a soundbar or receiver is connected over HDMI ARC or eARC, and which audio formats the TV and the receiver say they support. Useful when Dolby Atmos or DTS doesn’t come through.</span></span></summary>
   <div class="audio-head">
@@ -1589,6 +1611,18 @@
         <div class="pv-note warn" data-t="home.hideLgWarn">Warning: If Glasshouse stops running (for example after a firmware update removes root), LG’s Home will stay black until it is put back over SSH.</div>
       </div>
       <div class="prot-status"><button type="button" class="pill idle" id="home-hide-lg" onclick="homeHideLg()">&mdash;</button></div>
+    </div>
+  </div>
+  </div>
+  <div class="home-group" id="home-g-bar">
+  <div class="pv-g" data-t="home.bar.name">Glasshouse Bar</div>
+  <div class="prot-table home-custom-table">
+    <div class="prot-row home-gh-row home-bar-row" id="home-bar-habar-row" hidden>
+      <div class="prot-main">
+        <div class="prot-title" data-t="home.bar.haTile">Home Assistant bar tile</div>
+        <div class="prot-desc" data-t="home.bar.haTileDesc">Adds a Home Assistant tile at the end of Glasshouse Bar to open the Home Assistant control bar.</div>
+      </div>
+      <div class="prot-status"><button type="button" class="pill idle" id="home-bar-habar" onclick="homeToggleHaBarTile()">&mdash;</button></div>
     </div>
   </div>
   </div>
@@ -2454,7 +2488,7 @@
 
   <div class="ha-api-section" id="ha-api-section">
     <div class="pv-h" style="margin-top:0" data-t="ha.api">Home Assistant API</div>
-    <div class="pv-sub" data-t="ha.api.desc">Reads live Home Assistant entities for the Home Assistant screen savers (Ambient and Data Display) on the Screensaver tab, and for the values at a glance beside Glasshouse Home's clock on the Home tab. Connects straight to Home Assistant over HTTP/HTTPS without using MQTT, and saves without restarting.</div>
+    <div class="pv-sub" data-t="ha.api.desc">Reads live Home Assistant entities for the Home Assistant screen savers (Ambient and Data Display) on the Screensaver tab, values at a glance beside Glasshouse Home's clock, and the Home Assistant control bar. Connects straight to Home Assistant over HTTP/HTTPS without using MQTT, and saves without restarting.</div>
 
     <div class="cfg-cols">
       <div class="cfg-side">
@@ -2535,6 +2569,62 @@
           <span class="cfg-msg" id="cfg-ha-msg" role="status" aria-live="polite"></span>
         </div>
         <div class="err-note" id="cfg-ha-error" role="alert" hidden></div>
+      </div>
+    </div>
+
+    <div class="ha-bar-section" id="ha-bar-section" hidden>
+      <div class="pv-h" data-t="ha.bar.title">Home Assistant control bar</div>
+      <div class="pv-sub" data-t="ha.bar.intro">A row of Home Assistant controls over the picture, opened with a remote key: lights, switches, climate, fans, covers, locks, scenes and scripts.</div>
+      <div class="ha-bar-cols">
+        <div class="ha-bar-side">
+          <div class="home-info-addbox" id="ha-bar-addbox">
+            <div class="ss-li-head">
+              <label for="ha-bar-add" data-t="ha.bar.addOne">Add an entity</label>
+            </div>
+            <div class="ss-li-add">
+              <div class="ss-ent-wrap">
+                <input type="text" id="ha-bar-add" placeholder="light.living_room" translate="no" autocomplete="off" spellcheck="false"
+                  aria-describedby="ha-bar-msg" aria-expanded="false"
+                  oninput="haBarFilter()"
+                  onkeydown="if(!haPickerKeydown(event,'ha:bar')&&event.key==='Enter'){event.preventDefault();haBarAdd();}">
+                <button type="button" class="ss-ent-btn" id="ha-bar-pick-btn" title="Choose entity" data-t-title="ss.chooseEntity" aria-label="Choose entity" data-t-aria-label="ss.chooseEntity" onclick="haBarTogglePicker()">&#9662;</button>
+                <div class="ss-pick-list ss-ha-list ha-picker" id="ha-bar-picker" hidden></div>
+              </div>
+              <button type="button" class="ss-li-add-btn" id="ha-bar-add-btn" onclick="haBarAdd()" data-t="ss.entityList.addBtn">Add</button>
+            </div>
+            <span class="cfg-msg" id="ha-bar-msg" role="status" aria-live="polite"></span>
+          </div>
+          <div class="ha-bar-open" id="ha-bar-actions" hidden>
+            <div class="pv-sub ha-bar-remote-hint" id="ha-bar-remote-hint">
+              <span data-t="ha.bar.keyHint">To open it, set a key to Home Assistant bar on the</span>
+              <a href="?tab=remote" onclick="event.preventDefault(); showTab('remote');" data-t="ha.bar.remoteLink">Remote tab</a>.
+            </div>
+            <div class="ha-bar-actions">
+              <button type="button" class="pill idle" id="ha-bar-open-btn" onclick="openHaBarOnTv()" data-t="ha.bar.openOnTv">Open on TV</button>
+              <a class="pill idle ha-bar-preview" id="ha-bar-preview-link" href="/assets/habar.html" target="_blank" rel="noopener" data-t="ha.bar.preview">Preview</a>
+            </div>
+          </div>
+          <div class="pv-table ha-bar-opts" id="ha-bar-opts-wrap" hidden>
+            <div class="pv-row" id="ha-bar-hints-row">
+              <div>
+                <div class="n" data-t="ha.bar.showHints">Button hints</div>
+                <div class="d" data-t="ha.bar.hintsWhere">Which remote buttons do what, above the control bar and on Glasshouse Home's Home Assistant row.</div>
+              </div>
+              <button type="button" class="pill idle" id="ha-bar-hints-btn" onclick="haBarToggleHints()" data-t="common.on">On</button>
+            </div>
+          </div>
+          <div class="pv-sub ha-bar-home-note" id="ha-bar-home-note" hidden>
+            <span data-t="ha.bar.homeNote">Glasshouse Home can show these entities as a row, and Glasshouse Bar as a tile, both set on the</span>
+            <a href="?tab=home" onclick="event.preventDefault(); showTab('home');" data-t="ha.bar.homeLink">Home tab</a>.
+          </div>
+        </div>
+        <div class="ha-bar-main">
+          <div class="ha-bar-main-head">
+            <span data-t="ha.bar.onBar">On the bar</span>
+            <span class="ss-li-count num" id="ha-bar-count"></span>
+          </div>
+          <div class="ha-bar-list" id="ha-bar-list"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -3098,6 +3188,7 @@
 <script src="/assets/ui/iptv.js"></script>
 <script src="/assets/ui/tvchannels.js"></script>
 <script src="/assets/ui/audio.js"></script>
+<script src="/assets/ui/soundbar.js"></script>
 <script src="/assets/ui/bluetooth.js"></script>
 <script src="/assets/ui/picture.js"></script>
 <script src="/assets/ui/servicemenu.js"></script>
@@ -3110,6 +3201,7 @@
 <script src="/assets/ui/screensavers.js"></script>
 <script src="/assets/ui/community.js"></script>
 <script src="/assets/ui/mqtt.js"></script>
+<script src="/assets/ui/habar.js"></script>
 <script src="/assets/ui/tools.js"></script>
 <script src="/assets/ui/search-aliases.js"></script>
 <script src="/assets/ui/search.js"></script>
