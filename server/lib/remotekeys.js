@@ -319,7 +319,33 @@ var KEYS = [
   // com.webos.app.screenremote: user manual, Sport, Quick Help and the colour
   // keys), hands it to YouTube and apps that ask for it, and a hold toggles
   // audio description. Set, the filter takes all of that.
-  { key: 'screenremote', lg: 'IR_KEY_SCREEN_REMOTE', log: 'KEY_SCREEN_REMOTE', symbol: 'WebOS.Key_webOS_ScreenRemote', title: '123 button', filterOnly: true },
+  // fromPlugin: also where LG's filters leave it out, as on a B8 (webOS 4.4),
+  // whose MR18 sends it (Linux code 994) to no filter of LG's.
+  { key: 'screenremote', lg: 'IR_KEY_SCREEN_REMOTE', log: 'KEY_SCREEN_REMOTE', symbol: 'WebOS.Key_webOS_ScreenRemote', title: '123 button', filterOnly: true, fromPlugin: true },
+  // Buttons of remotes sold with a tuner, read on a B8 (webOS 4.4.3) with an
+  // MR18: Text and T.Opt are teletext's (Linux 779 and 780), which LG answers
+  // with "This function is not available" outside Live TV with teletext, and
+  // Live Zoom (1027) and AD, audio description. Offered where the TV's WebOS
+  // module defines the key, as LG's filters name only some of them.
+  { key: 'teletext', lg: 'IR_KEY_TELETEXT', symbol: 'WebOS.Key_webOS_Teletext', title: 'Text', filterOnly: true, fromPlugin: true },
+  { key: 'textoption', lg: 'IR_KEY_TEXTOPTION', symbol: 'WebOS.Key_webOS_TextOption', title: 'T.Opt', filterOnly: true, fromPlugin: true },
+  { key: 'livezoom', lg: 'IR_KEY_LIVE_ZOOM', symbol: 'WebOS.Key_webOS_LiveZoom', title: 'Live Zoom', filterOnly: true, fromPlugin: true },
+  { key: 'ad', lg: 'IR_KEY_AD', symbol: 'WebOS.Key_webOS_AudioDescription', title: 'AD', filterOnly: true, fromPlugin: true },
+  // The number keys. LG's own filter (systemUi.js handleMagicNumber) times
+  // each: a press is passed on as the digit, and a 1 s hold opens what Quick
+  // Access sets for it. Set here, the filter takes the key before LG's, so it
+  // no longer types its digit or opens its Quick Access. Offered where LG's
+  // filters handle number keys at all.
+  { key: 'num1', symbol: 'Qt.Key_1', title: '1', filterOnly: true, number: true },
+  { key: 'num2', symbol: 'Qt.Key_2', title: '2', filterOnly: true, number: true },
+  { key: 'num3', symbol: 'Qt.Key_3', title: '3', filterOnly: true, number: true },
+  { key: 'num4', symbol: 'Qt.Key_4', title: '4', filterOnly: true, number: true },
+  { key: 'num5', symbol: 'Qt.Key_5', title: '5', filterOnly: true, number: true },
+  { key: 'num6', symbol: 'Qt.Key_6', title: '6', filterOnly: true, number: true },
+  { key: 'num7', symbol: 'Qt.Key_7', title: '7', filterOnly: true, number: true },
+  { key: 'num8', symbol: 'Qt.Key_8', title: '8', filterOnly: true, number: true },
+  { key: 'num9', symbol: 'Qt.Key_9', title: '9', filterOnly: true, number: true },
+  { key: 'num0', symbol: 'Qt.Key_0', title: '0', filterOnly: true, number: true },
   // The channel rocker. On webOS 10 and below the JavaScript key filter names
   // it (symbol), where a key that is set is accepted and so no longer changes
   // the channel. On webOS 11 the filter does not carry it; lib/guidepatch has
@@ -339,7 +365,37 @@ var KEYS = [
   { key: 'red', lg: 'IR_KEY_RED', symbol: 'WebOS.Key_webOS_Red', title: 'Red', color: true },
   { key: 'green', lg: 'IR_KEY_GREEN', symbol: 'WebOS.Key_webOS_Green', title: 'Green', color: true },
   { key: 'yellow', lg: 'IR_KEY_YELLOW', symbol: 'WebOS.Key_webOS_Yellow', title: 'Yellow', color: true },
-  { key: 'blue', lg: 'IR_KEY_BLUE', symbol: 'WebOS.Key_webOS_Blue', title: 'Blue', color: true }
+  { key: 'blue', lg: 'IR_KEY_BLUE', symbol: 'WebOS.Key_webOS_Blue', title: 'Blue', color: true },
+  /*
+   * A USB keyboard's F-keys: the top row's own keys on a full-size keyboard, or
+   * held with Fn on a compact one whose top row sends media keys. The TV hands
+   * them to the filter under Qt's own names, so they need no measuring.
+   *
+   * An assigned key is consumed here before LG's own filters, which matters on
+   * F2, F4, F5, F7 and F10 to F12: LG would otherwise open the inputs panel,
+   * Home, quick settings or LG Channels, or change the volume.
+   *
+   * There is no Ctrl set. A press of Ctrl+F6 reaches the filter as Meta and D,
+   * and Ctrl+F5 as a single code of its own, so the TV rewrites the chord before
+   * any filter runs and the F-key is never seen. Measured on a 43UR78006LK.
+   *
+   * A compact keyboard's top row without Fn is not these keys: F1 sends Browser
+   * Back and the rest send browser and media codes, which the TV renames before the filter
+   * sees them (bare F1 arrives as WebOS.Key_webOS_CursorHide), so they are left
+   * out. Offered only where the JavaScript filter runs, webOS 4 to 10 (qtKey).
+   */
+  { key: 'kbdF1', symbol: 'Qt.Key_F1', title: 'F1', qtKey: true },
+  { key: 'kbdF2', symbol: 'Qt.Key_F2', title: 'F2', qtKey: true },
+  { key: 'kbdF3', symbol: 'Qt.Key_F3', title: 'F3', qtKey: true },
+  { key: 'kbdF4', symbol: 'Qt.Key_F4', title: 'F4', qtKey: true },
+  { key: 'kbdF5', symbol: 'Qt.Key_F5', title: 'F5', qtKey: true },
+  { key: 'kbdF6', symbol: 'Qt.Key_F6', title: 'F6', qtKey: true },
+  { key: 'kbdF7', symbol: 'Qt.Key_F7', title: 'F7', qtKey: true },
+  { key: 'kbdF8', symbol: 'Qt.Key_F8', title: 'F8', qtKey: true },
+  { key: 'kbdF9', symbol: 'Qt.Key_F9', title: 'F9', qtKey: true },
+  { key: 'kbdF10', symbol: 'Qt.Key_F10', title: 'F10', qtKey: true },
+  { key: 'kbdF11', symbol: 'Qt.Key_F11', title: 'F11', qtKey: true },
+  { key: 'kbdF12', symbol: 'Qt.Key_F12', title: 'F12', qtKey: true }
 ];
 
 var lunaFn = null;
@@ -363,6 +419,7 @@ var homeBarLauncherFn = function () { return false; };
 var haBarAppFn = null;
 var haBarAllowedFn = function () { return false; };
 var haBarKeySetFn = null;
+var haBarKeptFn = function () { return false; };
 // Whether the bar's app can be put on this TV and kept loaded, which the brightness keys' on-screen level needs.
 function barAvailable() { return !!barAppFn && barAllowedFn(); }
 var inputNames = null;
@@ -428,6 +485,7 @@ function init(opts) {
   haBarAppFn = typeof opts.haBarApp === 'function' ? opts.haBarApp : null;
   haBarAllowedFn = typeof opts.haBarAllowed === 'function' ? opts.haBarAllowed : function () { return false; };
   haBarKeySetFn = typeof opts.onHaBarKey === 'function' ? opts.onHaBarKey : null;
+  haBarKeptFn = typeof opts.haBarKept === 'function' ? opts.haBarKept : function () { return false; };
   inputNames = opts.inputNames || {};
   if (opts.stateDir) stateDir = opts.stateDir;
   guidePatch.init({ stateDir: stateDir, library: opts.guideLibrary, systemUiLibrary: opts.systemUiLibrary, preProcessLibrary: opts.preProcessLibrary,
@@ -517,9 +575,13 @@ function readKeyTable(file) {
 function keysOnTv() {
   if (tvKeys) return tvKeys;
   var src = '';
+  var jsFilters = false;
   try {
     fs.readdirSync(filtersDir).forEach(function (f) {
-      if (/\.js$/.test(f)) src += fs.readFileSync(path.join(filtersDir, f), 'utf8') + '\n';
+      if (/\.js$/.test(f)) {
+        src += fs.readFileSync(path.join(filtersDir, f), 'utf8') + '\n';
+        jsFilters = true;
+      }
     });
   } catch (e) {
     return null;
@@ -542,6 +604,11 @@ function keysOnTv() {
       if (!table) table = readKeyTable();
       return !!(table[k.lg] && table[k.lg].qt === qtName(k.symbol));
     }
+    // A keyboard's spare keys have no case in LG's own files, so they are
+    // offered wherever the JavaScript filter runs, which is what reaches them.
+    if (k.qtKey) return jsFilters;
+    // Number keys: where LG's filters handle them (Qt.Key_1 to Qt.Key_9 as a range).
+    if (k.number) return src.indexOf('Qt.Key_1') !== -1;
     if ((k.color && hasColor) || src.indexOf(k.symbol) !== -1) return true;
     return !!k.fromPlugin && inPlugin(k.symbol);
   });
@@ -807,10 +874,37 @@ function filterSource() {
     '    var run = ++glasshouseBrightnessRun;',
     '    try { genericTimer.set(1500, function () { if (run === glasshouseBrightnessRun) glasshouseBrightnessBusy = false; }); } catch (e) {}',
     // A repeat of the press still held goes on from the level it wrote; the press itself, and each new one, reads.
-    '    if (glasshouseBrightnessLevel >= 0 && glasshouseBrightnessSteps > 0 && press === glasshouseBrightnessPress) {',
-    '        glasshouseBrightnessWrite(direction, press, delta, glasshouseBrightnessLevel);',
-    '        return;',
+    '    var known = glasshouseBrightnessLevel >= 0 && glasshouseBrightnessSteps > 0 && press === glasshouseBrightnessPress ? glasshouseBrightnessLevel : -1;',
+    '    glasshouseBrightnessAsk(direction, press, delta, known);',
+    '}',
+    // The server steps it, with its own luna calls: on webOS 4 lunaCall.send
+    // cancels its request a moment after sending it and never calls back, so
+    // the level could not be read here (#1815). Here only where the server
+    // does not answer, as on webOS 5 and later the compositor's calls work.
+    'function glasshouseBrightnessAsk(direction, press, delta, known) {',
+    '    try {',
+    '        var x = new XMLHttpRequest();',
+    '        x.onreadystatechange = function () {',
+    '            if (x.readyState !== 4) return;',
+    '            var r = null;',
+    '            try { r = JSON.parse(x.responseText); } catch (e) {}',
+    '            if (x.status === 200 && r && r.ok && typeof r.level === "number") {',
+    '                glasshouseBrightnessLevel = r.level;',
+    '                glasshouseBrightnessShow(r.level, press);',
+    '                glasshouseBrightnessNext(direction, r.unchanged === true || r.level === 0 || r.level === 100, press);',
+    '                return;',
+    '            }',
+    '            glasshouseBrightnessHere(direction, press, delta, known);',
+    '        };',
+    '        x.open("POST", "http://127.0.0.1:' + serverPort + '/api/remotekeys/brightness");',
+    '        x.setRequestHeader("Content-Type", "application/json");',
+    '        x.send(JSON.stringify({ "delta": delta, "from": known >= 0 ? known : null }));',
+    '    } catch (e) {',
+    '        glasshouseBrightnessHere(direction, press, delta, known);',
     '    }',
+    '}',
+    'function glasshouseBrightnessHere(direction, press, delta, known) {',
+    '    if (known >= 0) return glasshouseBrightnessWrite(direction, press, delta, known);',
     '    lunaCall.send("com.webos.service.settings", "/getSystemSettings", JSON.stringify({ "category": "picture", "keys": ["backlight"] }), function (payload) {',
     '        try {',
     '            var r = typeof payload === "string" ? JSON.parse(payload) : payload;',
@@ -878,6 +972,17 @@ function filterSource() {
     '    } catch (e) {',
     '        glasshouseTogglePiccapHere();',
     '    }',
+    '}',
+    // A bar's page loading again after a close loses a press made meanwhile,
+    // though the launch is accepted: the server launches it again where the
+    // page does not say it had it (lib/barpress.js).
+    'function glasshouseTellBarPress(id, press) {',
+    '    try {',
+    '        var x = new XMLHttpRequest();',
+    '        x.open("POST", "http://127.0.0.1:' + serverPort + '/api/bar/press");',
+    '        x.setRequestHeader("Content-Type", "application/json");',
+    '        x.send(JSON.stringify({ "app": id, "press": press }));',
+    '    } catch (e) {}',
     '}',
     'function glasshouseTogglePiccapHere() {',
     '    lunaCall.send("org.webosbrew.piccap.service", "/status", "{}", function (payload) {',
@@ -1009,9 +1114,11 @@ function filterSource() {
     // Home opened as the Home key opens it, so Glasshouse Home opens as Home;
     // Glasshouse Bar carries a per-press sequence number so duplicate relaunches
     // can be dropped without swallowing rapid open/close toggles.
+    '            var glasshouseBar = id === ' + JSON.stringify(HOME_BAR) + ' || id === ' + JSON.stringify(HA_BAR) + ';',
     '            applicationManager.launch(id, id === ' + JSON.stringify(HOME_APP),
     '                ? JSON.stringify({ "activateType": "home", "launchType": "homeKey" })',
-    '                : ((id === ' + JSON.stringify(HOME_BAR) + ' || id === ' + JSON.stringify(HA_BAR) + ') ? JSON.stringify({ "glasshouse": "bar", "press": ++glasshouseBarPress }) : "{}"));',
+    '                : (glasshouseBar ? JSON.stringify({ "glasshouse": "bar", "press": ++glasshouseBarPress }) : "{}"));',
+    '            if (glasshouseBar) glasshouseTellBarPress(id, glasshouseBarPress);',
     '        }',
     '        return KeyPolicy.Accepted;',
     '    } catch (e) {',
@@ -1135,14 +1242,23 @@ function apply(cb) {
     var current = null;
     try { current = fs.readFileSync(filterFile(), 'utf8'); } catch (e) {}
     var changed = current !== src;
-    if (changed) {
+    // The new file is written only once the filter is out of the chain, or
+    // was never in it, so that putting it in is what follows. Written while
+    // the chain still named it, a server that stopped before rewriting the
+    // chain left the compositor running the old filter for good: the next
+    // start found the file already current and wrote nothing (an
+    // OLED65B8SLC, webOS 4.4.3, after an update).
+    function writeFile() {
+      if (!changed) return true;
       try {
         fs.writeFileSync(filterFile(), src, 'utf8');
+        return true;
       } catch (e) {
         console.log('remotekeys: could not write ' + filterFile() + ': ' + e.message);
-        return cb(false);
+        return false;
       }
     }
+    if (!inChain && !writeFile()) return cb(false);
     writeKeys(map, function (ok) {
       if (!ok) return cb(false);
       var rest = withoutOurs(list);
@@ -1165,6 +1281,7 @@ function apply(cb) {
       // running the old file through two rewrites of it).
       writeChain(rest, function (ok2) {
         if (!ok2) return cb(false);
+        if (!writeFile()) return cb(false);
         writeChain(full, done);
       });
     }, home, starting);
@@ -1920,10 +2037,44 @@ function buttonPressed(button) {
   });
 }
 
+/*
+ * A Brightness key's step, asked of the server by the filter (routes.js):
+ * on webOS 4 the compositor's lunaCall.send cancels its request a moment after
+ * sending it and never calls back, so the filter could not read the level, and
+ * the key did nothing (an OLED65B8SLC and a 65SK8100PLA, firmware 05.50.70,
+ * #1815). from is the level the filter knows, for a step of a key held down,
+ * or null to read it. cb({ ok, level, unchanged }).
+ */
+function brightnessFromFilter(delta, from, cb) {
+  cb = cb || function () {};
+  if (!lunaFn) return cb({ ok: false, error: 'no luna' });
+  delta = Math.max(-100, Math.min(100, Math.round(Number(delta) || 0)));
+  function write(current) {
+    var level = Math.max(0, Math.min(100, current + delta));
+    if (level === current) return cb({ ok: true, level: current, unchanged: true });
+    lunaFn('com.webos.service.settings/setSystemSettings', { category: 'picture', settings: { backlight: String(level) } }, function (w) {
+      if (!(w && w.returnValue)) {
+        console.log('remotekeys: brightness could not be set to ' + level);
+        return cb({ ok: false, error: 'not set', level: current });
+      }
+      cb({ ok: true, level: level });
+    });
+  }
+  if (typeof from === 'number' && from >= 0 && from <= 100) return write(Math.round(from));
+  lunaFn('com.webos.service.settings/getSystemSettings', { category: 'picture', keys: ['backlight'] }, function (r) {
+    var current = r && r.settings ? parseFloat(r.settings.backlight) : NaN;
+    if (isNaN(current)) {
+      console.log('remotekeys: brightness not changed: the TV did not give its level');
+      return cb({ ok: false, error: 'the TV did not give its level' });
+    }
+    write(Math.round(current));
+  });
+}
+
 // The filter's Ambient light key, asked of the server (routes.js). cb({ ok }).
 function piccapFromFilter(cb) {
   cb = cb || function () {};
-  if (!piccapToggleFn) return cb({ ok: false, error: 'PicCap is not available' });
+  if (!piccapToggleFn) return cb({ ok: false, error: msg('srv.piccap.unavailable', 'PicCap is not available') });
   console.log('remotekeys: a key toggles PicCap');
   piccapToggleFn(function (r) {
     if (!r || !r.ok) console.log('remotekeys: could not toggle PicCap' + (r && r.error ? ': ' + r.error : ''));
@@ -1941,7 +2092,7 @@ function togglePiccapFromPress() {
   if (piccapToggleFn) return piccapToggleFn(done);
   lunaFn('org.webosbrew.piccap.service/status', {}, function (r) {
     if (!r || r.returnValue === false || typeof r.isRunning !== 'boolean') {
-      return done({ ok: false, error: 'PicCap did not answer' });
+      return done({ ok: false, error: msg('srv.piccap.noAnswer', 'PicCap did not answer') });
     }
     lunaFn('org.webosbrew.piccap.service/' + (r.isRunning ? 'stop' : 'start'), {}, function (w) {
       done({ ok: !!(w && w.returnValue !== false) });
@@ -2212,9 +2363,9 @@ function dropHomeBarIfUnused(hadBar) {
   });
 }
 
-// Home Assistant bar's app, removed once no key opens it.
+// Home Assistant bar's app, removed once no key or Glasshouse Bar shortcut opens it.
 function dropHaBarIfUnused(hadBar) {
-  if (!hadBar || opensHaBar() || !haBarAppFn) return;
+  if (!hadBar || opensHaBar() || !haBarAppFn || haBarKeptFn()) return;
   haBarAppFn('remove', function (r) {
     if (!r || !r.ok) console.log('remotekeys: could not remove Home Assistant bar\'s app: ' + ((r && r.error) || 'no answer'));
   });
@@ -2225,7 +2376,7 @@ function appChoices(apps) {
   var seen = {};
   return (apps || []).filter(function (a) {
     if (!a || !a.id || seen[a.id] || a.visible === false) return false;
-    if (a.id === LIVE_TV || /^com\.webos\.app\.(hdmi|container)/.test(a.id)) return false;
+    if (a.id === LIVE_TV || a.id === HA_BAR || /^com\.webos\.app\.(hdmi|container)/.test(a.id)) return false;
     seen[a.id] = true;
     return true;
   }).map(function (a) {
@@ -2376,6 +2527,8 @@ function describeKeys(keys, inChain, cb, native) {
         };
         if (k.noNothing && native) key.noNothing = true;
         if (k.turnsOffVoice) key.turnsOffVoice = true;
+        // Set, a number key no longer types its digit or opens its Quick Access.
+        if (k.number) key.numberKey = true;
         if (k.replacesVoice) key.replacesVoice = true;
         if (native && COLOR_CODES[k.key]) { key.observedColor = true; key.noNothing = true; }
         if (native && NATIVE_BLOCK_KEYS[k.key]) key.blocksApp = true;
@@ -2393,7 +2546,9 @@ function describeKeys(keys, inChain, cb, native) {
       });
       withDetectedRemotes(function (found) {
         var choice = readRemoteSelection();
-        var keyNames = out.map(function (k) { return k.key; });
+        // A keyboard's F-keys are on no remote, and never folded away as off one.
+        var keyNames = out.filter(function (k) { var def = keyByName(k.key); return !(def && def.qtKey); })
+          .map(function (k) { return k.key; });
         var autoOff = remotes.keysOffRemotes(found.auto, keyNames);
         // The remotes in use; all buttons is no remote, which folds nothing.
         var selected = choice.mode === 'all' ? [] : found.auto;
@@ -2804,7 +2959,7 @@ function restoreKeys(done, native) {
   var barThere = opensInputBar() || fs.existsSync(INPUT_BAR_DIR);
   // Glasshouse Bar's app stays while it is the launcher: lib/homebar removes it then.
   var homeBarGoes = opensHomeBar() && !homeBarLauncherFn();
-  var haBarGoes = opensHaBar();
+  var haBarGoes = opensHaBar() && !haBarKeptFn();
   function cb(ok) {
     if (ok) {
       followColorButtons({});
@@ -2914,6 +3069,7 @@ module.exports = {
   homeAdjustLast: homeAdjustLast,
   setBrightnessBarStyle: setBrightnessBarStyle,
   getBrightness: levelBar.getBrightness,
+  brightnessFromFilter: brightnessFromFilter,
   setRemoteSelection: setRemoteSelection,
   setStarting: setStarting,
   homeApp: readHome,

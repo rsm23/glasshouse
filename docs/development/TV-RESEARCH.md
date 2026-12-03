@@ -912,7 +912,10 @@ bind-mounted over `/usr/palm/applications/com.webos.app.home`, its
   instance (kill LG's process, or `killApp` the page). Where that instance was
   in front, `last_input_handler` launched Home again 1.0 to 1.2 s later, as
   the new app. Each direction took 2.1 to 2.2 s, nearly all of it the nudge's
-  wait. Killed in the background, LG's Home was not started again.
+  wait. Killed in the background, LG's Home was not started again (so
+  switching from Glasshouse Home to Glasshouse Bar while Home is in front
+  first brings back the previous card app/input so `last_input_handler` leaves
+  LG's Home closed).
 - **LG's Home started fresh** took about 3 s to draw: its window was visible
   1.2 s after the switch and it logged `NL_HOME_SHOWN` 1.9 s after that.
   Restored from its snapshot it drew in 0.2 to 0.3 s.
@@ -4135,6 +4138,15 @@ written empty, as Glasshouse's None does, nothing offered puts it back (#1539).
 `settingsservice/resetSystemSettings` with `{ "category": "option", "keys":
 ["magicNum9"] }` does: the key read back as that same value at once.
 
+LG's compositor handler
+(`/usr/lib/qt5/qml/WebOSCompositor/controllers/base/StarfishMagicNumber.qml`,
+checked on the same C2) resolves Quick Access apps through
+`launchPointsModel.appList`, `externalInputAppList`, `livetv`, `self-diagnosis`
+and a four-app fallback list (`livetv`, `homeconnect`, `scheduler`, `recordings`).
+An installed app with `"visible": false` has no launch point, so setting a key
+to it raises no confirmation toast, leaves it greyed out in the `hold 0` Quick
+Access list, and does not launch it when held (`#1786`).
+
 ## Holding down LG's account client (C2, webOS 9.2.2; B4, webOS 10.3.2)
 
 Settings waits for `com.webos.service.accountmanager/getLoginUserData` before it
@@ -4247,6 +4259,62 @@ can name them. With CH+ set to open the browser, a CH+ press written to the
 remote's input device (`LGE RCU`, event1) brought the browser to the front over
 HDMI 2; set back to As LG has it, the same press left HDMI 2 in front.
 
+## A USB keyboard's F-keys (43UR78006LK, webOS 10.3.2)
+
+The F-keys reach the key filter as Qt's own keys, `Qt.Key_F1` to
+`Qt.Key_F12`: on this compact keyboard with Fn held, as a full-size keyboard's
+top row sends them on its own. LG's `systemUi.js` answers eight of them in
+`handleKeyboardKeys`, before any other handler:
+
+- `Qt.Key_Escape`, `Qt.Key_F2`, `Qt.Key_F4` and `Qt.Key_F5` are mapped to
+  native keys: Back, `WebOS.Key_webOS_InputSource` (the inputs panel), Meta with
+  the Home scan code, and `WebOS.Key_webOS_Settings` (quick settings).
+- `Qt.Key_F7` launches `com.webos.app.lgchannels`.
+- `Qt.Key_F10` mutes, and a press or release of `Qt.Key_F11` and `Qt.Key_F12`
+  turns the volume down or up.
+
+F1, F3, F6, F8 and F9 have no case there. A filter placed first in
+`com.webos.surfacemanager.keyFilters` therefore takes its own keys before LG
+does, and a key it has no setting for returns `KeyPolicy.NextPolicy`, so LG's
+handling still happens: a filter that sets F1 leaves Fn+F5 opening quick
+settings.
+
+On this compact keyboard, the top row without Fn is not these keys. It sends
+browser and media codes, which the TV renames before the filter sees them: a bare F1 arrived at
+the filter as `WebOS.Key_webOS_CursorHide`.
+
+Ctrl chords do not reach the filter as chords. Measured on the same TV, Ctrl+F6
+arrives as Meta followed by the letter D, and Ctrl+F5 as a single code of its
+own, so the F-key is never there to take.
 ## Color-key observation on a C3 with webOS 11.2
 
 An OLED65C31LA on webOS 11.2.0, firmware 43.21.71, reports physical Red, Green, Yellow and Blue presses to Glasshouse’s existing remote-button worker as Linux codes 398, 399, 400 and 401. `inputcommon` can repeat a press later as Qt codes 18874385–18874388; Red was observed again 685 ms after the physical event. A launch shortcut uses only the physical event so a delayed copy cannot reselect a previous input. Local shortcuts from those four events to HDMI 1–4 were confirmed with the physical remote. Reading the event does not consume it or suppress an app’s own use of the color key.
+
+## The input banner holds the remote's keys (C6, webOS 11.1)
+
+On an OLED77C64LA (webOS 11.1, firmware 43.11.77) with a Formuler Z11 Pro Max on HDMI 1, switching to the input showed LG's banner "HDMI 1 / Formuler Z11 P" and the remote did not reach the box until it went.
+
+- **What `/var/log/cecmessages` showed:** the TV's Set Stream Path and the box's Active Source (`RX4F821000`) within a second of the switch, then no `<User Control Pressed>` (`TX0444..`) until about 5 s later, though keys were pressed throughout. From then on each press went out at once. The same held switching from Glasshouse Home and from LG's input picker.
+- **Why:** `com.webos.app.inputcommon` (which every `com.webos.app.hdmiN` runs) hands a key to its SIMPLINK handler only when `inputEventHandler.simplinkEnabled && !isFocusableViewExist` (`UserInterfaceLayer/Containers/InputEventLayer.qml`), and the input banner is a focusable view. `Interfaces/Banner/BannerInterfaces.qml` hides it after `hideTimer`: 5 s for the launching banner, 10 s with audio guidance. No setting turns it off; `bannerPosition` only moves it. It is skipped only for an App View guest (`isAppViewLaunching`).
+- **What closes it:** network input's `sendKeyCode` with 412 (LG's Back) 2 s after the launch closed the banner and the remote worked on the box at once. The same 412 with no banner up went to the box as one step back. Evdev's 158 did not close it.
+- **Logs:** the app's own lines (`I_UICTRL`, `FR01_2_INBA_SHOW_LAUNCH`) were not written to `/var/log/messages` though its PmLog context was at info, and the TV has no journal, so when the banner goes cannot be read.
+- **Capture:** `com.webos.service.capture/executeOneShot` on this TV included the HDMI picture under the banner, where webOS 5 and later had captured black on other TVs.
+
+## Stored calibration files (rooted LG OLED)
+
+A 1D LUT, 3D LUT, 3x3 gamut matrix or enable flag written to the picture
+service is stored in `/mnt/lg/cmn_data/external_pqldb/<mode>_<profileN>_<RECORD>`
+(for example `hdr_filmMaker_profile0_...`). Sizes: the 1D file is 3072
+little-endian 16-bit values (6144 bytes); the 3D file is 33 x 33 x 33 x 3 of
+them (215622 bytes).
+
+* This is the stored state. A write sent with `dataOpt` 0 stays in RAM and does
+  not appear in these files.
+* The file follows the picture mode a calibration session was started in, not
+  the mode on screen.
+* `getTemporalPeakControl` and `getGlobalStressReduction` report the stored
+  switch, not the live panel value.
+
+Not yet confirmed on a TV: that a stored upload changes the file each time.
+The prefix is the mode name for SDR (`filmMaker`) and snake case for HDR
+(`hdr_cinema`, while the app sends `hdrCinema`).

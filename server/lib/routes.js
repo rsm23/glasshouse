@@ -8,6 +8,7 @@ var zlib = require('zlib');
 var crypto = require('crypto');
 var http = require('http');
 var say = require('./say');
+var lutSlots = require('./lutslots');
 var localAddress4 = require('./util').localAddress4;
 var localAddress6 = require('./util').localAddress6;
 var listenDualStack = require('./util').listenDualStack;
@@ -117,6 +118,8 @@ var haEntityModule = null;
 var haBarModule = null;
 /** @type {typeof import('./inputbar')} */
 var inputBarModule = null;
+/** @type {typeof import('./inputbanner')} */
+var inputBannerModule = null;
 /** @type {typeof import('./ask')} */
 var askModule = null;
 /** @type {typeof import('./updater')} */
@@ -140,6 +143,9 @@ var ntpModule = null;
 /** @type {typeof import('./history')} */
 var historyModule = null;
 var perfHistoryModule = null;
+var barPressModule = null;
+// The palmbus switch's state and report links (palmbusInfo in tvweb.js).
+var palmbusInfoFn = null;
 var storageScanModule = null;
 /** @type {typeof import('./sysinfo')} */
 var sysinfoModule = null;
@@ -191,9 +197,12 @@ var SETUP_PENDING = '/var/lib/tvweb/.setup-pending';
 var HANDOFF = { server: null, code: null, timer: null };
 var HANDOFF_MS = 10 * 60 * 1000;
 
+// The page as sent: gzipped where node can, with the text kept only where it cannot.
 var UI_HTML = null;
 var UI_HTML_GZ = null;
 var UI_ETAG = null;
+// Where the gzipped page is kept between starts (loadUI), or null for none.
+var uiCacheDir = null;
 var UI_MISSING = 'ui.html';   // the file named by the missing-assets page
 var ASSET_CACHE = {};
 
@@ -706,7 +715,7 @@ function handoffRequest(req, res) {
 
 function startHandoff(cb) {
   if (HANDOFF.server) return cb(null, handoffUrl());
-  if (!localAddress4()) return cb(new Error('this TV has no network address'));
+  if (!localAddress4()) return cb(new Error(msg('srv.setup.noAddress', 'this TV has no network address')));
   var code = crypto.randomBytes(8).toString('hex');
   var srv = http.createServer(handoffRequest);
   // IPv4-only if the dashboard is; dual-stack otherwise, even when the
@@ -797,9 +806,10 @@ function preloadWithIcons(cb) {
  * its scripts left as files, which a browser keeps from before an update, so
  * the dashboard showed new controls driven by old script.
  */
-function inlineUI(html) {
+function inlineUI(html, used) {
   var missing = null;
   function part(rel) {
+    if (used) used.push(rel);
     var f = assetPath(rel);
     if (f) {
       try { return fs.readFileSync(f, 'utf8'); } catch (e) {}
@@ -818,6 +828,60 @@ function inlineUI(html) {
   return html;
 }
 
+/*
+ * The page put together is 1.35 million characters, kept by V8 at two bytes
+ * each, and gzipping it took 0.4 s on a B8 (node 0.12) at every start, with
+ * 3.7 MB more held for good: node 0.12 keeps its heap at its peak. So the
+ * gzipped page is kept on disk, made once for each set of files it is made
+ * from, and a start that finds it reads 340 KB and makes nothing.
+ *
+ * The files are told apart by their bytes, read as buffers and never as text,
+ * with where each was found, the version and how they are put together.
+ */
+var UI_CACHE_GZ = 'ui-page.gz';
+var UI_CACHE_META = 'ui-page.json';
+
+function uiSources(parts) {
+  var hash = crypto.createHash('sha1');
+  hash.update(versionStr + '\n' + inlineUI.toString() + '\n');
+  var files = ['ui.html'].concat(parts);
+  for (var i = 0; i < files.length; i++) {
+    var f = assetPath(files[i]);
+    if (!f) return null;
+    try { hash.update(f + '\n'); hash.update(fs.readFileSync(f)); } catch (e) { return null; }
+  }
+  return hash.digest('hex');
+}
+
+function readUiCache() {
+  if (!uiCacheDir || typeof zlib.gzipSync !== 'function') return null;
+  var meta = readJsonSafe(path.join(uiCacheDir, UI_CACHE_META));
+  if (!meta || typeof meta.sources !== 'string' || typeof meta.etag !== 'string' || !Array.isArray(meta.parts)) return null;
+  if (uiSources(meta.parts) !== meta.sources) return null;
+  try { return { gz: fs.readFileSync(path.join(uiCacheDir, UI_CACHE_GZ)), etag: meta.etag }; } catch (e) { return null; }
+}
+
+function writeUiCache(gz, etag, parts) {
+  if (!uiCacheDir) return;
+  var sources = uiSources(parts);
+  if (!sources) return;
+  var gzFile = path.join(uiCacheDir, UI_CACHE_GZ), metaFile = path.join(uiCacheDir, UI_CACHE_META);
+  try {
+    // The page first, then what it was made from: a start between the two finds no match.
+    try { fs.unlinkSync(metaFile); } catch (e) {}
+    fs.writeFileSync(gzFile + '.tmp', gz);
+    fs.renameSync(gzFile + '.tmp', gzFile);
+    fs.writeFileSync(metaFile + '.tmp', JSON.stringify({ sources: sources, etag: etag, parts: parts }));
+    fs.renameSync(metaFile + '.tmp', metaFile);
+  } catch (e) {
+    console.error('assets: could not keep the gzipped page: ' + e.message);
+  }
+}
+
+function readJsonSafe(f) {
+  try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; }
+}
+
 // Called only where something will serve it: not with the web dashboard off,
 // nor for a one-shot run such as --update.
 function loadUI() {
@@ -827,14 +891,24 @@ function loadUI() {
                   ' - the dashboard will report it is missing');
     return;
   }
+  var kept = readUiCache();
+  if (kept) {
+    UI_HTML = null;
+    UI_HTML_GZ = kept.gz;
+    UI_ETAG = kept.etag;
+    console.log('assets: serving ui.html from ' + f + ' (' + Math.round(UI_HTML_GZ.length / 1024) + ' KB compressed, kept from an earlier start)');
+    return;
+  }
   try {
-    var page = inlineUI(fs.readFileSync(f, 'utf8'));
+    var parts = [];
+    var page = inlineUI(fs.readFileSync(f, 'utf8'), parts);
     if (!page) {
       console.error('assets: ' + UI_MISSING + ' not found in ' + assetDirsList.join(', ') +
                     ' - the dashboard will report it is missing');
       return;
     }
     UI_HTML = page;
+    UI_HTML_GZ = null;
     // From the content, not the version: a deploy of uncommitted changes keeps
     // the version, and browsers would go on showing the page before them.
     UI_ETAG = '"' + crypto.createHash('sha1').update(page, 'utf8').digest('hex').slice(0, 16) + '"';
@@ -847,6 +921,9 @@ function loadUI() {
      */
     try {
       UI_HTML_GZ = zlib.gzipSync(UI_HTML);
+      // Sent gzipped from here on, and unzipped for the rare client that will not take it.
+      UI_HTML = null;
+      writeUiCache(UI_HTML_GZ, UI_ETAG, parts);
       console.log('assets: serving ui.html from ' + f + ' (' + Math.round(UI_HTML_GZ.length / 1024) + ' KB compressed)');
     } catch (ze) {
       console.log('assets: serving ui.html from ' + f);
@@ -866,6 +943,7 @@ function updateSummary() {
   s.allowNetworkDebugger = !!(config && config.allowNetworkDebugger);
   s.allowTileHiding = !!(appsModule && appsModule.tileHidingAllowed && appsModule.tileHidingAllowed());
   s.allowExperimentalScreensavers = !!(screensaversModule && screensaversModule.allowedAnyway && screensaversModule.allowedAnyway());
+  s.palmbus = palmbusInfoFn ? palmbusInfoFn() : null;
   s.pointer = {
     supported: !!(pointerModule && pointerModule.isSupported()),
     enabled: !!(pointerModule && pointerModule.isEnabled()),
@@ -941,6 +1019,17 @@ function tokenMatches(given) {
   return diff === 0;
 }
 
+// The token from the tvweb_k cookie set on the first ?k= visit, or ''. Any
+// client can send a cookie, so a value that is not valid percent-encoding is
+// no cookie: decodeURIComponent throws on one, which would stop the server.
+function cookieToken(req) {
+  var h = req && req.headers && req.headers.cookie;
+  if (typeof h !== 'string' || !h) return '';
+  var m = /(?:^|;\s*)tvweb_k=([^;]+)/.exec(h);
+  if (!m) return '';
+  try { return decodeURIComponent(m[1]); } catch (e) { return ''; }
+}
+
 function authed(q, req) {
   if (!config.token) return true;
   // RFC 7235 makes the scheme case-insensitive. Any other Authorization
@@ -948,6 +1037,7 @@ function authed(q, req) {
   var bearer = /^Bearer\s+(\S+)$/i.exec((req && req.headers && req.headers.authorization) || '');
   if (bearer && tokenMatches(bearer[1])) return true;
   if (q && tokenMatches(q.k)) return true;
+  if (tokenMatches(cookieToken(req))) return true;
   // The on-TV dashboard app fetches from localhost and has no way to carry a
   // token (there is no login prompt on a TV remote).  A process on the TV
   // already has root, so the token adds nothing for local requests.
@@ -1566,9 +1656,20 @@ function handleHomeRoute(req, res, u, pathname) {
       if (pathname === '/api/home/widgets/calendar/calendars') return homeModule.widgets.calendar.calendars(reply);
       if (pathname === '/api/home/widgets/calendar/disconnect') return homeModule.widgets.calendar.auth.disconnect(reply);
       if (pathname === '/api/home/start-layout') return homeModule.setHideLgHomeAtStart(body, reply);
-      // Glasshouse Bar leaves LG's Home its place, so it is switched off first.
+      // Glasshouse Bar leaves LG's Home its place, so it is switched off. On
+      // takeover TVs, enable Glasshouse Home first so the Home key is not
+      // briefly handed back to LG's Home before takeover mounts it.
       if (pathname === '/api/home/enable') {
         if (!homebarModule || !homebarModule.enabled()) return homeModule.enable(reply);
+        if (typeof homeModule.isStandalone === 'function' && !homeModule.isStandalone()) {
+          return homeModule.enable(function (r) {
+            if (!r.ok) return reply(r);
+            homebarModule.disable(function (br) {
+              if (!br.ok) return homeModule.disable(function () { reply(br); });
+              reply(r);
+            });
+          });
+        }
         return homebarModule.disable(function (r) { if (!r.ok) return reply(r); homeModule.enable(reply); });
       }
       if (pathname === '/api/home/bar' && homebarModule) {
@@ -1740,6 +1841,20 @@ function acceptsGzip(acceptEncoding) {
   return wildcardAccepted;
 }
 
+/*
+ * The Home Assistant bar (assets/habar.html, bar=1) loads no translation file,
+ * so its answers come in the TV's menu language, as i18n.js would have picked
+ * from the TV's browser. Glasshouse Home asks the same routes in its own
+ * language. Returns the TV's locale for the bar, or null for anything else.
+ */
+function barAsks(u, res) {
+  if (!u.query || u.query.bar !== '1') return null;
+  var locale = clockModule && clockModule.qtLocale ? String(clockModule.qtLocale() || '') : '';
+  var r = /** @type {any} */ (res);
+  if (!r.glasshouseLang) r.glasshouseLang = say.langOfLocale(locale);
+  return locale;
+}
+
 function handleRequest(req, res) {
   var u = parseUrl(req.url);
   var pathname = u.pathname;
@@ -1755,7 +1870,7 @@ function handleRequest(req, res) {
   }
 
   if (pathname === '/' || pathname === '/index.html') {
-    if (UI_HTML) {
+    if (UI_HTML || UI_HTML_GZ) {
       var gzip = !!UI_HTML_GZ && acceptsGzip(req.headers && req.headers['accept-encoding']);
       // no-cache, not no-store: the browser keeps the page and asks each
       // time, and an unchanged one comes back as a 304 with no body.
@@ -1764,13 +1879,19 @@ function handleRequest(req, res) {
         'ETag': UI_ETAG,
         'Vary': 'Accept-Encoding'
       };
+      // Set a cookie when ?k= carries the token, so standalone/PWA contexts
+      // that do not share localStorage still authenticate on later visits.
+      var qk = u.query && u.query.k;
+      if (qk && config.token && tokenMatches(qk)) {
+        uiHeaders['Set-Cookie'] = 'tvweb_k=' + encodeURIComponent(qk) + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000';
+      }
       if (req.headers['if-none-match'] === UI_ETAG) {
         res.writeHead(304, uiHeaders);
         return res.end();
       }
-      var uiBody = gzip ? UI_HTML_GZ : UI_HTML;
+      var uiBody = gzip ? UI_HTML_GZ : (UI_HTML !== null ? UI_HTML : zlib.gunzipSync(UI_HTML_GZ));
       uiHeaders['Content-Type'] = 'text/html; charset=utf-8';
-      uiHeaders['Content-Length'] = gzip ? UI_HTML_GZ.length : Buffer.byteLength(UI_HTML);
+      uiHeaders['Content-Length'] = typeof uiBody === 'string' ? Buffer.byteLength(uiBody) : uiBody.length;
       if (gzip) uiHeaders['Content-Encoding'] = 'gzip';
       uiHeaders['X-Content-Type-Options'] = 'nosniff';
       uiHeaders['Referrer-Policy'] = 'no-referrer';
@@ -2008,7 +2129,8 @@ function handleRequest(req, res) {
       ok: true,
       writable: !!config.allowControl,
       noSignal: nosignal.status(),
-      inputBar: inputBarModule ? inputBarModule.summary() : null
+      inputBar: inputBarModule ? inputBarModule.summary() : null,
+      inputBanner: inputBannerModule ? inputBannerModule.summary() : null
     }));
   }
 
@@ -2336,9 +2458,16 @@ function handleRequest(req, res) {
 
   if (pathname === '/api/ha/bar/state' && req.method === 'GET' && haBarModule) {
     if (!fromTV(req) && !authed(u.query, req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorized' }));
+    var barLocale = barAsks(u, res);
     return haBarModule.state(function (r) {
+      if (r && barLocale !== null) r.text = haBarModule.barText(barLocale);
       send(res, 200, JSON.stringify(r || { ok: false, error: 'failed' }));
     });
+  }
+  // The bar's page asks this while out of sight, without Home Assistant being asked.
+  if (pathname === '/api/ha/bar/page' && req.method === 'GET' && haBarModule) {
+    if (!fromTV(req) && !authed(u.query, req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorized' }));
+    return send(res, 200, JSON.stringify({ ok: true, page: haBarModule.pageVersion() }));
   }
 
   // Glasshouse Home: a Home Assistant tile that steps is in focus, so Channel
@@ -2353,6 +2482,33 @@ function handleRequest(req, res) {
         body && typeof body.id === 'string' ? body.id : '');
     });
   }
+  // A press the key filter launched a bar for, and a bar's page taking one (lib/barpress). The TV only.
+  if (pathname === '/api/bar/press' && req.method === 'POST' && barPressModule) {
+    if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'from the TV only' }));
+    return readJsonBody(req, res, function (body) {
+      var ok = barPressModule.pressed(body && body.app, body && body.press);
+      send(res, ok ? 200 : 400, JSON.stringify({ ok: ok }));
+    });
+  }
+  if (pathname === '/api/bar/seen' && req.method === 'GET' && barPressModule) {
+    if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'from the TV only' }));
+    barPressModule.seen(String(u.query.app || ''), Number(u.query.press));
+    return send(res, 200, JSON.stringify({ ok: true }));
+  }
+  if (pathname === '/api/bar/closed' && req.method === 'GET' && barPressModule) {
+    if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'from the TV only' }));
+    barPressModule.closed(String(u.query.app || ''), Number(u.query.press));
+    return send(res, 200, JSON.stringify({ ok: true }));
+  }
+  // The key filter's Brightness keys: a step made here, as the compositor's own call cannot read the level on webOS 4 (#1815). The TV only.
+  if (pathname === '/api/remotekeys/brightness' && req.method === 'POST' && remoteKeysModule) {
+    if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'from the TV only' }));
+    return readJsonBody(req, res, function (body) {
+      remoteKeysModule.brightnessFromFilter(body && body.delta, body && body.from, function (r) {
+        send(res, r && r.ok ? 200 : 502, JSON.stringify(r || { ok: false }));
+      });
+    });
+  }
   // The key filter's Ambient light key: PicCap toggled here, as the dashboard does. The TV only.
   if (pathname === '/api/remotekeys/piccap' && req.method === 'POST' && remoteKeysModule) {
     if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'from the TV only' }));
@@ -2363,8 +2519,9 @@ function handleRequest(req, res) {
     if (!fromTV(req) && !config.allowControl) {
       return send(res, 403, JSON.stringify({ ok: false, error: msg('srv.controlsOff', 'controls disabled in config') }));
     }
+    barAsks(u, res);
     return readJsonBody(req, res, function (body) {
-      haBarModule.act(body && body.id, body && body.action, body && body.value, function (r) {
+      haBarModule.act(body && body.id, body && body.action, body && body.value, body && body.prevState, function (r) {
         send(res, r && r.ok ? 200 : 502, JSON.stringify(r || { ok: false, error: 'failed' }));
       });
     });
@@ -2503,6 +2660,13 @@ function handleRequest(req, res) {
     return tvApp('status', function (r) {
       if (r && r.ok) r.writable = config.allowControl;
       send(res, 200, JSON.stringify(r));
+    });
+  }
+
+  // Stored picture-calibration files (size and checksum only), where the TV has them.
+  if (pathname === '/api/lutslots') {
+    return lutSlots.readSlots(function (r) {
+      send(res, 200, JSON.stringify({ ok: true, available: !!r.available, slots: r.slots || [] }));
     });
   }
 
@@ -2919,17 +3083,23 @@ function handleRequest(req, res) {
   // The question app (lib/ask.js), only from the TV and only with the
   // question's token. The card is worded in the TV's language: it shows over
   // the picture, not on a dashboard that says which it wants.
-  if ((pathname === '/api/ask/current' || pathname === '/api/ask/answer') && askModule) {
+  if ((pathname === '/api/ask/current' || pathname === '/api/ask/answer' || pathname === '/api/ask/progress') && askModule) {
     if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'only from the TV' }));
-    if (pathname === '/api/ask/current') {
+    if (pathname === '/api/ask/current' || pathname === '/api/ask/progress') {
       var askLang = tvLang();
       if (askLang) /** @type {any} */ (res).glasshouseLang = askLang;
-      return send(res, 200, JSON.stringify({ ok: true, question: askModule.current(String((u.query || {}).token || '')) }));
+      var askToken = String((u.query || {}).token || '');
+      if (pathname === '/api/ask/progress') {
+        return send(res, 200, JSON.stringify({ ok: true, progress: askModule.progressFor(askToken) }));
+      }
+      return send(res, 200, JSON.stringify({ ok: true, question: askModule.current(askToken) }));
     }
     if (req.method !== 'POST') return send(res, 405, JSON.stringify({ ok: false, error: 'POST only' }));
     return readJsonBody(req, res, function (body) {
-      var taken = askModule.answer(String(body.token || ''), String(body.choice || ''), String(body.how || ''));
-      send(res, 200, JSON.stringify({ ok: true, taken: taken }));
+      var answerToken = String(body.token || '');
+      var taken = askModule.answer(answerToken, String(body.choice || ''), String(body.how || ''));
+      // The answer set something going that the card follows.
+      send(res, 200, JSON.stringify({ ok: true, taken: taken, progress: !!askModule.progressFor(answerToken) }));
     });
   }
 
@@ -2977,7 +3147,12 @@ function handleRequest(req, res) {
   }
   if (pathname === '/api/remotekeys' && req.method === 'GET') {
     if (!remoteKeysModule) return send(res, 200, JSON.stringify({ ok: true, supported: false }));
-    return remoteKeysModule.getRemoteKeys(function (rk) { send(res, 200, JSON.stringify(rk || { ok: true, supported: false })); });
+    return remoteKeysModule.getRemoteKeys(function (rk) {
+      // Whether a key can be set, so a page that asks for the keys alone still
+      // knows if the tiles should be live.
+      if (rk) rk.writable = !!config.allowControl;
+      send(res, 200, JSON.stringify(rk || { ok: true, supported: false }));
+    });
   }
   // The bar's page asks for it while a Brightness key is held.
   if (pathname === '/api/remotekeys/brightness' && req.method === 'GET') {
@@ -3247,6 +3422,7 @@ function init(opts) {
   if (opts.haEntity) haEntityModule = opts.haEntity;
   if (opts.haBar) haBarModule = opts.haBar;
   if (opts.inputBar) inputBarModule = opts.inputBar;
+  if (opts.inputBanner) inputBannerModule = opts.inputBanner;
   if (opts.ask) askModule = opts.ask;
   if (opts.updater) updaterModule = opts.updater;
   if (opts.logs) logsModule = opts.logs;
@@ -3263,6 +3439,8 @@ function init(opts) {
   if (opts.ntp) ntpModule = opts.ntp;
   if (opts.history) historyModule = opts.history;
   if (opts.perfHistory) perfHistoryModule = opts.perfHistory;
+  if (opts.barPress) barPressModule = opts.barPress;
+  if (typeof opts.palmbus === 'function') palmbusInfoFn = opts.palmbus;
   if (opts.storageScan) storageScanModule = opts.storageScan;
   if (opts.sysinfo) sysinfoModule = opts.sysinfo;
   if (opts.screenColour) screenColourModule = opts.screenColour;
@@ -3274,6 +3452,7 @@ function init(opts) {
   if (opts.tileHidingOff) tileHidingOffMsg = opts.tileHidingOff;
   if (opts.assetPath) assetPathFn = opts.assetPath;
   if (opts.assetDirs) assetDirsList = opts.assetDirs;
+  if (opts.stateDir) uiCacheDir = opts.stateDir;
   if (opts.luna) lunaFn = opts.luna;
   if (opts.getMqttStatus) getMqttStatusFn = opts.getMqttStatus;
   if (opts.appsChanged) appsChangedFn = opts.appsChanged;
