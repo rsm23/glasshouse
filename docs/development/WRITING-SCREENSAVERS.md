@@ -10,16 +10,9 @@ A screen saver is a folder in `/var/lib/tvweb/screensavers/` on the TV holding
 a `saver.json` and some QML. It is QML, the language of Qt Quick, run by the
 TV's own screen saver app, so it can do what QML can.
 
-## Start from the example
+## Start from an example or test via the catalog
 
-Glasshouse installs one there itself, **Pigs - Three Different Ones**. On the
-TV, copy it to a folder of your own and change it:
-
-```
-cp -r /var/lib/tvweb/screensavers/pigs /var/lib/tvweb/screensavers/my-saver
-```
-
-Or start from nothing. This is a whole screen saver: a dot that wanders the
+You can install an existing saver from **Community screen savers** on the **Screensaver** tab and inspect it in `/var/lib/tvweb/screensavers/`, or start from nothing. This is a whole screen saver: a dot that wanders the
 screen and changes color. `my-saver/saver.json`:
 
 ```json
@@ -106,7 +99,7 @@ it again in the tab - or, from your computer:
 
 ```
 curl -X POST http://<tv-ip>:8080/api/control -H 'Content-Type: application/json' \
-  -d '{"action":"screensaverMode","value":{"mode":"user-my-saver","level":"dim"}}'
+  -d '{"action":"screensaverMode","value":{"mode":"user-my-saver","brightness":65}}'
 curl -X POST http://<tv-ip>:8080/api/control -H 'Content-Type: application/json' \
   -d '{"action":"screensaver","value":"start"}'
 ```
@@ -116,7 +109,7 @@ Glasshouse has a token set, add `-H 'Authorization: Bearer <token>'`; control
 has to be allowed (`allowControl`). The second call starts the screen saver, or
 closes it if it is showing.
 
-Try it at both **Dim** and **Bright**, and on a TV nobody is watching.
+Try it at 100%, 65% and 5% brightness, and on a TV nobody is watching.
 
 ## Checking before you copy
 
@@ -161,7 +154,7 @@ for a picture that can run for hours on an OLED:
 * mostly black, with small bright parts;
 * always moving, over the whole screen, with nothing in a fixed place;
 * colors that turn over time, and a random start each run;
-* dim enough at **Dim** for a dark room;
+* dim enough at 65% for a dark room;
 * no sound and no network;
 * light on the TV: about 20% of one CPU core, 30 updates a second from a
   `Timer`.
@@ -182,11 +175,21 @@ The reasons for each, with what was measured, are in the
 
 A screen saver names in `uses` what Glasshouse should fill in:
 
-* `level` - `__TVWEB_LEVEL__` becomes `0` at **Dim** and `1` at **Bright**.
+* `level` - `__TVWEB_LEVEL__` becomes `1` above 65% brightness and `0` at 65%
+  and below. Draw `1` as the screen saver at its brightest and `0` at about two
+  thirds of that: 100% and 65% show those two as drawn, and Glasshouse lays
+  black over the nearer one above for every step between and below, down to
+  5%. One without `level` is drawn as it is at 100%, under the layer below
+  that.
+* `choice` - `__TVWEB_CHOICE__` becomes the value of the option picked from
+  the screen saver's `choices`, which the dashboard offers as a dropdown.
+* `audio` - `__TVWEB_AUDIO__` becomes the address of the TV's sound output
+  levels and beat while the screen saver is showing.
 
-Glasshouse's own can also ask for `stats`, the address of the TV's readings,
-which carries the dashboard's access token; one added on the TV is not given
-it.
+Glasshouse's own can also ask for `stats` (the address of the TV's readings),
+`art` (the picture frame's next picture), and `news` (the configured news
+feeds). All three carry the dashboard's access token, so one added on the TV or
+installed from the community catalog cannot use them.
 
 What one added on the TV does past the screen is noted under it in the list,
 and it can still be picked: *It reaches the network* for `XMLHttpRequest`, a
@@ -196,8 +199,7 @@ services* for `Qt.openUrlExternally` or the TV's service bus.
 
 ## Sharing it
 
-Share the folder, packed as a `.tar` or `.zip`. Fill in what a viewer of the
-list sees and someone else needs:
+Host the folder in a GitHub repository with a complete `saver.json`:
 
 ```json
 {
@@ -207,7 +209,7 @@ list sees and someone else needs:
   "description": { "en": "A dot wandering the screen.", "es": "Un punto que recorre la pantalla." },
   "author": "Your Name",
   "license": "MIT",
-  "homepage": "https://example.com/my-saver",
+  "homepage": "https://github.com/yourname/glasshouse-my-saver",
   "uses": ["level"]
 }
 ```
@@ -217,16 +219,21 @@ language Glasshouse has; the list shows the viewer's, or English. A screen
 saver of your own can be under any license; code taken from someone else's has
 to be under one that allows it.
 
+To publish it in **Community screen savers**:
+
+1. Test the repository directly on a TV first via **Screensaver → Community screen savers → Install from a GitHub link or .zip URL**.
+2. Tag a release on GitHub attaching a `.zip` of the screen saver folder (or files at root) and compute its SHA-256 checksum (`shasum -a 256 my-saver.zip` or `sha256sum my-saver.zip`).
+3. Open a pull request against [rorygallagher2024/glasshouse-catalog](https://github.com/rorygallagher2024/glasshouse-catalog) adding your entry to `registry.json`.
+
 ## Removing it
 
-Pick another screen saver first, then delete the folder:
+Pick another screen saver first, or click **Remove** under **Community screen savers** if installed from the catalog; otherwise delete the folder:
 
 ```
 rm -r /var/lib/tvweb/screensavers/my-saver
 ```
 
-Deleted while in use, it keeps showing until another is picked. The pigs
-example comes back with the next Glasshouse update.
+Deleted while in use, it keeps showing until another is picked.
 
 ## Troubleshooting
 
@@ -239,6 +246,7 @@ A screen saver listed but greyed out shows the reason under it:
 | saver.json is in format ... | It was made for a newer Glasshouse; update Glasshouse. |
 | saver.json needs a name, a description and a version | Add the missing field. |
 | main must name a .qml file in the folder | `main` is a file name such as `main.qml`, in the folder itself. |
+| choices needs options ... / choices and "choice" in uses go together | Give `choices` a `default` and `options`, each with `id`, `name` and `value`, and add `"choice"` to `uses`. |
 | uses has "..." / uses must be a list | `uses` is a list of `level`. |
 | It asks for the TV's readings | Take `stats` out of `uses`. |
 | It needs webOS ... or later | The TV is older than `requires.webos` allows. |

@@ -2,13 +2,32 @@
 
 // ---- MQTT & Home Assistant settings ----
 let cfgPasswordSet = false;
+let cfgTls = false;
+let cfgVerify = false;
+let cfgHaEnabled = true;
+let cfgHaUrl = '';
+let cfgHaTokenSet = false;
+let cfgHaWritable = true;
+let cfgHaVerify = true;
+let cfgHaSavedVerify = true;
 
 function toggleMqtt() { showTab(activeTab === 'mqtt' ? 'control' : 'mqtt'); }
 
 function cfgToggle(id) {
-  const b = q(id);
-  b.classList.toggle('on');
-  if (id === 'cfg-tls') cfgSyncTls();
+  if (id === 'cfg-tls') {
+    cfgTls = !cfgTls;
+    cfgSyncTls();
+    renderCfgStatus(cfgLastStatus);
+    return;
+  }
+  if (id === 'cfg-verify') {
+    if (!cfgTls) return;
+    cfgVerify = !cfgVerify;
+    cfgSyncTls();
+    renderCfgStatus(cfgLastStatus);
+    return;
+  }
+  q(id).classList.toggle('on');
   if (id === 'cfg-enabled') {
     cfgSyncEnabled();
     renderCfgStatus(cfgLastStatus);
@@ -26,8 +45,19 @@ function cfgSyncEnabled() {
 
 // Certificate verification is meaningless without TLS, so it follows it.
 function cfgSyncTls() {
-  const on = q('cfg-tls').classList.contains('on');
-  q('cfg-verify').disabled = !on;
+  const tlsOn = !!cfgTls;
+  const verOn = !!cfgVerify;
+  updateToggle('cfg-tls', {
+    cls: tlsOn ? 'good' : 'idle',
+    label: tlsOn ? t('mqtt.cat.enabled', 'Enabled') : t('mqtt.cat.disabled', 'Disabled'),
+    on: tlsOn
+  });
+  updateToggle('cfg-verify', {
+    cls: tlsOn && verOn ? 'good' : 'idle',
+    label: verOn ? t('mqtt.cat.enabled', 'Enabled') : t('mqtt.cat.disabled', 'Disabled'),
+    on: verOn,
+    disabled: !tlsOn
+  });
 }
 
 const CFG_STATE = {
@@ -82,8 +112,7 @@ function resolveBrokerAddress(st) {
   const hostInput = q('cfg-host');
   if (!hostInput || !hostInput.value) return '';
   const port = q('cfg-port') && q('cfg-port').value;
-  const tls = q('cfg-tls') && q('cfg-tls').classList.contains('on');
-  return hostPort(hostInput.value, port || (tls ? '8883' : '1883'));
+  return hostPort(hostInput.value, port || (cfgTls ? '8883' : '1883'));
 }
 
 function updateMqttPublishPulse(st, isEnabled) {
@@ -120,7 +149,7 @@ function renderMqttBrokerNode(st, isEnabled) {
   }
   const tlsTag = q('mqtt-node-broker-tls');
   if (tlsTag) {
-    const isTls = !!(st.tls || (q('cfg-tls') && q('cfg-tls').classList.contains('on')));
+    const isTls = !!(st.tls || cfgTls);
     tlsTag.hidden = !isTls;
   }
   const dotEl = q('mqtt-dot-broker');
@@ -177,6 +206,7 @@ async function refreshCfgStatus() {
     const r = await fetch(api('/api/settings'), { cache: 'no-store' });
     const j = await r.json();
     if (j.ok && j.status) renderCfgStatus(j.status);
+    if (j.ok && j.homeAssistant && j.homeAssistant.status) renderHaStatus(j.homeAssistant.status);
   } catch (e) { /* a restart drops this; the next poll picks it up */ }
 }
 
@@ -270,6 +300,21 @@ function cfgToggleIcons() {
   renderCfgIcons();
 }
 
+// The media_player entity (lib/ha.js mediaPlayerConfig): part of the form too.
+let cfgMediaPlayer = false;
+
+function renderCfgMediaPlayer() {
+  updateToggle('cfg-mediaplayer', {
+    cls: cfgMediaPlayer ? 'good' : 'idle',
+    label: cfgMediaPlayer ? t('mqtt.cat.enabled', 'Enabled') : t('mqtt.cat.disabled', 'Disabled')
+  });
+}
+
+function cfgToggleMediaPlayer() {
+  cfgMediaPlayer = !cfgMediaPlayer;
+  renderCfgMediaPlayer();
+}
+
 function cfgToggleCat(catId) {
   cfgEntities[catId] = !(cfgEntities[catId] !== false);
   renderEntitiesUI();
@@ -313,9 +358,51 @@ async function loadSettings(keepMsg) {
     cfgSyncEnabled();
     cfgIcons = !!j.iconServer;
     renderCfgIcons();
-    q('cfg-tls').classList.toggle('on', m.tls);
-    q('cfg-verify').classList.toggle('on', m.tlsRejectUnauthorized);
+    cfgMediaPlayer = !!m.universalMediaPlayer;
+    renderCfgMediaPlayer();
+    cfgTls = !!m.tls;
+    cfgVerify = !!m.tlsRejectUnauthorized;
     cfgSyncTls();
+
+    const ha = j.homeAssistant || {};
+    cfgHaEnabled = ha.enabled !== false;
+    cfgHaUrl = ha.url || '';
+    cfgHaTokenSet = !!ha.tokenSet;
+    cfgHaWritable = !!j.writable;
+    cfgHaVerify = ha.tlsRejectUnauthorized !== false;
+    cfgHaSavedVerify = cfgHaVerify;
+    const haUrlInput = q('cfg-ha-url');
+    if (haUrlInput) {
+      haUrlInput.value = cfgHaUrl;
+      if (!cfgHaUrl && m.host) {
+        haUrlInput.placeholder = 'http://' + m.host + ':8123';
+      }
+      if (!haUrlInput._haBound) {
+        haUrlInput._haBound = true;
+        haUrlInput.addEventListener('input', renderHaVerifyToggle);
+      }
+    }
+    const haTokenInput = q('cfg-ha-token');
+    if (haTokenInput) haTokenInput.value = '';
+    const haTokenHint = q('cfg-ha-token-hint');
+    if (haTokenHint) {
+      haTokenHint.textContent = cfgHaTokenSet
+        ? t('ha.token.set', 'A token is set. Leave blank to keep it.')
+        : t('ha.token.hint', 'From your Home Assistant profile → Long-Lived Access Tokens.');
+    }
+    const haSaveBtn = q('cfg-ha-save-btn');
+    if (haSaveBtn) haSaveBtn.disabled = !j.writable;
+    const haToggleBtn = q('cfg-ha-enabled');
+    if (haToggleBtn) haToggleBtn.disabled = !j.writable;
+    renderHaEnabledToggle();
+    renderHaVerifyToggle();
+    if (!keepMsg) setHaFeedback('');
+    renderHaStatus(ha.status || null);
+    if (cfgHaEnabled && cfgHaUrl && cfgHaTokenSet && cfgHaWritable) {
+      checkHaStatus(false);
+    }
+    if (typeof loadHaBar === 'function') loadHaBar();
+
     if (m.entities) cfgEntities = m.entities;
     if (m.categories) cfgCategories = m.categories;
     if (m.entityCatalogue) cfgCatalogue = m.entityCatalogue;
@@ -351,12 +438,13 @@ async function saveSettings() {
       enabled: q('cfg-enabled').classList.contains('on'),
       host: q('cfg-host').value,
       port: q('cfg-port').value === '' ? null : q('cfg-port').value,
-      tls: q('cfg-tls').classList.contains('on'),
-      tlsRejectUnauthorized: q('cfg-verify').classList.contains('on'),
+      tls: cfgTls,
+      tlsRejectUnauthorized: cfgVerify,
       username: q('cfg-user').value,
       topicPrefix: q('cfg-prefix').value,
       discoveryPrefix: q('cfg-disc').value,
       telemetryIntervalMs: q('cfg-interval').value || 10000,
+      universalMediaPlayer: cfgMediaPlayer,
       entities: {
         controls: cfgEntities.controls !== false,
         oled: cfgEntities.oled !== false,
@@ -372,6 +460,15 @@ async function saveSettings() {
   // An untouched password field means "keep the stored one", not "clear it".
   const pass = q('cfg-pass').value;
   if (pass !== '' || !cfgPasswordSet) body.mqtt.password = pass;
+
+  const haUrlEl = q('cfg-ha-url');
+  const haTokenEl = q('cfg-ha-token');
+  const haUrl = haUrlEl ? haUrlEl.value.trim() : '';
+  const haToken = haTokenEl ? haTokenEl.value.trim() : '';
+  if (haUrl !== '' || haToken !== '' || cfgHaUrl !== '' || cfgHaTokenSet || cfgHaVerify !== cfgHaSavedVerify) {
+    body.homeAssistant = { enabled: cfgHaEnabled, url: haUrl, tlsRejectUnauthorized: cfgHaVerify };
+    if (haToken !== '') body.homeAssistant.token = haToken;
+  }
 
   const saveBtn = q('cfg-save-btn');
   if (saveBtn) { saveBtn.disabled = true; saveBtn.classList.add('busy'); }
@@ -394,5 +491,324 @@ async function saveSettings() {
     if (saveBtn) saveBtn.disabled = false;
   } finally {
     if (saveBtn) saveBtn.classList.remove('busy');
+  }
+}
+
+function openHaSettings() {
+  showTab('mqtt');
+  const sec = q('ha-api-section');
+  if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function renderHaEnabledToggle() {
+  const btn = q('cfg-ha-enabled');
+  const note = q('cfg-ha-enabled-note');
+  if (btn) btn.classList.toggle('on', cfgHaEnabled);
+  if (note) {
+    note.textContent = cfgHaEnabled
+      ? t('ha.enabled.on', 'Glasshouse can read the Home Assistant entities chosen for its screen savers, control bar and values at a glance on Glasshouse Home.')
+      : t('ha.enabled.off', 'Turned off. The Home Assistant screen savers, control bar and entity values at a glance are unavailable. The saved address and token are kept.');
+  }
+}
+
+function renderHaVerifyToggle() {
+  const row = q('cfg-ha-verify-row');
+  const urlVal = q('cfg-ha-url') ? q('cfg-ha-url').value.trim() : cfgHaUrl;
+  if (row) row.hidden = !/^https:/i.test(urlVal);
+  updateToggle('cfg-ha-verify', {
+    cls: cfgHaVerify ? 'good' : 'idle',
+    label: cfgHaVerify ? t('mqtt.cat.enabled', 'Enabled') : t('mqtt.cat.disabled', 'Disabled'),
+    on: cfgHaVerify,
+    disabled: !cfgHaWritable
+  });
+}
+
+function toggleHaVerify() {
+  if (!cfgHaWritable) return;
+  cfgHaVerify = !cfgHaVerify;
+  renderHaVerifyToggle();
+}
+
+function setHaFeedback(text, kind, title) {
+  const msgEl = q('cfg-ha-msg');
+  const errEl = q('cfg-ha-error');
+  if (kind === 'bad') {
+    if (msgEl) { msgEl.textContent = ''; msgEl.className = 'cfg-msg'; }
+    if (errEl) {
+      errEl.hidden = false;
+      if (title && title !== text && typeof esc === 'function') {
+        errEl.innerHTML = '<b>' + esc(title) + '</b>' + esc(text || '');
+      } else {
+        errEl.textContent = text || '';
+      }
+    }
+    return;
+  }
+  if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+  if (msgEl) {
+    msgEl.textContent = text || '';
+    msgEl.className = kind ? 'cfg-msg ' + kind : 'cfg-msg';
+  }
+}
+
+async function toggleHaEnabled() {
+  if (!cfgHaWritable) return;
+  const next = !cfgHaEnabled;
+  cfgHaEnabled = next;
+  renderHaEnabledToggle();
+
+  const btn = q('cfg-ha-enabled');
+  if (!(cfgHaUrl && cfgHaTokenSet)) {
+    renderHaStatus(null);
+    return;
+  }
+
+  if (btn) btn.disabled = true;
+  setHaFeedback(t('mqtt.saving', 'Saving...'));
+  try {
+    const r = await fetch(api('/api/ha/save'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: next })
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      cfgHaEnabled = !next;
+      renderHaEnabledToggle();
+      const saveErrTitle = t('mqtt.saveFailed', 'Save failed');
+      setHaFeedback(j.error || saveErrTitle, 'bad', j.error ? saveErrTitle : '');
+      return;
+    }
+    cfgHaEnabled = j.enabled !== false;
+    renderHaEnabledToggle();
+    if (typeof resetHaEntitiesCache === 'function') resetHaEntitiesCache();
+    if (typeof loadScreensavers === 'function') loadScreensavers();
+    if (typeof loadHaBar === 'function') loadHaBar();
+    if (!cfgHaEnabled) {
+      renderHaStatus(j.status || { state: 'disabled' });
+      setHaFeedback('');
+      return;
+    }
+    await checkHaStatus(true);
+  } catch (e) {
+    cfgHaEnabled = !next;
+    renderHaEnabledToggle();
+    setHaFeedback(e.message, 'bad', t('mqtt.saveFailed', 'Save failed'));
+  } finally {
+    if (btn) btn.disabled = !cfgHaWritable;
+  }
+}
+
+// The Home Assistant API's Connection box, drawn as the MQTT bridge's is: the
+// TV, the link with how it last went, and Home Assistant at its address.
+let haLastStatus = null;
+let haLastReadMs = null;
+
+function formatHaLinkMetric(st, statusObj) {
+  if (st === 'disabled') return { text: t('common.off', 'Off'), title: '' };
+  if (st === 'unconfigured') return { text: t('ha.notSet', 'Not set'), title: '' };
+  if (st === 'checking') return { text: t('ha.status.checking', 'Checking...'), title: '' };
+  if (st === 'connected') {
+    let metric = t('mqtt.net.reachable', 'Reachable');
+    if (statusObj && statusObj.latencyMs != null) metric += ' · ' + t('mqtt.net.latency', '{ms} ms', { ms: statusObj.latencyMs });
+    if (statusObj && statusObj.lastReadMs != null) metric += ' · ' + t('ha.net.readAge', 'read {age}', { age: cfgAge(statusObj.lastReadMs) });
+    if (statusObj && statusObj.updateMode === 'websocket') {
+      metric += ' · ' + (statusObj.wsConnected
+        ? t('ha.updateMode.wsPushing', 'pushing changes')
+        : t('ha.updateMode.wsReconnecting', 'reconnecting…'));
+    }
+    return { text: metric, title: '' };
+  }
+  if (st === 'error') {
+    const detail = (statusObj && statusObj.error) || t('mqtt.state.error', 'Error');
+    return { text: t('mqtt.net.unreachable', 'Unreachable') + ': ' + detail, title: detail };
+  }
+  return { text: t('ha.savedStatus', 'Configured'), title: '' };
+}
+
+// A packet crosses the link each time a screen saver has read since the last poll.
+function updateHaReadPulse(st, statusObj) {
+  const readMs = statusObj && statusObj.lastReadMs;
+  if (st !== 'connected' || readMs == null) { haLastReadMs = readMs == null ? null : readMs; return; }
+  if (haLastReadMs === null || readMs < haLastReadMs) triggerMqttPacket('ha-packet-read');
+  haLastReadMs = readMs;
+}
+
+function renderHaStatus(statusObj) {
+  if (statusObj) haLastStatus = statusObj;
+  else statusObj = haLastStatus;
+  const st = !cfgHaEnabled ? 'disabled'
+    : !(cfgHaUrl && cfgHaTokenSet) ? 'unconfigured'
+    : (statusObj && statusObj.state) || 'unknown';
+  const isOn = st !== 'disabled' && st !== 'unconfigured';
+
+  const netEl = q('ha-net');
+  if (netEl) {
+    netEl.classList.toggle('off', !isOn);
+    netEl.classList.toggle('error', st === 'error');
+  }
+  const tvName = q('ha-node-tv-name');
+  if (tvName) tvName.textContent = (cfgDevice && cfgDevice.name) || 'LG webOS TV';
+  const tvDot = q('ha-dot-tv');
+  if (tvDot) tvDot.className = 'mqtt-dot ' + (isOn ? 'good' : 'idle');
+
+  const metric = formatHaLinkMetric(st, statusObj);
+  const metricEl = q('ha-net-metric');
+  if (metricEl) {
+    metricEl.textContent = metric.text;
+    metricEl.title = metric.title;
+  }
+  updateHaReadPulse(st, statusObj);
+
+  let address = cfgHaUrl;
+  try { if (cfgHaUrl) address = new URL(cfgHaUrl).host; } catch (e) { /* shown as typed */ }
+  const sub = q('ha-node-server-sub');
+  if (sub) {
+    sub.textContent = address || t('ha.net.noAddress', 'No address set');
+    sub.title = cfgHaUrl;
+  }
+  const tls = q('ha-node-server-tls');
+  if (tls) tls.hidden = !/^https:/i.test(cfgHaUrl);
+  const serverNode = q('ha-node-server');
+  if (serverNode) serverNode.title = st === 'error' ? metric.title : '';
+  const serverDot = q('ha-dot-server');
+  if (serverDot) {
+    const dot = st === 'connected' ? 'good' : st === 'error' ? 'bad' : st === 'checking' ? 'warn' : 'idle';
+    serverDot.className = 'mqtt-dot ' + dot;
+  }
+}
+
+async function checkHaStatus(showFeedback) {
+  if (!(cfgHaEnabled && cfgHaUrl && cfgHaTokenSet)) {
+    renderHaStatus(null);
+    return;
+  }
+  renderHaStatus({ state: 'checking' });
+  const errTitle = t('ha.testFailed', 'Connection failed');
+  try {
+    const r = await fetch(api('/api/ha/test'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const j = await r.json();
+    if (j.ok) {
+      renderHaStatus({ state: 'connected', message: j.message });
+      if (showFeedback) setHaFeedback(t('ha.connected', 'Connected: {msg}', { msg: j.message || 'OK' }), 'good');
+    } else {
+      renderHaStatus({ state: 'error', error: j.error || errTitle });
+      if (showFeedback) setHaFeedback(j.error || errTitle, 'bad', j.error ? errTitle : '');
+    }
+  } catch (e) {
+    renderHaStatus({ state: 'error', error: e.message });
+    if (showFeedback) setHaFeedback(e.message, 'bad', errTitle);
+  }
+}
+
+async function saveHaSettings() {
+  const btn = q('cfg-ha-save-btn');
+  if (!btn) return;
+  const url = q('cfg-ha-url') ? q('cfg-ha-url').value.trim() : '';
+  const token = q('cfg-ha-token') ? q('cfg-ha-token').value.trim() : '';
+  const payload = { enabled: cfgHaEnabled, url: url, tlsRejectUnauthorized: cfgHaVerify };
+  if (token !== '') payload.token = token;
+  else if (url === '') payload.clearToken = true;
+
+  const saveErrTitle = t('mqtt.saveFailed', 'Save failed');
+  btn.disabled = true;
+  setHaFeedback(t('mqtt.saving', 'Saving...'));
+
+  try {
+    const r = await fetch(api('/api/ha/save'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      setHaFeedback(j.error || saveErrTitle, 'bad', j.error ? saveErrTitle : '');
+      return;
+    }
+    cfgHaEnabled = j.enabled !== false;
+    cfgHaUrl = j.url || '';
+    cfgHaTokenSet = !!j.tokenSet;
+    cfgHaVerify = j.tlsRejectUnauthorized !== false;
+    cfgHaSavedVerify = cfgHaVerify;
+    renderHaEnabledToggle();
+    renderHaVerifyToggle();
+    const tokenInput = q('cfg-ha-token');
+    if (tokenInput) tokenInput.value = '';
+    const tokenHint = q('cfg-ha-token-hint');
+    if (tokenHint) {
+      tokenHint.textContent = cfgHaTokenSet
+        ? t('ha.token.set', 'A token is set. Leave blank to keep it.')
+        : t('ha.token.hint', 'From your Home Assistant profile → Long-Lived Access Tokens.');
+    }
+    if (typeof resetHaEntitiesCache === 'function') resetHaEntitiesCache();
+    if (typeof loadScreensavers === 'function') loadScreensavers();
+    if (typeof loadHaBar === 'function') loadHaBar();
+
+    if (!j.url && !j.tokenSet) {
+      renderHaStatus(null);
+      setHaFeedback(t('ha.cleared', 'Cleared.'));
+      return;
+    }
+    if (!cfgHaEnabled) {
+      renderHaStatus(j.status || { state: 'disabled' });
+      setHaFeedback(t('ha.savedOff', 'Saved (Home Assistant API is turned off).'));
+      return;
+    }
+    renderHaStatus({ state: 'checking' });
+    const tr = await fetch(api('/api/ha/test'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const tj = await tr.json();
+    if (tj.ok) {
+      renderHaStatus({ state: 'connected', message: tj.message });
+      setHaFeedback(t('ha.savedConnected', 'Saved — Connected: {msg}', { msg: tj.message || 'OK' }), 'good');
+    } else {
+      renderHaStatus({ state: 'error', error: tj.error || '' });
+      setHaFeedback(t('ha.savedWarn', 'Saved (test failed: {err})', { err: tj.error || '' }), 'bad');
+    }
+  } catch (e) {
+    setHaFeedback(e.message, 'bad', saveErrTitle);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function testHaConnection() {
+  const btn = q('cfg-ha-test-btn');
+  if (!btn) return;
+  const url = q('cfg-ha-url') ? q('cfg-ha-url').value.trim() : '';
+  const token = q('cfg-ha-token') ? q('cfg-ha-token').value.trim() : '';
+
+  const errTitle = t('ha.testFailed', 'Connection failed');
+  btn.disabled = true;
+  setHaFeedback(t('ha.testing', 'Testing connection...'));
+
+  try {
+    const r = await fetch(api('/api/ha/test'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: url, token: token || undefined, tlsRejectUnauthorized: cfgHaVerify })
+    });
+    const j = await r.json();
+    const unsaved = (url !== cfgHaUrl) || (token !== '') || (cfgHaVerify !== cfgHaSavedVerify);
+    if (j.ok) {
+      if (!unsaved && cfgHaEnabled) renderHaStatus({ state: 'connected', message: j.message });
+      setHaFeedback(unsaved
+        ? t('ha.connectedUnsaved', 'Connected: {msg} (click Save to apply)', { msg: j.message || 'OK' })
+        : t('ha.connected', 'Connected: {msg}', { msg: j.message || 'OK' }), 'good');
+    } else {
+      if (!unsaved && cfgHaEnabled) renderHaStatus({ state: 'error', error: j.error || '' });
+      setHaFeedback(j.error || errTitle, 'bad', j.error ? errTitle : '');
+    }
+  } catch (e) {
+    setHaFeedback(e.message, 'bad', errTitle);
+  } finally {
+    btn.disabled = false;
   }
 }

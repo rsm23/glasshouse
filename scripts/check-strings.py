@@ -43,7 +43,7 @@ import html, html.parser, json, pathlib, re, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ASSETS = ROOT / 'server' / 'assets'
-PAGES = ['ui.html', 'dashboard.html', 'setup.html', 'setup-phone.html', 'home.html']
+PAGES = ['ui.html', 'dashboard.html', 'setup.html', 'setup-phone.html', 'home.html', 'home-minimal.html', 'habar.html']
 I18N_JS = ASSETS / 'i18n.js'
 LANG_DIR = ASSETS / 'i18n'
 
@@ -57,6 +57,8 @@ CONVERTED = {
     'setup.html': ['<body>'],
     'setup-phone.html': ['<body>'],
     'home.html': ['<body>'],
+    'home-minimal.html': ['<body>'],
+    'habar.html': ['<body>'],
 }
 
 KEY_RE = re.compile(r'^[a-z][a-zA-Z0-9]*(\.[a-zA-Z0-9]+)*$')
@@ -223,7 +225,7 @@ def one_literal(src, end):
 
 def scan_script(name, src, offset_line):
     code = strip_code(src)
-    for m in re.finditer(r'(?<![\w$.])t\(', code):
+    for m in re.finditer(r'(?<![\w$.])(?:I18N\.)?t\(', code):
         start = m.end()
         where = '%s:%d' % (name, offset_line + src.count('\n', 0, m.start()))
         rest = code[start:].lstrip()
@@ -283,8 +285,10 @@ for page in PAGES:
     code = ''
     for m in re.finditer(r'<script>([\s\S]*?)</script>', src):
         code += scan_script(page, m.group(1), src.count('\n', 0, m.start(1)) + 1)
-    # The scripts a page loads from assets/ui/, which the server puts back inline.
-    for rel in re.findall(r'<script src="/assets/(ui/[\w-]+\.js)"></script>', src):
+    # The page's external scripts, including helpers used only by the TV view.
+    for rel in re.findall(r'<script src="/assets/((?:ui/)?[\w-]+\.js)"></script>', src):
+        if rel in ('i18n.js', 'qr.js'):
+            continue
         code += scan_script(rel, (ASSETS / rel).read_text(encoding='utf-8'), 1)
     for el_id in rewritten_ids(code) & set(parser.keyed_ids):
         problems.append('%s: #%s is tagged data-t but the script rewrites it; key it in the script instead'
@@ -299,7 +303,8 @@ for path in SERVER:
         continue
     name = str(path.relative_to(ROOT))
     code = strip_code(src)
-    for m in re.finditer(r'(?<![\w$.])msg\(', code):
+    # say.textForLocale() takes a key and its English as msg() does.
+    for m in re.finditer(r'(?<![\w$.])(?:msg|say\.textForLocale)\(', code):
         if code[:m.start()].endswith('function '):
             continue   # say.js's definition of msg()
         where = '%s:%d' % (name, 1 + src.count('\n', 0, m.start()))

@@ -52,7 +52,9 @@ use modern JavaScript.
   the owner's own in its place), `lgsettings` (LG's own settings as
   rows), `game`, `apps` (tiles, uninstall, saved pages), `installer` and
   `repo` (installing .ipk packages, the Homebrew Channel catalog),
-  `services` (background services), `screensavers`, `idlesaver` (lifting
+  `services` (background services), `appdns` (an app's own DNS servers,
+  written into its jail after each launch), `doh` (a DNS server on the TV
+  that sends each query on over HTTPS, for `appdns`), `screensavers`, `idlesaver` (lifting
   panel care's hold on LG's idle screen saver), `updater` and `fetch`
   (self-update over curl or wget), `piccap`, `say` (server-side strings),
   `names` (raw TV values as display strings and Prometheus labels),
@@ -135,6 +137,16 @@ config keys, what was left out - under a `## Technical details` heading after
 it.
 
 A small change can skip the heading: one or two plain sentences are enough.
+
+## Release notes
+
+Release notes are parsed by `server/lib/updater.js` (`releaseSummary`), which
+reads only the text above an exact `## Details` heading (up to 600 characters,
+shown on the Server tab, the TV app and Home Assistant's update entity). Open
+with 1–3 plain sentences for people using Glasshouse (no headings or bullet
+lists above `## Details`), then put `## Details` on its own line with the full
+bullets, PR numbers and any `###` subheadings below it. Keep internal
+refactors and doc changes out of the opening summary.
 
 ## Don't narrate the work
 

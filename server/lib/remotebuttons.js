@@ -24,6 +24,9 @@ var BUTTON_CODES = {
   399: 'green',
   400: 'yellow',
   401: 'blue',
+  // KEY_CHANNELUP, KEY_CHANNELDOWN in Linux's input-event-codes.h.
+  402: 'channelup',
+  403: 'channeldown',
   // Streaming buttons, IR_KEY_* in /usr/share/X11/xkb/keycodes/lg less 8.
   1037: 'netflix',
   1038: 'amazon',
@@ -60,6 +63,8 @@ var onButtonFn = null;
 var onHomeKeyFn = null;
 // Every key going down, for closing a screen saver tvpower does not know of.
 var onAnyKeyFn = null;
+// The Magic Remote's pointer moving, at most once a second (the Python worker only).
+var onPointerFn = null;
 // Who wants the worker running: MQTT for the coloured buttons, Glasshouse Home
 // for the Home button, the screen saver while one it launched shows. It runs
 // while any do.
@@ -287,6 +292,10 @@ function start() {
           if (onAnyKeyFn) onAnyKeyFn(parseInt(parts[1], 10));
           continue;
         }
+        if (parts[0] === 'pointer') {
+          if (onPointerFn) onPointerFn();
+          continue;
+        }
         var color = parts[0];
         var code = parseInt(parts[1], 10);
         if (BUTTON_CODES[code]) {
@@ -324,6 +333,7 @@ function init(opts) {
   onButtonFn = opts.onButton;
   onHomeKeyFn = opts.onHomeKey || null;
   onAnyKeyFn = opts.onAnyKey || null;
+  onPointerFn = opts.onPointer || null;
 }
 
 // Starts the worker for the first owner to want it, stops it after the last.

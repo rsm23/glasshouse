@@ -147,6 +147,322 @@ test("other tools' lines are told apart from the table's own and the Homebrew Ch
   assert.deepEqual(privacy.foreignHostsLines(hosts), AMAZOFF.concat(['192.168.1.5\tnas']));
 });
 
+// Life's Good Without Spying and LG App Update Blocker write nothing but sinkholes (#1370).
+var LGWSS = ['0.0.0.0 ae.lgtvsdp.com', ':: ae.lgtvsdp.com', '0.0.0.0 ad.lgsmartad.com', ':: ad.lgsmartad.com'];
+
+test("another tool's sinkholes are kept from its file, and from under this table's header in its own", function () {
+  var theirs = '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' + LGWSS.join('\n') + '\n';
+  assert.deepEqual(privacy.foreignHostsLines(theirs), LGWSS, 'every sinkhole in a file this table did not write');
+  var own = privacy.adBlockHostsTable('full', LGWSS);
+  var kept = privacy.foreignHostsLines(own);
+  assert.deepEqual(kept, LGWSS,
+    "this table's own sinkholes stay its own; another tool's under the header are kept, even for a name both block");
+});
+
+// Their comments go with their lines (#1716): Life's Good Without Spying looks for its marker.
+var NOSPY = '# lifesgoodwithoutspying - blocked LG ad/ACR/telemetry endpoints generation 1795428444-5501';
+var UPDATER = '# LG App Update Blocker - Update domains';
+
+test("another tool's comments are kept with its lines, in their order, and the table's own are not", function () {
+  var theirs = '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' + NOSPY + '\n' + LGWSS.join('\n') + '\n\n' +
+    UPDATER + '\n0.0.0.0 snu.lge.com\n';
+  assert.deepEqual(privacy.foreignHostsLines(theirs), [NOSPY].concat(LGWSS, [UPDATER, '0.0.0.0 snu.lge.com']));
+  // Carried in the table, and read back out of it unchanged.
+  var table = privacy.adBlockHostsTable('ads', privacy.foreignHostsLines(theirs));
+  assert.ok(table.indexOf(NOSPY) !== -1, 'the marker is in the table');
+  assert.deepEqual(privacy.foreignHostsLines(table), [NOSPY].concat(LGWSS, [UPDATER, '0.0.0.0 snu.lge.com']));
+  // A boot hook appending its section to the table, without the table's header.
+  var appended = privacy.adBlockHostsTable('ads') + UPDATER + '\n0.0.0.0 su.lge.com\n';
+  assert.deepEqual(privacy.foreignHostsLines(appended), [UPDATER, '0.0.0.0 su.lge.com'], 'its section, with its header');
+  // A comment over lines that are not kept goes with them.
+  assert.deepEqual(privacy.foreignHostsLines('# webosbrew startup script\n127.0.0.1 snu.lge.com\n'), []);
+});
+
+test("with only updates blocked, the table keeps another blocker's sinkholes, and drops a tier's when it is switched off", function () {
+  var TABLE = '/var/lib/tvweb/adblock_hosts';
+  var saved = mockEnv.files['/etc/hosts'];
+  mockEnv.files[HBC_FLAG] = '';
+  mockEnv.files['/etc/hosts'] = '127.0.0.1 localhost\n' + LGWSS.join('\n') + '\n';
+  try {
+    privacy.checkBootAdBlock(false);
+    LGWSS.forEach(function (line) {
+      assert.ok(mockEnv.files[TABLE].indexOf(line) !== -1, line + ' was dropped');
+    });
+    UPDATE_HOSTS.forEach(function (host) { assert.ok(sinkholed(mockEnv.files[TABLE], host)); });
+    // Mounted with Everything on, then switched to updates only: the tier's
+    // names go, the other blocker's stay.
+    mockEnv.files['/etc/hosts'] = privacy.adBlockHostsTable('full', LGWSS);
+    mockEnv.files['/var/lib/tvweb/adblock_enabled'] = 'full';
+    var result;
+    privacy.setAdBlock('off', function (r) { result = r; });
+    assert.ok(result && result.ok);
+    assert.ok(!sinkholed(mockEnv.files[TABLE], 'lgtviot.com'), "the tier's own names are gone");
+    LGWSS.forEach(function (line) {
+      assert.ok(mockEnv.files[TABLE].indexOf(line) !== -1, line + ' was dropped when the tier was switched off');
+    });
+  } finally {
+    delete mockEnv.files[HBC_FLAG];
+    delete mockEnv.files['/var/lib/tvweb/adblock_enabled'];
+    delete mockEnv.files[TABLE];
+    if (saved === undefined) delete mockEnv.files['/etc/hosts'];
+    else mockEnv.files['/etc/hosts'] = saved;
+  }
+});
+
+// #1369: with updates switched off, only the Homebrew Channel's own layer is
+// unmounted. Life's Good Without Spying's is a copy of it, comment and all.
+test("switching updates off lifts the Homebrew Channel's layer, and leaves another tool's copy of it under the table", function () {
+  var TABLE = '/var/lib/tvweb/adblock_hosts', MOUNTS = '/proc/self/mountinfo';
+  var saved = mockEnv.files['/etc/hosts'];
+  var HBC_LAYER = '1113 50 0:36 /hosts /etc/hosts rw,relatime shared:23 - tmpfs tmpfs rw,size=733456k\n';
+  var COPY = '127.0.0.1 localhost\n# This file is dynamically regenerated on boot by webosbrew startup script\n' +
+    '127.0.0.1 snu.lge.com su-dev.lge.com su.lge.com su-ssl.lge.com\n::1 snu.lge.com su-dev.lge.com su.lge.com su-ssl.lge.com\n';
+  var ran = [];
+  privacy.init({ exec: function (file, args, opts, cb) { ran.push([file].concat(args).join(' ')); cb(null, '', ''); } });
+  function switchOff(hosts, mounts) {
+    ran = [];
+    mockEnv.files[HBC_FLAG] = '';
+    mockEnv.files['/etc/hosts'] = hosts;
+    mockEnv.files[MOUNTS] = mounts;
+    privacy.clearCache();
+    var result;
+    privacy.setTvUpdatesBlocked(false, function (r) { result = r; });
+    assert.ok(result && result.ok, JSON.stringify(result));
+  }
+  try {
+    // The Homebrew Channel's own layer on top: unmounted, as before.
+    switchOff(COPY, HBC_LAYER);
+    assert.deepEqual(ran, ['/bin/umount /etc/hosts']);
+
+    // Another tool's layer over it, made from a copy: not unmounted. The table
+    // goes over it with that tool's lines and without the update block.
+    switchOff(COPY + LGWSS.join('\n') + '\n', HBC_LAYER +
+      '1329 1113 179:59 /var/lib/webosbrew/lifesgoodwithoutspying.hosts /etc/hosts rw,nosuid,relatime shared:39 - ext4 /dev/mmcblk0p59 rw,data=ordered\n');
+    assert.deepEqual(ran, ['/bin/mount --make-slave /etc/hosts', '/bin/mount --bind ' + TABLE + ' /etc/hosts', '/bin/mount --make-slave /etc/hosts'],
+      "the other tool's layer is not unmounted, and the table is kept off its file (#1571, #1712)");
+    LGWSS.forEach(function (line) { assert.ok(mockEnv.files[TABLE].indexOf(line) !== -1, line + ' was dropped'); });
+    UPDATE_HOSTS.forEach(function (host) {
+      assert.ok(!sinkholed(mockEnv.files[TABLE], host) && mockEnv.files[TABLE].indexOf(host) === -1, host + ' is still blocked');
+    });
+
+    // A mount table that cannot be read: nothing is taken for the Homebrew Channel's.
+    delete mockEnv.files[MOUNTS];
+    assert.strictEqual(privacy.hbcLayerOnTop(), false);
+    // No comment in /etc/hosts: nothing more is done.
+    switchOff('127.0.0.1 localhost\n', HBC_LAYER);
+    assert.deepEqual(ran, []);
+  } finally {
+    privacy.init({ exec: require('child_process').execFile });
+    delete mockEnv.files[HBC_FLAG];
+    delete mockEnv.files[TABLE];
+    delete mockEnv.files[MOUNTS];
+    if (saved === undefined) delete mockEnv.files['/etc/hosts'];
+    else mockEnv.files['/etc/hosts'] = saved;
+    privacy.clearCache();
+  }
+});
+
+// #1571: a mount on a shared /etc/hosts reached the file under it too, and
+// switching off put the table back up for other tools' lines.
+test("the table's mount is kept to /etc/hosts, and other tools' lines go back under it on switching off", function () {
+  var TABLE = '/var/lib/tvweb/adblock_hosts', MOUNTS = '/proc/self/mountinfo', ENABLED = '/var/lib/tvweb/adblock_enabled';
+  var saved = mockEnv.files['/etc/hosts'];
+  var LGWS_LAYER = '2008 50 179:59 /var/lib/webosbrew/lifesgoodwithoutspying.hosts /etc/hosts rw,nosuid,relatime shared:39 - ext4 /dev/mmcblk0p59 rw\n';
+  var PRIVATE_LAYER = '2008 50 179:59 /var/lib/webosbrew/lifesgoodwithoutspying.hosts /etc/hosts rw,nosuid,relatime - ext4 /dev/mmcblk0p59 rw\n';
+  var BELOW = '127.0.0.1 localhost\n' + LGWSS.join('\n') + '\n';
+  // LG App Update Blocker's, written into /etc/hosts while the table was up.
+  var ADDED = ['0.0.0.0 snu.lge.com'];
+  var ran = [];
+  // umount uncovers the layer below; mount covers it with the table.
+  privacy.init({ exec: function (file, args, opts, cb) {
+    ran.push([file].concat(args).join(' '));
+    if (file === '/bin/umount') mockEnv.files['/etc/hosts'] = below;
+    cb(null, '', '');
+  } });
+  var below = BELOW;
+  try {
+    // Switched on over a shared layer: made a slave before and after binding.
+    mockEnv.files[MOUNTS] = LGWS_LAYER;
+    mockEnv.files['/etc/hosts'] = BELOW;
+    privacy.clearCache();
+    var r1;
+    privacy.setAdBlock('ads', function (r) { r1 = r; });
+    assert.ok(r1 && r1.ok, JSON.stringify(r1));
+    assert.deepEqual(ran, ['/bin/mount --make-slave /etc/hosts', '/bin/mount --bind ' + TABLE + ' /etc/hosts', '/bin/mount --make-slave /etc/hosts']);
+
+    // Over a layer that shares nothing: bound as before.
+    ran = [];
+    mockEnv.files[MOUNTS] = PRIVATE_LAYER;
+    mockEnv.files['/etc/hosts'] = BELOW;
+    privacy.clearCache();
+    privacy.setAdBlock('ads', function () {});
+    assert.deepEqual(ran, ['/bin/mount --bind ' + TABLE + ' /etc/hosts']);
+
+    // Switched off with another tool's line added to the table: it goes into
+    // the writable layer below, and the table is not mounted again.
+    ran = [];
+    mockEnv.files['/etc/hosts'] = mockEnv.files[TABLE] + ADDED.join('\n') + '\n';
+    below = BELOW;
+    privacy.clearCache();
+    var r2;
+    privacy.setAdBlock('off', function (r) { r2 = r; });
+    assert.ok(r2 && r2.ok, JSON.stringify(r2));
+    assert.deepEqual(ran, ['/bin/umount /etc/hosts'], 'not mounted again: ' + ran.join(', '));
+    ADDED.concat(LGWSS).forEach(function (line) {
+      assert.ok(mockEnv.files['/etc/hosts'].indexOf(line) !== -1, line + ' is not under the table');
+    });
+
+    // Where the layer below cannot be written, the table goes back up, as before.
+    privacy.setAdBlock('ads', function () {});
+    ran = [];
+    mockEnv.files['/etc/hosts'] = mockEnv.files[TABLE] + ADDED.join('\n') + '\n';
+    below = BELOW;
+    privacy.clearCache();
+    var write = fs.writeFileSync;
+    fs.writeFileSync = function (p) {
+      if (p === '/etc/hosts') { var e = new Error('EROFS'); e.code = 'EROFS'; throw e; }
+      return write.apply(fs, arguments);
+    };
+    try {
+      privacy.setAdBlock('off', function () {});
+    } finally {
+      fs.writeFileSync = write;
+    }
+    assert.deepEqual(ran, ['/bin/umount /etc/hosts', '/bin/mount --bind ' + TABLE + ' /etc/hosts']);
+  } finally {
+    privacy.init({ exec: require('child_process').execFile });
+    delete mockEnv.files[TABLE];
+    delete mockEnv.files[MOUNTS];
+    delete mockEnv.files[ENABLED];
+    if (saved === undefined) delete mockEnv.files['/etc/hosts'];
+    else mockEnv.files['/etc/hosts'] = saved;
+    privacy.clearCache();
+  }
+});
+
+// #1712: the table's own bind mount inherits shared: from /var/lib, so binding
+// over /etc/hosts makes /etc/hosts a slave again afterwards and boot heals an
+// already-mounted shared table in place.
+test('a new table mount inheriting shared propagation is made a slave after binding (#1712)', function () {
+  var TABLE = '/var/lib/tvweb/adblock_hosts', MOUNTS = '/proc/self/mountinfo', ENABLED = '/var/lib/tvweb/adblock_enabled';
+  var saved = mockEnv.files['/etc/hosts'];
+  var PRIVATE_LAYER = '2008 50 179:59 /var/lib/webosbrew/lifesgoodwithoutspying.hosts /etc/hosts rw,nosuid,relatime - ext4 /dev/mmcblk0p59 rw\n';
+  var SHARED_LAYER = '2008 50 179:59 /var/lib/webosbrew/lifesgoodwithoutspying.hosts /etc/hosts rw,nosuid,relatime shared:39 - ext4 /dev/mmcblk0p59 rw\n';
+  var OWN_SHARED = '3001 2008 179:55 /var/lib/tvweb/adblock_hosts /etc/hosts rw,nosuid,relatime shared:39 - ext4 /dev/mmcblk0p55 rw\n';
+  var OWN_SLAVE = '3001 2008 179:55 /var/lib/tvweb/adblock_hosts /etc/hosts rw,nosuid,relatime master:39 - ext4 /dev/mmcblk0p55 rw\n';
+  var ran = [];
+  privacy.init({ exec: function (file, args, opts, cb) {
+    ran.push([file].concat(args).join(' '));
+    if (file === '/bin/mount' && args[0] === '--bind') {
+      mockEnv.files[MOUNTS] += OWN_SHARED;
+    } else if (file === '/bin/mount' && args[0] === '--make-slave') {
+      mockEnv.files[MOUNTS] = mockEnv.files[MOUNTS].replace(/shared:39/g, 'master:39');
+    }
+    cb(null, '', '');
+  } });
+  try {
+    // Even when the layer below is private, binding from a shared /var/lib makes the new layer shared.
+    mockEnv.files[MOUNTS] = PRIVATE_LAYER;
+    mockEnv.files['/etc/hosts'] = '127.0.0.1 localhost\n';
+    privacy.clearCache();
+    privacy.setAdBlock('ads', function (r) { assert.ok(r && r.ok); });
+    assert.deepEqual(ran, ['/bin/mount --bind ' + TABLE + ' /etc/hosts', '/bin/mount --make-slave /etc/hosts']);
+
+    // When the layer below is shared, --make-slave runs both before and after --bind.
+    ran = [];
+    mockEnv.files[MOUNTS] = SHARED_LAYER;
+    mockEnv.files[TABLE] = '';
+    privacy.clearCache();
+    privacy.setAdBlock('ads', function (r) { assert.ok(r && r.ok); });
+    assert.deepEqual(ran, ['/bin/mount --make-slave /etc/hosts', '/bin/mount --bind ' + TABLE + ' /etc/hosts', '/bin/mount --make-slave /etc/hosts']);
+
+    // Already-mounted shared table (e.g. upgraded from v0.159.0): checkBootAdBlock heals it in place.
+    ran = [];
+    mockEnv.files[ENABLED] = 'ads';
+    mockEnv.files[MOUNTS] = SHARED_LAYER.replace('shared:39', 'master:39') + OWN_SHARED;
+    mockEnv.files['/etc/hosts'] = mockEnv.files[TABLE];
+    privacy.clearCache();
+    privacy.checkBootAdBlock(false);
+    assert.deepEqual(ran, ['/bin/mount --make-slave /etc/hosts']);
+
+    // Already a slave: nothing further run on boot.
+    ran = [];
+    mockEnv.files[MOUNTS] = SHARED_LAYER.replace('shared:39', 'master:39') + OWN_SLAVE;
+    privacy.clearCache();
+    privacy.checkBootAdBlock(false);
+    assert.deepEqual(ran, []);
+  } finally {
+    privacy.init({ exec: require('child_process').execFile });
+    delete mockEnv.files[TABLE];
+    delete mockEnv.files[MOUNTS];
+    delete mockEnv.files[ENABLED];
+    if (saved === undefined) delete mockEnv.files['/etc/hosts'];
+    else mockEnv.files['/etc/hosts'] = saved;
+    privacy.clearCache();
+  }
+});
+
+// #1434: AirPlay's key check with LG is skipped while the table blocks the
+// time servers' domain, and runs again once it does not.
+test("AirPlay's MFi key check is skipped while the table blocks LG's time servers, and only then", function () {
+  // An in-memory filesystem for the flag: entries are 'file' or 'dir'.
+  var disk = {};
+  var FLAG = '/tmp/mfi_key_requested', MINE = FLAG + '/glasshouse';
+  function enoent() { var e = new Error('ENOENT'); e.code = 'ENOENT'; return e; }
+  var airplayFs = {
+    lstatSync: function (p) { if (!disk[p]) throw enoent(); return { isDirectory: function () { return disk[p] === 'dir'; } }; },
+    existsSync: function (p) { return !!disk[p]; },
+    unlinkSync: function (p) { if (disk[p] !== 'file') throw enoent(); delete disk[p]; },
+    mkdirSync: function (p) { if (disk[p]) throw new Error('EEXIST'); disk[p] = 'dir'; },
+    rmdirSync: function (p) {
+      if (disk[p] !== 'dir') throw enoent();
+      if (Object.keys(disk).some(function (k) { return k.indexOf(p + '/') === 0; })) throw new Error('ENOTEMPTY');
+      delete disk[p];
+    }
+  };
+  var saved = mockEnv.files['/etc/hosts'];
+  var TABLE = '/var/lib/tvweb/adblock_hosts', ENABLED = '/var/lib/tvweb/adblock_enabled';
+  function set(mode) {
+    var result;
+    privacy.setAdBlock(mode, function (r) { result = r; });
+    assert.ok(result && result.ok, mode + ': ' + JSON.stringify(result));
+    // As mounted, then once more so the check sees the table in place.
+    mockEnv.files['/etc/hosts'] = mode === 'off' ? '127.0.0.1 localhost\n' : mockEnv.files[TABLE];
+    privacy.clearCache();
+    privacy.setAdBlock(mode, function () {});
+  }
+  // umount and mount answer at once, so switching off is done when set returns.
+  privacy.init({ airplayFs: airplayFs, exec: function (file, args, opts, cb) { cb(null, '', ''); } });
+  privacy._setSdpGraceActive(false);
+  try {
+    // The daemon's own marker, a file a power-on deletes, gives way to the directory.
+    disk[FLAG] = 'file';
+    set('full');
+    assert.strictEqual(disk[FLAG], 'dir', 'the marker is a directory while Everything blocks the time servers');
+    assert.strictEqual(disk[MINE], 'dir');
+    set('ads');
+    assert.ok(!disk[FLAG], 'gone with a tier that leaves them reachable, so LG checks again');
+    set('full');
+    disk[FLAG + '/other'] = 'dir';
+    set('off');
+    assert.ok(!disk[MINE], 'its folder goes when blocking is off');
+    assert.strictEqual(disk[FLAG], 'dir', "a directory still holding another tool's is left");
+    delete disk[FLAG + '/other'];
+    delete disk[FLAG];
+    // While the clock is still unset the time servers are reachable, so the check runs.
+    privacy._setSdpGraceActive(true);
+    set('full');
+    assert.ok(!disk[FLAG], 'not before the clock is set');
+  } finally {
+    privacy._setSdpGraceActive(false);
+    privacy.init({ airplayFs: require('fs'), exec: require('child_process').execFile });
+    delete mockEnv.files[ENABLED];
+    delete mockEnv.files[TABLE];
+    if (saved === undefined) delete mockEnv.files['/etc/hosts'];
+    else mockEnv.files['/etc/hosts'] = saved;
+  }
+});
+
 test("rewriting the mounted table keeps what other tools added to it", function () {
   var TABLE = '/var/lib/tvweb/adblock_hosts';
   var saved = mockEnv.files['/etc/hosts'];
@@ -167,14 +483,37 @@ test("rewriting the mounted table keeps what other tools added to it", function 
   }
 });
 
-test('Customer data host cdpsvc is blocked in both Ads & telemetry and Everything modes', function () {
+test('LG Channels\' content API cdpsvc is blocked only in Everything mode, its beacons in both', function () {
   var adsList = privacy.adBlockList('ads');
-  assert.ok(adsList.indexOf('cdpsvc.lgtvcommon.com') !== -1, 'cdpsvc base domain must be in ads mode');
-  assert.ok(adsList.indexOf('gb.cdpsvc.lgtvcommon.com') !== -1, 'regional cdpsvc must be in ads mode');
+  ['cdpsvc.lgtvcommon.com', 'gb.cdpsvc.lgtvcommon.com', 'aic.cdpsvc.lgtvcommon.com'].forEach(function (h) {
+    assert.strictEqual(adsList.indexOf(h), -1, h + ' must not be in ads mode (#1662)');
+  });
+  ['cdpbeacon.lgtvcommon.com', 'aic.cdpbeacon.lgtvcommon.com', 'cdpbeacon2.lgtvcommon.com'].forEach(function (h) {
+    assert.ok(adsList.indexOf(h) !== -1, h + ' must be in ads mode');
+  });
 
   var fullList = privacy.adBlockList('full');
   assert.ok(fullList.indexOf('cdpsvc.lgtvcommon.com') !== -1, 'cdpsvc base domain must be in full mode');
   assert.ok(fullList.indexOf('gb.cdpsvc.lgtvcommon.com') !== -1, 'regional cdpsvc must be in full mode');
+  assert.ok(fullList.indexOf('eic.cdpsvc.lgtvcommon.com') !== -1, 'region-prefixed cdpsvc must be in full mode');
+});
+
+test('LG\'s macro-regions are blocked on the ad hosts, on both tiers (#1556)', function () {
+  ['ads', 'full'].forEach(function (mode) {
+    var list = privacy.adBlockList(mode);
+    ['eu7.info.lgsmartad.com', 'eu7.ad.lgsmartad.com', 'na.info.lgsmartad.com', 'me.cdpbeacon.lgtvcommon.com'].forEach(function (h) {
+      assert.ok(list.indexOf(h) !== -1, h + ' must be in ' + mode + ' mode');
+    });
+  });
+  assert.strictEqual(privacy.adBlockList('ads').indexOf('eu7.cdpsvc.lgtvcommon.com'), -1, 'cdpsvc stays off the Ads tier');
+});
+
+test('Google push messaging is blocked only in Everything mode, on both address families', function () {
+  assert.ok(sinkholed(privacy.adBlockHostsTable('full'), 'mtalk.google.com'));
+  ['ads', 'off'].forEach(function (mode) {
+    assert.strictEqual(privacy.adBlockList(mode).indexOf('mtalk.google.com'), -1, mode);
+    assert.strictEqual(privacy.adBlockHostsTable(mode).indexOf('mtalk.google.com'), -1, mode);
+  });
 });
 
 test('webOS 11 upload hosts are in the Ads & telemetry tier, its platform is not', function () {
@@ -184,6 +523,243 @@ test('webOS 11 upload hosts are in the Ads & telemetry tier, its platform is not
   assert.ok(adsList.indexOf('rone-aic.lge.com') !== -1, 'remote diagnostics');
   assert.strictEqual(adsList.indexOf('tv.wiselg.com'), -1, 'the service platform also serves the Content Store');
   assert.strictEqual(adsList.indexOf('aic.tv.wiselg.com'), -1);
+});
+
+test('Everything covers regional LG cloud services without blocking network detection', function () {
+  var countryFile = '/var/lib/tvweb/country';
+  var savedCountry = mockEnv.files[countryFile];
+  var savedGrace = privacy.isSdpGracePeriodActive();
+  try {
+    mockEnv.files[countryFile] = 'de';
+    privacy._setSdpGraceActive(false);
+    var table = privacy.adBlockHostsTable('full');
+    ['de.nextlgsdp.com', 'de.ibs.nextlgsdp.com', 'de.ibsstat.nextlgsdp.com',
+     'de.lgeapi.com', 'eic.lgtviot.com', 'eic.api.lgtviot.com',
+     'eic.push.lgtviot.com', 'eic.sports.lgtviot.com', 'eic.buddy.lgtviot.com',
+     'connect-client.lgthinq.com', 'aic-connect-client.lgthinq.com',
+     'eic-connect-client.lgthinq.com', 'kic-connect-client.lgthinq.com',
+     'common.lgthinq.com', 'eic-common.lgthinq.com', 'www.ueiwsp.com',
+     'eic-ocp.lgtviot.com', 'eic-ngfts.lge.com', 'eic-gfts.tv.wiselg.com',
+     'device-provisioning.googleapis.com'].forEach(function (host) {
+      assert.ok(sinkholed(table, host), host + ': both address families');
+      ['ads', 'off'].forEach(function (mode) {
+        assert.strictEqual(privacy.adBlockHostsTable(mode).indexOf(host), -1, mode + ': ' + host);
+      });
+    });
+    ['lgtvonline.lge.com', 'tools.google.com', 'www.googleapis.com',
+     'www.gstatic.com', 'connectivitycheck.gstatic.com', 'www.google.com',
+     'clients1.google.com', 'clients2.google.com', 'clients3.google.com',
+     'clients4.google.com', 'clients3',
+     'static.doubleclick.net', 'www.youtube.com', 'i.ytimg.com',
+     'eligibility-panelresearch.googlevideo.com', 'de.emp.lgsmartplatform.com',
+     'eic.connect-client.lgthinq.com',
+     'nl.lgeapi.com'].forEach(function (host) {
+      assert.strictEqual(table.indexOf(host), -1, host + ': not a selected service host');
+    });
+    var list = privacy.adBlockList('full');
+    assert.strictEqual(list.length, list.filter(function (host, i) { return list.indexOf(host) === i; }).length, 'no duplicate hosts');
+  } finally {
+    if (savedCountry === undefined) delete mockEnv.files[countryFile];
+    else mockEnv.files[countryFile] = savedCountry;
+    privacy._setSdpGraceActive(savedGrace);
+  }
+});
+
+test('Content Store interface and recommendations are blocked only in Everything, including before clock sync', function () {
+  var countryFile = '/var/lib/tvweb/country';
+  var savedCountry = mockEnv.files[countryFile];
+  var savedGrace = privacy.isSdpGracePeriodActive();
+  try {
+    mockEnv.files[countryFile] = 'de';
+    [true, false].forEach(function (grace) {
+      privacy._setSdpGraceActive(grace);
+      var table = privacy.adBlockHostsTable('full');
+      ['app.lgwebostv.com', 'lgrecommends.lgappstv.com'].forEach(function (host) {
+        [host, 'de.' + host].forEach(function (name) {
+          assert.ok(sinkholed(table, name), name + ': both address families');
+          ['ads', 'off'].forEach(function (mode) {
+            assert.strictEqual(privacy.adBlockList(mode).indexOf(name), -1, mode + ': ' + name);
+          });
+        });
+        ['aic', 'eic', 'kic', 'eu', 'nl'].forEach(function (prefix) {
+          assert.strictEqual(privacy.adBlockList('full').indexOf(prefix + '.' + host), -1,
+            prefix + '.' + host + ': not a selected country');
+        });
+      });
+    });
+  } finally {
+    if (savedCountry === undefined) delete mockEnv.files[countryFile];
+    else mockEnv.files[countryFile] = savedCountry;
+    privacy._setSdpGraceActive(savedGrace);
+  }
+});
+
+test('Content Store hosts follow the TV country and use fallback countries until it is known', function () {
+  var countryFile = '/var/lib/tvweb/country';
+  var savedCountry = mockEnv.files[countryFile];
+  try {
+    [{ country: 'NL', prefixes: ['nl'], absent: 'de' },
+     { country: undefined, prefixes: ['us', 'gb', 'au', 'br', 'ca', 'de', 'fr'], absent: 'nl' },
+     { country: 'invalid', prefixes: ['us', 'gb', 'au', 'br', 'ca', 'de', 'fr'], absent: 'invalid' }].forEach(function (sample) {
+      if (sample.country === undefined) delete mockEnv.files[countryFile];
+      else mockEnv.files[countryFile] = sample.country;
+      var table = privacy.adBlockHostsTable('full');
+      var list = privacy.adBlockList('full');
+      ['app.lgwebostv.com', 'lgrecommends.lgappstv.com'].forEach(function (host) {
+        assert.ok(sinkholed(table, host), 'bare host remains covered');
+        sample.prefixes.forEach(function (prefix) {
+          assert.ok(sinkholed(table, prefix + '.' + host), String(sample.country) + ': ' + prefix + '.' + host);
+        });
+        assert.strictEqual(list.indexOf(sample.absent + '.' + host), -1, 'unselected country stays out');
+      });
+      assert.strictEqual(list.length, list.filter(function (host, i) { return list.indexOf(host) === i; }).length,
+        'no duplicate hosts');
+    });
+  } finally {
+    if (savedCountry === undefined) delete mockEnv.files[countryFile];
+    else mockEnv.files[countryFile] = savedCountry;
+  }
+});
+
+test('additional advertising, ACR and APM hosts are blocked on both tiers, including the saved country', function () {
+  var countryFile = '/var/lib/tvweb/country';
+  var savedCountry = mockEnv.files[countryFile];
+  try {
+    mockEnv.files[countryFile] = 'DE';
+    var names = ['de.ad.lgsmartad.com', 'ad.lgappstv.com', 'info.lgsmartad.net',
+      'eic.ads.lgtvcommon.com', 'eic.videoads.lgtvcommon.com',
+      'eic.cdpbeacon2.lgtvcommon.com', 'ruc.cdpbeacon.lgtvcommon.com',
+      'lgad.cjpowercast.com', 'lgads.tv', 'ad-inserter.alphonso.tv',
+      'config-overlay-ads.alphonso.tv', 'eic-rum.elsa.lgecloudapm.com',
+      'lgecloudapm.com', 'tracking.lgtvsdp.com'];
+    ['ads', 'full'].forEach(function (mode) {
+      var table = privacy.adBlockHostsTable(mode);
+      names.forEach(function (name) { assert.ok(sinkholed(table, name), mode + ': ' + name); });
+    });
+    names.forEach(function (name) { assert.strictEqual(privacy.adBlockList('off').indexOf(name), -1); });
+    assert.strictEqual(privacy.adBlockList('ads').indexOf('nl.ad.lgsmartad.com'), -1, 'other countries are not added');
+    mockEnv.files[countryFile] = 'nl';
+    assert.ok(sinkholed(privacy.adBlockHostsTable('ads'), 'nl.ad.lgsmartad.com'));
+    assert.strictEqual(privacy.adBlockList('ads').indexOf('de.ad.lgsmartad.com'), -1, 'the old country is replaced');
+  } finally {
+    if (savedCountry === undefined) delete mockEnv.files[countryFile];
+    else mockEnv.files[countryFile] = savedCountry;
+  }
+});
+
+test('Home, ThinQ and LG Channels dependencies belong only to Everything and do not wait for the clock', function () {
+  var savedGrace = privacy.isSdpGracePeriodActive();
+  try {
+    var names = ['eic.cdplauncher.lgtvcommon.com', 'eic.homeprv.lgtvcommon.com',
+      'eic.recommend.lgtvcommon.com', 'eic.wiseconfig.lgtvcommon.com',
+      'ruc.nudge.lgtvcommon.com', 'qcardservice.lgtvcommon.com', 'thetake.com',
+      'config.lgtvsdp.com', 'eic.commonpush.lgtviot.com', 'ocp.lgtviot.com',
+      'aic-ocp.lgtviot.com', 'kic-ocp.lgtviot.com', 'eic-iotservice.lgthinq.com',
+      'eic-service.lgthinq.com', 'eic-op-lss.lgthinq.com', 'ruc-op-lss.lgthinq.com',
+      'it-service.lgthinq.com', 'lgthinq.com', 'lss.lgthinq.com', 'noti.lgthinq.com',
+      'prd-api.lgthinq.com', 'eic.lgchhomeapp.lgtvcommon.com',
+      'app-lgwebos.pluto.tv', 'sp.pluto.tv', 'tags.tiqcdn.com',
+      'lg-channelplus-eu-beacons.xumo.com', 'lg-channelplus-eu-mds.xumo.com',
+      'bss.lgechannel.com', 'lgechannel.com'];
+    [true, false].forEach(function (grace) {
+      privacy._setSdpGraceActive(grace);
+      var table = privacy.adBlockHostsTable('full');
+      names.forEach(function (name) {
+        assert.ok(sinkholed(table, name), 'Everything: ' + name);
+        ['ads', 'off'].forEach(function (mode) {
+          assert.strictEqual(privacy.adBlockList(mode).indexOf(name), -1, mode + ': ' + name);
+        });
+      });
+    });
+  } finally { privacy._setSdpGraceActive(savedGrace); }
+});
+
+test('documented SDP variants follow the saved country and stay reachable until clock sync', function () {
+  var countryFile = '/var/lib/tvweb/country';
+  var savedCountry = mockEnv.files[countryFile];
+  var savedGrace = privacy.isSdpGracePeriodActive();
+  try {
+    [{ country: 'US', wanted: ['us7'], absent: ['au7', 'de7'] },
+     { country: 'au', wanted: ['au7'], absent: ['us7', 'de7'] },
+     { country: 'de', wanted: [], absent: ['de7', 'us7', 'au7'] },
+     { country: undefined, wanted: ['us7', 'au7', 'br7'], absent: ['de7', 'gb7', 'nl7'] },
+     { country: 'invalid', wanted: ['us7', 'au7', 'br7'], absent: ['de7', 'gb7', 'nl7'] }].forEach(function (sample) {
+      if (sample.country === undefined) delete mockEnv.files[countryFile];
+      else mockEnv.files[countryFile] = sample.country;
+      var names = sample.wanted.map(function (prefix) { return prefix + '.nextlgsdp.com'; })
+        .concat(['eu7.nextlgsdp.com', 'af.nextlgsdp.com', 'as.nextlgsdp.com',
+          'la.nextlgsdp.com', 'me.nextlgsdp.com', 'na.nextlgsdp.com', 'ruc.tv.wiselg.com']);
+      privacy._setSdpGraceActive(false);
+      var table = privacy.adBlockHostsTable('full');
+      var list = privacy.adBlockList('full');
+      assert.strictEqual(list.length, list.filter(function (name, i) { return list.indexOf(name) === i; }).length,
+        String(sample.country) + ': no duplicate names');
+      names.forEach(function (name) {
+        assert.ok(sinkholed(table, name), String(sample.country) + ': ' + name);
+        ['ads', 'off'].forEach(function (mode) { assert.strictEqual(privacy.adBlockList(mode).indexOf(name), -1); });
+      });
+      sample.absent.forEach(function (prefix) {
+        assert.strictEqual(privacy.adBlockList('full').indexOf(prefix + '.nextlgsdp.com'), -1, 'unselected or undocumented variant');
+      });
+      privacy._setSdpGraceActive(true);
+      names.forEach(function (name) { assert.strictEqual(privacy.adBlockList('full').indexOf(name), -1, name + ': clock gate'); });
+    });
+  } finally {
+    if (savedCountry === undefined) delete mockEnv.files[countryFile];
+    else mockEnv.files[countryFile] = savedCountry;
+    privacy._setSdpGraceActive(savedGrace);
+  }
+});
+
+test('known WiseLG platform and CDN names are blocked only in Everything after clock sync', function () {
+  var countryFile = '/var/lib/tvweb/country';
+  var savedCountry = mockEnv.files[countryFile];
+  var savedGrace = privacy.isSdpGracePeriodActive();
+  var names = ['tv.wiselg.com', 'aic.tv.wiselg.com', 'eic.tv.wiselg.com',
+    'kic.tv.wiselg.com', 'eu.tv.wiselg.com', 'de.tv.wiselg.com',
+    'ngfts.tv.wiselg.com', 'eic-gfts.tv.wiselg.com', 'dev-ruc-ngfts.tv.wiselg.com'];
+  try {
+    mockEnv.files[countryFile] = 'de';
+    privacy._setSdpGraceActive(false);
+    var table = privacy.adBlockHostsTable('full');
+    names.forEach(function (host) {
+      assert.ok(sinkholed(table, host), host + ': both address families');
+      ['ads', 'off'].forEach(function (mode) {
+        assert.strictEqual(privacy.adBlockList(mode).indexOf(host), -1, mode + ': ' + host);
+      });
+    });
+    privacy._setSdpGraceActive(true);
+    names.forEach(function (host) {
+      assert.strictEqual(privacy.adBlockList('full').indexOf(host), -1, host + ': waits for clock sync');
+    });
+  } finally {
+    if (savedCountry === undefined) delete mockEnv.files[countryFile];
+    else mockEnv.files[countryFile] = savedCountry;
+    privacy._setSdpGraceActive(savedGrace);
+  }
+});
+
+test('regional platform coverage follows the TV country and has a fallback before it is learned', function () {
+  var countryFile = '/var/lib/tvweb/country';
+  var savedCountry = mockEnv.files[countryFile];
+  var savedGrace = privacy.isSdpGracePeriodActive();
+  try {
+    privacy._setSdpGraceActive(false);
+    [{ country: 'NL', prefix: 'nl' }, { country: undefined, prefix: 'de' },
+     { country: 'invalid', prefix: 'de' }].forEach(function (sample) {
+      if (sample.country === undefined) delete mockEnv.files[countryFile];
+      else mockEnv.files[countryFile] = sample.country;
+      var table = privacy.adBlockHostsTable('full');
+      ['nextlgsdp.com', 'ibs.nextlgsdp.com', 'ibsstat.nextlgsdp.com',
+       'lgeapi.com', 'api.lgtviot.com'].forEach(function (host) {
+        assert.ok(sinkholed(table, sample.prefix + '.' + host), String(sample.country) + ': ' + host);
+      });
+    });
+  } finally {
+    if (savedCountry === undefined) delete mockEnv.files[countryFile];
+    else mockEnv.files[countryFile] = savedCountry;
+    privacy._setSdpGraceActive(savedGrace);
+  }
 });
 
 test('Ads & telemetry blocks the store\'s request logs and the rdx2 report host, the latter once the clock is set', function () {
@@ -230,6 +806,10 @@ test('nextlgsdp.com is omitted while SDP grace period is active', function () {
   var list = privacy.adBlockList('full');
   assert.strictEqual(list.indexOf('nextlgsdp.com'), -1, 'nextlgsdp omitted during grace period');
   assert.strictEqual(list.indexOf('gb.nextlgsdp.com'), -1, 'regional nextlgsdp omitted during grace period');
+  assert.strictEqual(privacy.adBlockHostsTable('full').indexOf('de.nextlgsdp.com'), -1, 'German nextlgsdp stays reachable while the clock is invalid');
+  ['de.ibs.nextlgsdp.com', 'de.ibsstat.nextlgsdp.com', 'eic-gfts.tv.wiselg.com'].forEach(function (host) {
+    assert.strictEqual(privacy.adBlockHostsTable('full').indexOf(host), -1, host + ': waits for clock sync');
+  });
   assert.strictEqual(list.indexOf('tv.wiselg.com'), -1, 'the webOS 11 platform, also the clock source, omitted during grace period');
   assert.strictEqual(list.indexOf('aic.tv.wiselg.com'), -1, 'and its regional names');
 });
@@ -248,6 +828,10 @@ test('SDP grace period is skipped when getSystemTime reports time is already val
   var fullList = privacy.adBlockList('full');
   assert.ok(fullList.indexOf('nextlgsdp.com') !== -1, 'nextlgsdp blocked after window skipped');
   assert.ok(fullList.indexOf('gb.nextlgsdp.com') !== -1, 'regional nextlgsdp blocked after window skipped');
+  assert.ok(sinkholed(privacy.adBlockHostsTable('full'), 'de.nextlgsdp.com'), 'German nextlgsdp blocked on both address families when the clock is already valid');
+  ['ads', 'off'].forEach(function (mode) {
+    assert.strictEqual(privacy.adBlockHostsTable(mode).indexOf('de.nextlgsdp.com'), -1, mode);
+  });
   privacy._clearSdpTimer();
 });
 
@@ -273,6 +857,10 @@ test('SDP grace period stays open on cold boot until timeValid with source sdp i
 
   assert.strictEqual(privacy.isSdpGracePeriodActive(), false, 'grace period closes once sdp time is valid');
   assert.ok(privacy.adBlockList('full').indexOf('nextlgsdp.com') !== -1, 'nextlgsdp blocked once synced');
+  assert.ok(sinkholed(privacy.adBlockHostsTable('full'), 'de.nextlgsdp.com'), 'German nextlgsdp blocked on both address families after cold-boot clock sync');
+  ['de.ibs.nextlgsdp.com', 'de.ibsstat.nextlgsdp.com', 'eic-gfts.tv.wiselg.com'].forEach(function (host) {
+    assert.ok(sinkholed(privacy.adBlockHostsTable('full'), host), host + ': both address families after clock sync');
+  });
   privacy._clearSdpTimer();
 });
 
@@ -759,6 +1347,76 @@ test('ACR reports its consents and its service separately', function () {
   privacy.collectPrivacy(function (p) { got = p; });
   assert.deepEqual([got.acr.livePlus, got.acr.consentOn, got.acr.running], [null, false, true]);
   delete mockEnv.files['/var/luna/preferences/eula'];
+});
+
+// Another tool took the table off /etc/hosts while the TV ran (#1716): put back.
+test('the table is put back where another tool took it off, and only then', function () {
+  var MOUNTS = '/proc/self/mountinfo', ENABLED = '/var/lib/tvweb/adblock_enabled';
+  var LAYER = '2008 50 179:59 /var/lib/webosbrew/lifesgoodwithoutspying.hosts /etc/hosts rw,nosuid,relatime - ext4 /dev/mmcblk0p59 rw\n';
+  var saved = { hosts: mockEnv.files['/etc/hosts'], enabled: mockEnv.files[ENABLED], mounts: mockEnv.files[MOUNTS], flag: mockEnv.files[HBC_FLAG] };
+  var ran = [];
+  privacy.init({ exec: function (file, args, opts, cb) { ran.push([file].concat(args).join(' ')); cb(null, '', ''); } });
+  try {
+    privacy._hostsIdle();
+    mockEnv.files[ENABLED] = 'ads';
+    mockEnv.files[MOUNTS] = LAYER;
+    mockEnv.files['/etc/hosts'] = '127.0.0.1 localhost\n# lifesgoodwithoutspying - blocked\n' + LGWSS.join('\n') + '\n';
+    var put;
+    privacy.keepTable(function (r) { put = r; });
+    assert.strictEqual(put, true);
+    assert.ok(ran.indexOf('/bin/mount --bind /var/lib/tvweb/adblock_hosts /etc/hosts') !== -1, ran.join(', '));
+    // The table showing: nothing done.
+    ran = [];
+    mockEnv.files['/etc/hosts'] = privacy.adBlockHostsTable('ads', LGWSS);
+    privacy.keepTable(function (r) { put = r; });
+    assert.deepEqual([put, ran], [false, []]);
+    // Switched off, and updates not blocked: nothing wanted, nothing done.
+    delete mockEnv.files[ENABLED];
+    delete mockEnv.files[HBC_FLAG];
+    mockEnv.files['/etc/hosts'] = '127.0.0.1 localhost\n';
+    privacy.keepTable(function (r) { put = r; });
+    assert.deepEqual([put, ran], [false, []]);
+  } finally {
+    ['hosts', 'enabled', 'mounts', 'flag'].forEach(function (k) {
+      var f = { hosts: '/etc/hosts', enabled: ENABLED, mounts: MOUNTS, flag: HBC_FLAG }[k];
+      if (saved[k] === undefined) delete mockEnv.files[f]; else mockEnv.files[f] = saved[k];
+    });
+    privacy.clearCache();
+  }
+});
+
+// LG's own update check goes with the update block (#1363), as the Homebrew Channel 0.8.0 sets it.
+test("blocking TV updates switches LG's update check off, unblocking switches it back on, and a start puts it right", function () {
+  var calls = [], current = 'true';
+  var savedFlag = mockEnv.files[HBC_FLAG];
+  var CACHE = '/mnt/lg/cmn_data/swupdate/Image_Update_Info.xml';
+  privacy.init({
+    exec: function (file, args, opts, cb) { cb(null, '', ''); },
+    luna: function (uri, params, cb) {
+      if (uri === 'com.webos.settingsservice/setSystemSettings' && params.category === 'support') calls.push(params.settings.softwareUpdateEnable);
+      if (uri === 'com.webos.settingsservice/getSystemSettings' && params.category === 'support') return cb({ returnValue: true, settings: { softwareUpdateEnable: current } });
+      if (cb) cb({ returnValue: true });
+    }
+  });
+  try {
+    mockEnv.files[CACHE] = '<xml/>';
+    privacy.setTvUpdatesBlocked(true, function () {});
+    assert.deepEqual(calls, [false]);
+    assert.strictEqual(mockEnv.files[CACHE], undefined, "LG's cached update details are discarded");
+    privacy.setTvUpdatesBlocked(false, function () {});
+    assert.deepEqual(calls, [false, true]);
+    // At start, blocked with LG's check still on, as with a Homebrew Channel before 0.8.0.
+    calls = [];
+    mockEnv.files[HBC_FLAG] = '';
+    privacy.checkUpdateSetting();
+    assert.deepEqual(calls, [false]);
+    calls = []; current = false;
+    privacy.checkUpdateSetting();
+    assert.deepEqual(calls, [], 'already off: nothing written');
+  } finally {
+    if (savedFlag === undefined) delete mockEnv.files[HBC_FLAG]; else mockEnv.files[HBC_FLAG] = savedFlag;
+    privacy.clearCache();
+  }
 });
 
 // The ACR consent keys are read once, from acr2's binary; read them first so

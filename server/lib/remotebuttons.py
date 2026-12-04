@@ -17,6 +17,9 @@ BUTTON_CODES = {
     399: 'green',
     400: 'yellow',
     401: 'blue',
+    # KEY_CHANNELUP, KEY_CHANNELDOWN in Linux's input-event-codes.h.
+    402: 'channelup',
+    403: 'channeldown',
     # Streaming buttons, IR_KEY_* in /usr/share/X11/xkb/keycodes/lg less 8.
     1037: 'netflix',
     1038: 'amazon',
@@ -33,6 +36,10 @@ BUTTON_CODES = {
 # The Home button, reported going down and up: Glasshouse Home opens LG's
 # Home when it is held. remotebuttons.js has the source of the code.
 HOME_CODE = 773
+EV_REL = 2
+# Pointer movement comes as a stream of relative events; once a second is enough
+# to say the pointer is in use.
+POINTER_EVERY_SEC = 1.0
 
 QT_KEY_CODES = {
     18874385: 'red',
@@ -59,10 +66,21 @@ def handle_sigterm(signum, frame):
 signal.signal(signal.SIGTERM, handle_sigterm)
 signal.signal(signal.SIGINT, handle_sigterm)
 
+SYS_INPUT = '/sys/class/input'
+
+
 def open_devices(devs):
+    # webOS makes /dev/input/event0 to event15 or more whether or not a device
+    # is behind each. Opening one with none makes the kernel run modprobe for
+    # its driver, and with a retry every five seconds that was more than one
+    # modprobe a second (eight empty nodes on a B8, six on a C2). sysfs lists
+    # only the devices there are; where it cannot be read, every node is tried.
+    sysfs = os.path.exists(SYS_INPUT)
     for i in range(16):
         path = '/dev/input/event%d' % i
         if path in devs.values() or not os.path.exists(path):
+            continue
+        if sysfs and not os.path.exists('%s/event%d' % (SYS_INPUT, i)):
             continue
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
@@ -89,6 +107,7 @@ def main():
 
     last_press = {}
     debounce_sec = 0.2
+    last_pointer = [0.0]
 
     def emit_button(color, code):
         now = time.time()
@@ -157,6 +176,14 @@ def main():
                 elif len(chunk) == 24:
                     _, _, type_, code, val = struct.unpack('QQHHi', chunk)
                 else:
+                    continue
+
+                if type_ == EV_REL:
+                    now = time.time()
+                    if now - last_pointer[0] >= POINTER_EVERY_SEC:
+                        last_pointer[0] = now
+                        sys.stdout.write('pointer\n')
+                        sys.stdout.flush()
                     continue
 
                 if type_ == 1 and code == HOME_CODE and val in (0, 1):

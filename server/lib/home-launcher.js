@@ -39,6 +39,15 @@ var MAX_FILES = 5000;
 var MAX_DIRECTORY = 4 * 1024 * 1024;
 var MAX_ADDRESS = 2000;
 var MAX_TITLE = 80;
+/*
+ * What a launcher saves through Glasshouse.storage, kept on disk because the
+ * TV clears the page's own: a launcher on a G5 (webOS 11.2) found its
+ * localStorage and IndexedDB for http://localhost:8080 empty after every
+ * power-on (#1427). Kept apart from its files, so an upload of a new version
+ * keeps it, and removed with the launcher.
+ */
+var MAX_STORE = 256 * 1024;
+var MAX_KEY = 200;
 // The owner's own launcher, uploaded or a web address.
 var OWN = 'own';
 // Launchers that come with Glasshouse, served from its assets and never removed.
@@ -85,6 +94,7 @@ function init(opts) {
 
 function metaFile() { return path.join(dir, 'launcher.json'); }
 function appDir(id) { return path.join(dir, 'apps', id); }
+function storeFile(id) { return path.join(dir, 'state', id + '.json'); }
 
 /*
  * { chosen: id or null, rev, launchers: { id: { kind, title, ... } } }. The
@@ -138,6 +148,7 @@ function describeOne(id, l, chosenId) {
   else { out.files = l.files; out.bytes = l.bytes; }
   if (l.version) out.version = l.version;
   if (l.author) out.author = l.author;
+  if (l.sourceUrl) out.sourceUrl = l.sourceUrl;
   return out;
 }
 
@@ -229,6 +240,7 @@ function remove(id, cb) {
   if (!next.launchers[id] || BUILTIN[id]) return cb({ ok: true, launchers: status() });
   try {
     rmTree(appDir(id));
+    try { fs.unlinkSync(storeFile(id)); } catch (e) { /* it saved nothing */ }
     delete next.launchers[id];
     if (next.chosen === id) next.chosen = null;
     next.rev = (next.rev || 0) + 1;
@@ -236,6 +248,45 @@ function remove(id, cb) {
   } catch (e) { return cb(fail(e.message)); }
   console.log('home: custom launcher ' + id + ' removed');
   cb({ ok: true, launchers: status() });
+}
+
+/* ------------------------------------------------------------ storage */
+
+// The launcher in Home's place asks: it is the chosen one, whose page is up.
+function readStore(id) {
+  var v = util.readJson(storeFile(id), null);
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+function store(cb) {
+  var id = readMeta().chosen;
+  if (!id) return cb(fail(msg('srv.home.launcher.noneChosen', 'No launcher is in Home\'s place.')));
+  cb({ ok: true, launcher: id, values: readStore(id) });
+}
+
+/*
+ * { key, value }: value null or left out removes the key. The whole store, as
+ * JSON, is held to MAX_STORE.
+ */
+function setStore(body, cb) {
+  var id = readMeta().chosen;
+  if (!id) return cb(fail(msg('srv.home.launcher.noneChosen', 'No launcher is in Home\'s place.')));
+  var key = body && body.key;
+  if (typeof key !== 'string' || !key || key.length > MAX_KEY) {
+    return cb(fail(msg('srv.home.launcher.storeKey', 'Give a key of 1 to 200 characters.')));
+  }
+  var values = readStore(id);
+  if (body.value === null || body.value === undefined) delete values[key];
+  else values[key] = body.value;
+  var text = JSON.stringify(values);
+  if (text.length > MAX_STORE) {
+    return cb(fail(msg('srv.home.launcher.storeFull', 'A launcher can keep up to 256 KB.')));
+  }
+  try {
+    util.mkdirp(path.join(dir, 'state'));
+    util.writeJsonAtomic(storeFile(id), values, 384);
+  } catch (e) { return cb(fail(e.message)); }
+  cb({ ok: true, launcher: id });
 }
 
 /* ------------------------------------------------------------ reading */
@@ -350,7 +401,11 @@ function launcherRoot(paths) {
   return { strip: shared ? 1 : 0, kept: kept };
 }
 
-function unpackZip(file, into, cb) {
+function unpackZip(file, into, limits, cb) {
+  if (typeof limits === 'function') { cb = limits; limits = null; }
+  var maxFiles = (limits && typeof limits.maxFiles === 'number') ? limits.maxFiles : MAX_FILES;
+  var maxBytes = (limits && typeof limits.maxBytes === 'number') ? limits.maxBytes : MAX_UNPACKED;
+  var maxFile = (limits && typeof limits.maxFile === 'number') ? limits.maxFile : MAX_FILE;
   fs.open(file, 'r', function (err, fd) {
     if (err) return cb(err);
     function done(e, info) { try { fs.closeSync(fd); } catch (x) {} cb(e, info); }
@@ -360,12 +415,14 @@ function unpackZip(file, into, cb) {
         if (err3) return done(err3);
         var root = launcherRoot(entries.map(function (e) { return e.segs; }));
         var todo = entries.filter(function (e) { return root.kept.indexOf(e.segs) !== -1; });
+        if (todo.length > maxFiles) return done(tooLarge());
         var total = 0, files = 0;
         (function next(i) {
           if (i >= todo.length) return done(null, { files: files, bytes: total });
           var e = todo[i];
+          if (e.size > maxFile) return done(tooLarge());
           total += e.size;
-          if (total > MAX_UNPACKED) return done(tooLarge());
+          if (total > maxBytes) return done(tooLarge());
           zipData(fd, e, function (err4, data) {
             if (err4) return done(err4);
             try { writeFileIn(into, e.segs.slice(root.strip), data); } catch (x) { return done(x); }
@@ -469,8 +526,11 @@ function kindOf(head) {
  * Unpacks the upload at file to the owner's own launcher's folder, in place of
  * the one there, keeping whether it is chosen.
  */
-function install(file, name, cb) {
-  var id = OWN;
+function install(file, name, opts, cb) {
+  if (typeof opts === 'function') { cb = opts; opts = null; }
+  opts = opts || {};
+  var id = typeof opts.id === 'string' && opts.id ? opts.id : OWN;
+  var source = typeof opts.source === 'string' && opts.source ? opts.source : OWN;
   var fd;
   try { fd = fs.openSync(file, 'r'); } catch (e) { return cb(fail(e.message)); }
   var head = util.allocBuffer(512);
@@ -507,7 +567,10 @@ function install(file, name, cb) {
       try { rmTree(staging); } catch (x) {}
       return cb(fail(d.error));
     }
-    var entry = { kind: 'app', title: d.title, main: d.main, files: info.files, bytes: info.bytes, source: OWN };
+    var entry = { kind: 'app', title: opts.title ? cleanTitle(opts.title, d.title) : d.title, main: d.main, files: info.files, bytes: info.bytes, source: source };
+    if (typeof opts.author === 'string' && opts.author) entry.author = opts.author;
+    if (typeof opts.version === 'string' && opts.version) entry.version = opts.version;
+    if (typeof opts.sourceUrl === 'string' && opts.sourceUrl) entry.sourceUrl = opts.sourceUrl;
     try {
       keep(id, entry, root);
       if (root !== staging) rmTree(staging);
@@ -642,7 +705,11 @@ module.exports = {
   remove: remove,
   upload: upload,
   install: install,
+  unpackZip: unpackZip,
   resolve: resolve,
   withKit: withKit,
-  MAX_UPLOAD: MAX_UPLOAD
+  store: store,
+  setStore: setStore,
+  MAX_UPLOAD: MAX_UPLOAD,
+  MAX_STORE: MAX_STORE
 };

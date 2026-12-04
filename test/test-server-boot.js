@@ -12,6 +12,8 @@
  * runs (default 15, seven telemetry rounds).
  *
  * Strict ES5: runs on node 0.12, the B8's version.
+ *
+ * @slow: started first by run-all.js, which runs a few suites at a time.
  */
 var child = require('child_process');
 var fs = require('fs');
@@ -42,10 +44,7 @@ function rmrf(p) {
   } else fs.unlinkSync(p);
 }
 
-function freePort(cb) {
-  var s = net.createServer();
-  s.listen(0, '127.0.0.1', function () { var p = s.address().port; s.close(function () { cb(p); }); });
-}
+var freePort = require('./ports').freePort;
 
 function bufFrom(bytes) {
   return (typeof Buffer.from === 'function') ? Buffer.from(bytes) : new Buffer(bytes);
@@ -72,7 +71,7 @@ function Broker(cb) {
           digit = buf[idx++]; len += (digit & 127) * mult; mult *= 128;
         } while (digit & 128);
         if (buf.length < idx + len) return;
-        var type = buf[0] >> 4, body = buf.slice(idx, idx + len);
+        var type = buf[0] >> 4, qos = (buf[0] >> 1) & 3, body = buf.slice(idx, idx + len);
         buf = buf.slice(idx + len);
         if (type === 1) sock.write(bufFrom([0x20, 2, 0, 0]));
         else if (type === 8) sock.write(bufFrom([0x90, 3, body[0], body[1], 0]));
@@ -80,7 +79,8 @@ function Broker(cb) {
         else if (type === 14) self.disconnects++;
         else if (type === 3) {
           var tl = (body[0] << 8) | body[1];
-          self.published.push({ topic: body.slice(2, 2 + tl).toString(), at: Date.now() });
+          self.published.push({ topic: body.slice(2, 2 + tl).toString(), at: Date.now(),
+                                empty: body.length === 2 + tl + (qos ? 2 : 0) });
         }
       }
     });
@@ -94,7 +94,7 @@ Broker.prototype.last = function (re) {
 
 function get(port, p, cb) {
   var t0 = Date.now(), done = false;
-  var req = http.get({ host: '127.0.0.1', port: port, path: p }, function (res) {
+  var req = http.get({ host: '127.0.0.1', port: port, path: p, agent: false }, function (res) {
     var body = '';
     res.on('data', function (c) { body += c; });
     res.on('end', function () { if (!done) { done = true; cb(res.statusCode, body, Date.now() - t0); } });
@@ -140,6 +140,8 @@ function phase(name, chaos, next, mqttDisabled, missingModule) {
       env.FAKE_ROOT = root;
       env.TVWEB_LUNA_SEND = FAKE_LUNA;
       env.FAKE_LUNA_LOG = path.join(root, 'luna-calls.jsonl');
+      // Child starts without the TV's spacing between them, which nothing here is about.
+      env.FAKE_LAUNCH_GAP_MS = '0';
       if (chaos) env.FAKE_LUNA_CHAOS = '1';
       if (missingModule) env.BOOT_MISSING_MODULE = missingModule;
 
@@ -180,8 +182,30 @@ function phase(name, chaos, next, mqttDisabled, missingModule) {
         }
         var beat = path.join(root, 'var/run/tvweb.beat');
         waitFor('the heartbeat', function () { return fs.existsSync(beat); }, 5000, function () {
-          waitFor('telemetry at the broker', function () { return mqttDisabled ? out.indexOf('mqtt: disabled') !== -1 : broker.last(/^boot\/telemetry$/); }, 20000, function () {
+          // Nothing is published until a stats read finishes. With every
+          // call to a misbehaving TV cut off or retried, the first took over
+          // 40 s on CI's node 0.12 runner.
+          waitFor('telemetry at the broker', function () { return mqttDisabled ? out.indexOf('mqtt: disabled') !== -1 : broker.last(/^boot\/telemetry$/); }, chaos ? 90000 : 20000, function () {
             waitFor('discovery at the broker', function () { return mqttDisabled || broker.last(/^homeassistant\/.*\/config$/); }, 20000, function () {
+
+            /*
+             * Nothing Home Assistant had is cleared before a telemetry read has
+             * said what the TV can do: an entity withheld only for want of that
+             * was taken away and put back a moment later at every start. The
+             * retired entities, gone for good, are cleared from the start.
+             */
+            if (!mqttDisabled) {
+              var retired = {};
+              require('../server/lib/ha').RETIRED_ENTITIES.forEach(function (e) { retired[e.type + '/' + e.id] = true; });
+              var firstTelemetry = null;
+              broker.published.forEach(function (m) { if (!firstTelemetry && /^boot\/telemetry$/.test(m.topic)) firstTelemetry = m; });
+              var early = broker.published.filter(function (m) {
+                var t = m.topic.split('/');
+                return m.empty && t.length === 5 && t[0] === 'homeassistant' && !retired[t[1] + '/' + t[3]] &&
+                  firstTelemetry && m.at < firstTelemetry.at;
+              });
+              if (early.length) return fail('discovery cleared before the first telemetry: ' + early.map(function (m) { return m.topic; }).join(', '));
+            }
 
             /*
              * Steady use: the dashboard asked once a second, telemetry every 2s.
@@ -211,7 +235,7 @@ function phase(name, chaos, next, mqttDisabled, missingModule) {
                     try { st = JSON.parse(ib); } catch (e) {}
                     if (ic !== 200 || !st || st.state !== 'idle') fail('install status answered ' + ic + ': ' + ib);
                   });
-                  http.get({ host: '127.0.0.1', port: port, path: '/api/apps/catalog', headers: { host: 'evil.example' } }, function (hr) {
+                  http.get({ host: '127.0.0.1', port: port, path: '/api/apps/catalog', headers: { host: 'evil.example' }, agent: false }, function (hr) {
                     hr.resume();
                     if (hr.statusCode !== 403) fail('a foreign Host reached the catalog route: ' + hr.statusCode);
                   }).on('error', function () {});

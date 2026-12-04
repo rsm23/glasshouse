@@ -1,4 +1,4 @@
-// The Control and Advanced tabs: power, volume, backlight, toasts, URLs and the TV's switches.
+// The Control, System and Ambient Light tabs: power, volume, backlight and the TV's switches.
 
 let errTimer = null;
 function clearErr() {
@@ -10,6 +10,7 @@ function clearErr() {
   const off = q('offline');
   const isOffline = q('panels') && q('panels').classList.contains('stale') && (Date.now() - lastOk > 6000);
   if (off && !isOffline) off.hidden = true;
+  document.querySelectorAll('[data-widget-error]').forEach(note => { note.hidden = true; note.textContent = ''; });
 }
 
 function showErr(m) {
@@ -18,6 +19,12 @@ function showErr(m) {
   if (offMsg) offMsg.style.display = 'none';
   if (e) { e.textContent = m; e.style.display = 'inline'; }
   if (off) off.hidden = false;
+  const dialog = q('home-store-preview')?.open ? q('home-store-preview') : q('home-widget-manager');
+  if (dialog?.open) {
+    const note = dialog.querySelector('[data-widget-error]');
+    note.textContent = m;
+    note.hidden = false;
+  }
   errTimer = setTimeout(clearErr, 6000);
 }
 
@@ -39,12 +46,41 @@ function toggleHomeAutoLaunch(id) { sendCommand('homeAutoLaunch', flip(id || 'ho
 function toggleClockHour12() { sendCommand('clockHour12', flip('btn_clock12')); }
 function toggleLgLogo() { sendCommand('lgLogo', flip('btn_lglogo')); }
 function togglePiccap() { sendCommand('piccap', flip('btn_piccap')); }
-function toggleHuesync() { sendCommand('huesync', flip('btn_huesync')); }
+// Starting can take up to ~9 s of retries on the TV, which refuses setting
+// changes meanwhile: the settings are locked for it, as a setting change
+// locks this switch.
+async function toggleHuesync() {
+  if (huesyncSettingsBusy) return;
+  const next = flip('btn_huesync');
+  huesyncSettingsBusy = true;
+  const settings = q('huesync-settings');
+  const locked = ['btn_huesync', 'ctl_huesync'].map(q)
+    .concat(settings ? [...settings.querySelectorAll('input, select, button')] : []);
+  locked.forEach(el => { if (el) el.disabled = true; });
+  try {
+    await sendCommand('huesync', next);
+  } finally {
+    huesyncSettingsBusy = false;
+    tick();
+  }
+}
 function toggleWol() { sendCommand('wakeOnLan', flip('btn_wol')); }
+
+function renderAmbientPower(which, on) {
+  advPill(which, 'btn_' + which, on);
+  const quick = q('ctl_' + which);
+  if (!quick) return;
+  quick.hidden = on === undefined;
+  if (on === undefined) return;
+  quick.classList.toggle('on', !!on);
+  quick.setAttribute('aria-pressed', String(!!on));
+  q('ctl_' + which + '_state').textContent = on ? t('common.on', 'On') : t('common.off', 'Off');
+}
 function toggleDeviceDetection() { sendCommand('deviceDetection', flip('btn_devdetect')); }
 function toggleDeviceScans() { sendCommand('deviceScans', flip('btn_devscans')); }
 function toggleAlwaysReady() { sendCommand('alwaysReady', flip('btn_ar')); }
 function toggleAlwaysReadyScreen() { sendCommand('alwaysReadyScreen', flip('btn_ars')); }
+function toggleNightlyRefresh() { sendCommand('nightlyRefresh', flip('btn_nightlyrefresh')); }
 
 function applyOptimistic(action, value) {
   if (action === 'volume') {
@@ -53,6 +89,8 @@ function applyOptimistic(action, value) {
     if (q('vol-slider')) q('vol-slider').value = v;
     if (q('vol-fill')) q('vol-fill').style.width = v + '%';
     if (q('vol') && !muted) q('vol').textContent = v;
+    if (q('hdr-vol-val') && !muted) q('hdr-vol-val').textContent = v;
+    if (q('hdr-vol-fill')) q('hdr-vol-fill').style.width = v + '%';
   } else if (action === 'mute') {
     const m = !!value;
     setLease('mute', m);
@@ -61,6 +99,11 @@ function applyOptimistic(action, value) {
     if (q('vol-wrap')) q('vol-wrap').classList.toggle('muted', m);
     const curVol = q('vol-slider') ? q('vol-slider').value : '';
     if (q('vol')) q('vol').textContent = m ? t('ctl.muted', 'MUTED') : curVol;
+    if (q('hdr-vol')) {
+      q('hdr-vol').classList.toggle('muted', m);
+      q('hdr-vol').setAttribute('aria-pressed', String(m));
+    }
+    if (q('hdr-vol-val')) q('hdr-vol-val').textContent = m ? t('ctl.muted', 'MUTED') : curVol;
   } else if (action === 'sleepTimer') {
     const st = String(value);
     setLease('sleepTimer', st);
@@ -113,7 +156,12 @@ function applyOptimistic(action, value) {
     for (let b of inBtns) {
       const matches = b.id === 'in_' + inp;
       b.classList.toggle('on', matches);
-      if (matches && q('currapp-lbl')) q('currapp-lbl').textContent = b.textContent.toUpperCase();
+      if (matches && q('currapp-lbl')) q('currapp-lbl').textContent = b.textContent;
+    }
+    if (q('source-menu')) {
+      for (const b of q('source-menu').querySelectorAll('button[data-src-in]')) {
+        b.classList.toggle('on', b.getAttribute('data-src-in') === inp);
+      }
     }
   } else if (action === 'launchApp') {
     const appId = String(value);
@@ -124,7 +172,7 @@ function applyOptimistic(action, value) {
     for (let b of appBtns) {
       const matches = b.id === 'app_' + appId.replace(/[^a-zA-Z0-9_-]/g, '_') || b.id === 'app_com_webos_app_' + appId;
       b.classList.toggle('on', matches);
-      if (matches && q('currapp-lbl')) q('currapp-lbl').textContent = b.textContent.toUpperCase();
+      if (matches && q('currapp-lbl')) q('currapp-lbl').textContent = b.textContent;
     }
   } else if (action === 'quickBoot') {
     const on = value === 'on' || value === true;
@@ -171,11 +219,11 @@ function applyOptimistic(action, value) {
   } else if (action === 'piccap') {
     const on = value === 'on' || value === true;
     setLease('piccap', on);
-    advPill('piccap', 'btn_piccap', on);
+    renderAmbientPower('piccap', on);
   } else if (action === 'huesync') {
     const on = value === 'on' || value === true;
     setLease('huesync', on);
-    advPill('huesync', 'btn_huesync', on);
+    renderAmbientPower('huesync', on);
   } else if (action === 'standbyLight') {
     const on = value === 'on' || value === true;
     setLease('standbyLight', on);
@@ -320,6 +368,8 @@ async function sendCommand(action, value) {
     triggerBtn = document.activeElement;
   }
   if (triggerBtn) triggerBtn.classList.add('busy');
+  // The remote on its own: a short buzz on a press, where the phone has one (Android; iOS has none).
+  if (remoteView && triggerBtn && navigator.vibrate) { try { navigator.vibrate(8); } catch (e) {} }
   setBusy(true, 'tx');
   applyOptimistic(action, value);
   try {
@@ -509,25 +559,33 @@ function holdVolumeControls() {
   if (q('vol-slider')) q('vol-slider').disabled = true;
   if (q('vol-wrap')) q('vol-wrap').classList.add('off');
   if (q('mute')) q('mute').disabled = true;
+  if (q('hdr-vol')) q('hdr-vol').disabled = true;
   if (q('vol-steps')) q('vol-steps').querySelectorAll('button').forEach(b => { b.disabled = true; });
+}
+
+function applyLiveVolume(pct) {
+  const slider = q('vol-slider');
+  const fill = q('vol-fill');
+  if (slider) slider.value = pct;
+  if (fill) fill.style.width = pct + '%';
+  if (q('vol')) q('vol').textContent = pct;
+  if (q('vol-wrap')) q('vol-wrap').classList.remove('muted');
+  if (q('hdr-vol-fill')) q('hdr-vol-fill').style.width = pct + '%';
+  if (q('hdr-vol-val')) q('hdr-vol-val').textContent = pct;
+  if (q('hdr-vol')) {
+    q('hdr-vol').classList.remove('muted');
+    q('hdr-vol').setAttribute('aria-pressed', 'false');
+  }
+  muted = false;
+  if (q('mute')) q('mute').classList.remove('on');
+  return pct;
 }
 
 function setVolFromPointer(e) {
   const wrap = q('vol-wrap');
   if (!wrap) return 0;
   const rect = wrap.getBoundingClientRect();
-  const pct = Math.max(0, Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100)));
-  const slider = q('vol-slider');
-  const fill = q('vol-fill');
-  if (slider) slider.value = pct;
-  if (fill) fill.style.width = pct + '%';
-  const volEl = q('vol');
-  if (volEl) volEl.textContent = pct;
-  wrap.classList.remove('muted');
-  muted = false;
-  const muteBtn = q('mute');
-  if (muteBtn) muteBtn.classList.remove('on');
-  return pct;
+  return applyLiveVolume(Math.max(0, Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100))));
 }
 
 function initVolSlider() {
@@ -606,19 +664,270 @@ function initVolSlider() {
       e.preventDefault();
       const current = Number(slider.value) || 0;
       const next = Math.max(0, Math.min(100, current + step));
-      slider.value = next;
-      if (q('vol-fill')) q('vol-fill').style.width = next + '%';
-      if (q('vol')) q('vol').textContent = next;
-      wrap.classList.remove('muted');
-      muted = false;
-      if (q('mute')) q('mute').classList.remove('on');
+      applyLiveVolume(next);
       setLease('volume', next);
       await sendCommand('volume', next);
     }
   });
+
+  const hdrVol = q('hdr-vol');
+  if (hdrVol) {
+    let hdrDown = false, hdrScrubbed = false, hdrStartX = 0;
+    const hdrPct = e => {
+      const r = hdrVol.getBoundingClientRect();
+      return Math.max(0, Math.min(100, Math.round(((e.clientX - r.left) / r.width) * 100)));
+    };
+    hdrVol.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || hdrVol.disabled) return;
+      hdrDown = true;
+      hdrScrubbed = false;
+      hdrStartX = e.clientX;
+    });
+    hdrVol.addEventListener('pointermove', e => {
+      if (!hdrDown || slider.disabled) return;
+      if (!hdrScrubbed && Math.abs(e.clientX - hdrStartX) < 5) return;
+      if (!hdrScrubbed) {
+        hdrScrubbed = true;
+        volDragging = true;
+        hdrVol.classList.add('dragging');
+        try { hdrVol.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+      applyLiveVolume(hdrPct(e));
+    });
+    hdrVol.addEventListener('pointerup', async e => {
+      if (!hdrDown) return;
+      hdrDown = false;
+      if (hdrScrubbed) {
+        hdrScrubbed = false;
+        hdrVol.classList.remove('dragging');
+        try { hdrVol.releasePointerCapture(e.pointerId); } catch (err) {}
+        const val = applyLiveVolume(hdrPct(e));
+        setLease('volume', val);
+        volDragging = false;
+        await sendCommand('volume', val);
+      } else {
+        await sendCommand('mute', !muted);
+      }
+    });
+    hdrVol.addEventListener('pointercancel', e => {
+      if (!hdrDown) return;
+      hdrDown = false;
+      if (hdrScrubbed) {
+        hdrScrubbed = false;
+        volDragging = false;
+        hdrVol.classList.remove('dragging');
+        try { hdrVol.releasePointerCapture(e.pointerId); } catch (err) {}
+        clearLease('volume');
+        setTimeout(tick, 0);
+      }
+    });
+    hdrVol.addEventListener('keydown', async e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (!hdrVol.disabled) await sendCommand('mute', !muted);
+      } else if (!slider.disabled && (e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        const step = (e.key === 'ArrowRight' || e.key === 'ArrowUp') ? 1 : -1;
+        const next = Math.max(0, Math.min(100, (Number(slider.value) || 0) + step));
+        applyLiveVolume(next);
+        setLease('volume', next);
+        await sendCommand('volume', next);
+      }
+    });
+  }
 }
 initVolSlider();
 initBacklightSlider();
+
+// Pointer events are queued so a tap cannot overtake the movement before it.
+// WebSocket avoids an HTTP round trip between batches; POST is the fallback.
+let pointerQueue = [];
+let pointerSending = false;
+let pointerMoveTimer = null;
+let pointerSocket = null;
+let pointerEnabled = false;
+let pointerTransport = 'websocket';
+let pointerRate = 120;
+async function flushPointerQueue() {
+  if (!pointerQueue.length) return;
+  if (pointerSocket && pointerSocket.readyState === WebSocket.OPEN) {
+    while (pointerQueue.length) {
+      let body = pointerQueue.shift();
+      if (body.move) {
+        while (pointerQueue.length && pointerQueue[0].move) body.move = body.move.concat(pointerQueue.shift().move);
+      }
+      pointerSocket.send(JSON.stringify(body));
+    }
+    return;
+  }
+  if (pointerSending) return;
+  pointerSending = true;
+  let body = pointerQueue.shift();
+  if (body.move) {
+    while (pointerQueue.length && pointerQueue[0].move) body.move = body.move.concat(pointerQueue.shift().move);
+  }
+  try {
+    const r = await fetch(api('/api/pointer'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const j = await r.json();
+    if (!j.ok) showErr(j.error || t('common.actionFailed', 'Action failed'));
+    else clearErr();
+  } catch (e) {
+    showErr(e.message);
+  } finally {
+    pointerSending = false;
+    flushPointerQueue();
+  }
+}
+function connectPointerSocket() {
+  if (!pointerEnabled || pointerTransport !== 'websocket' || pointerSocket || !q('disc-pointer').open) return;
+  pointerSocket = new WebSocket(api('/api/pointer').replace(/^http/, 'ws'));
+  const current = pointerSocket;
+  pointerSocket.addEventListener('open', flushPointerQueue);
+  pointerSocket.addEventListener('message', e => {
+    const result = JSON.parse(e.data);
+    if (!result.ok) showErr(result.error || t('common.actionFailed', 'Action failed'));
+  });
+  pointerSocket.addEventListener('close', () => {
+    if (pointerSocket !== current) return;
+    pointerSocket = null;
+    flushPointerQueue();
+  });
+}
+function sendPointer(body) {
+  pointerQueue.push(body);
+  if (!pointerSocket) connectPointerSocket();
+  flushPointerQueue();
+}
+function queuePointerMove(dx, dy) {
+  if (pointerQueue.length && pointerQueue[pointerQueue.length - 1].move) {
+    pointerQueue[pointerQueue.length - 1].move.push({ dx, dy });
+  } else {
+    pointerQueue.push({ move: [{ dx, dy }] });
+  }
+  if (pointerMoveTimer) return;
+  pointerMoveTimer = setTimeout(() => {
+    pointerMoveTimer = null;
+    flushPointerQueue();
+  }, 1000 / pointerRate);
+}
+
+/*
+ * The pad. A mouse moves the cursor 1.5 TV pixels a page pixel. A finger is
+ * given more, and more again the faster it moves, so one swipe can cross the
+ * TV's screen and a slow one still places the cursor. Two fingers scroll, as
+ * the wheel does. A tap clicks.
+ */
+(function initPointerPad() {
+  const pad = q('pointer-pad');
+  if (!pad) return;
+  let active = null;
+  const touches = new Map();
+  let scrollLast = null, scrollCarry = 0, scrollCarryX = 0;
+  const gain = (e, dist, dt) => {
+    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return 1.5;
+    const speed = dt > 0 ? dist / dt : 0;           // page px a ms
+    return 2.5 * (1 + Math.min(2.5, speed * 1.4));
+  };
+  const centre = () => {
+    let x = 0, y = 0;
+    touches.forEach(p => { x += p.x; y += p.y; });
+    return { x: x / touches.size, y: y / touches.size };
+  };
+  pad.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    try { pad.setPointerCapture(e.pointerId); } catch (err) {}
+    if (e.pointerType === 'touch') touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2) {
+      // A second finger: scrolling, not moving, and no click at the end.
+      active = null;
+      scrollLast = centre();
+      scrollCarry = scrollCarryX = 0;
+      pad.classList.add('dragging');
+      return;
+    }
+    active = { id: e.pointerId, x: e.clientX, y: e.clientY, carryX: 0, carryY: 0, moved: 0, at: Date.now(), t: e.timeStamp };
+    pad.classList.add('dragging');
+  });
+  pad.addEventListener('pointermove', e => {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2 && scrollLast) {
+      const c = centre();
+      // Natural scrolling: fingers up, the page moves on down. 20 page pixels a step.
+      scrollCarry += (scrollLast.y - c.y) / 20;
+      scrollCarryX += (scrollLast.x - c.x) / 20;
+      scrollLast = c;
+      const dy = scrollCarry < 0 ? Math.ceil(scrollCarry) : Math.floor(scrollCarry);
+      const dx = scrollCarryX < 0 ? Math.ceil(scrollCarryX) : Math.floor(scrollCarryX);
+      if (dx || dy) {
+        scrollCarry -= dy;
+        scrollCarryX -= dx;
+        sendPointer({ scroll: { dx, dy } });
+      }
+      return;
+    }
+    if (!active || e.pointerId !== active.id) return;
+    const mx = e.clientX - active.x, my = e.clientY - active.y;
+    const dist = Math.abs(mx) + Math.abs(my);
+    const g = gain(e, dist, e.timeStamp - active.t);
+    active.carryX += mx * g;
+    active.carryY += my * g;
+    active.moved += dist;
+    active.x = e.clientX;
+    active.y = e.clientY;
+    active.t = e.timeStamp;
+    const dx = active.carryX < 0 ? Math.ceil(active.carryX) : Math.floor(active.carryX);
+    const dy = active.carryY < 0 ? Math.ceil(active.carryY) : Math.floor(active.carryY);
+    if (!dx && !dy) return;
+    active.carryX -= dx;
+    active.carryY -= dy;
+    queuePointerMove(dx, dy);
+  });
+  const finish = (e, cancelled) => {
+    touches.delete(e.pointerId);
+    try { pad.releasePointerCapture(e.pointerId); } catch (err) {}
+    if (touches.size < 2) scrollLast = null;
+    if (!active || e.pointerId !== active.id) {
+      if (!active && !touches.size) pad.classList.remove('dragging');
+      return;
+    }
+    const tap = !cancelled && active.moved < 10 && Date.now() - active.at < 400;
+    active = null;
+    pad.classList.remove('dragging');
+    if (tap) sendPointer({ click: true });
+  };
+  pad.addEventListener('pointerup', e => finish(e, false));
+  pad.addEventListener('pointercancel', e => finish(e, true));
+  pad.addEventListener('wheel', e => {
+    e.preventDefault();
+    const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    const dx = Math.round(e.deltaX * scale / 40);
+    const dy = Math.round(e.deltaY * scale / 40);
+    if (dx || dy) sendPointer({ scroll: { dx, dy } });
+  }, { passive: false });
+})();
+q('pointer-click').addEventListener('click', () => sendPointer({ click: true }));
+function closePointerSocket() {
+  if (!pointerSocket) return;
+  const current = pointerSocket;
+  pointerSocket = null;
+  current.close();
+}
+q('disc-pointer').addEventListener('toggle', () => {
+  if (q('disc-pointer').open) connectPointerSocket();
+  else closePointerSocket();
+});
+window.addEventListener('pagehide', closePointerSocket);
+function applyPointerSettings(settings) {
+  pointerEnabled = !!settings.enabled;
+  pointerTransport = settings.transport === 'http' ? 'http' : 'websocket';
+  pointerRate = [60, 120, 240].indexOf(Number(settings.updatesPerSecond)) !== -1 ? Number(settings.updatesPerSecond) : 120;
+  q('disc-pointer').hidden = !pointerEnabled || settings.allowControl === false;
+  if (!pointerEnabled || settings.allowControl === false || pointerTransport === 'http') closePointerSocket();
+  else connectPointerSocket();
+}
 
 function toggleMute() {
   muted = !muted;
@@ -723,6 +1032,8 @@ async function powerAction(a) {
 // Switched off in config.json, the power buttons are not offered at all.
 fetch(api('/api/caps')).then(r => r.json()).then(cp => {
   if (!cp.allowPower) q('pwset').hidden = true;
+  applyPointerSettings({ enabled: cp.pointer, transport: cp.pointerTransport,
+    updatesPerSecond: cp.pointerRate, allowControl: cp.allowControl });
 }).catch(() => {});
 
 /*
@@ -756,18 +1067,186 @@ document.addEventListener('keydown', e => {
   keyboardRemoteAt = now;
   if (key === 'k') return toggleMute();
   if (key === ' ') return sendCommand('media', 'playPause');
-  const btn = document.querySelector('[data-rcu="' + rcu + '"]');
-  if (btn) {
+  document.querySelectorAll('[data-rcu="' + rcu + '"]').forEach(btn => {
     btn.classList.add('key-hit');
     setTimeout(() => btn.classList.remove('key-hit'), 150);
-  }
+  });
   sendCommand('rcu', rcu);
 });
 
 // D-pad disclosure: uncollapse by default on mobile so the TV remote is immediately accessible.
+/*
+ * The header's remote (#1586): the remote view in a frame over the page, the
+ * page faded behind it, as a sheet from the foot on a phone. Back, on the
+ * phone or in the browser, closes it: it is an entry in the history.
+ *
+ * The frame is made on opening and removed on closing, never left blank: a
+ * blank frame is drawn in the light scheme, white over a dark page. It shows
+ * once the remote has loaded, and is gone while shut, so nothing is read from
+ * the TV then. Made fresh each time, its load adds nothing to the history, or
+ * Back would step back inside it rather than close it.
+ */
+function remoteModal() { return q('remote-modal'); }
+/*
+ * The Android app is told while the remote is showing: its volume keys then
+ * step the TV's volume, and its pull-to-refresh is off, which otherwise took
+ * a drag down the touchpad. The top page only: a frame has the bridge too.
+ */
+function tellAppRemote(open) {
+  try {
+    if (window.top === window && window.GlasshouseApp && typeof window.GlasshouseApp.remoteState === 'function') {
+      window.GlasshouseApp.remoteState(!!open);
+    }
+  } catch (e) {}
+}
+if (remoteView) tellAppRemote(true);
+let remoteHideTimer = null;
+function openRemote() {
+  const m = remoteModal(), slot = q('remote-frame-slot');
+  if (!m || !slot || remoteView || !m.hidden) return;
+  clearTimeout(remoteHideTimer);
+  slot.textContent = '';
+  const frame = document.createElement('iframe');
+  frame.className = 'remote-frame';
+  frame.id = 'remote-frame';
+  frame.title = t('header.remote', 'Remote');
+  frame.addEventListener('load', () => {
+    frame.classList.add('loaded');
+    try { frame.contentWindow.focus(); } catch (e) {}
+  }, { once: true });
+  frame.src = location.pathname + '?view=remote&embed=1';
+  slot.appendChild(frame);
+  m.hidden = false;
+  document.documentElement.classList.add('remote-open');
+  tellAppRemote(true);
+  requestAnimationFrame(() => requestAnimationFrame(() => m.classList.add('shown')));
+  try { history.pushState({ remote: true }, '', location.href); } catch (e) {}
+}
+function hideRemote() {
+  const m = remoteModal(), slot = q('remote-frame-slot');
+  if (!m || m.hidden) return;
+  m.classList.remove('shown');
+  document.documentElement.classList.remove('remote-open');
+  tellAppRemote(false);
+  clearTimeout(remoteHideTimer);
+  remoteHideTimer = setTimeout(() => { m.hidden = true; if (slot) slot.textContent = ''; }, 220);
+  const btn = q('hdr-remote');
+  if (btn) btn.focus();
+}
+function closeRemote() {
+  if (history.state && history.state.remote) history.back();
+  else hideRemote();
+}
+window.addEventListener('popstate', () => { if (!(history.state && history.state.remote)) hideRemote(); });
+// Esc on the page closes it (in the frame Esc is the remote's Back), before the Control tab's keys see it.
+document.addEventListener('keydown', e => {
+  const m = remoteModal();
+  if (e.key !== 'Escape' || !m || m.hidden) return;
+  e.preventDefault();
+  closeRemote();
+}, true);
+
+/*
+ * The remote's own layout (#remote-pad, the remote view only): Screen,
+ * Input and Settings along the top, a ring D-pad, volume and playback
+ * rockers beside Back, Home and Mute, and Buttons, Touchpad, Motion (in the
+ * Android app) and Keyboard
+ * along the foot. Its volume and mute follow the Control tab's, and its
+ * Screen button the header's state.
+ */
+const REMOTE_MODE_KEY = 'remoteMode';
+const REMOTE_MODES = ['buttons', 'touch', 'motion', 'keys'];
+// quiet: as the page opens, where the keyboard box is not focused (a phone's keyboard would pop up).
+function remoteMode(mode, quiet) {
+  if (!remoteView) return;
+  const touchOk = q('disc-pointer') && !q('disc-pointer').hidden;
+  // Motion kept from the app, on a page opened in a browser: the touchpad instead.
+  if (mode === 'motion' && !motionApp) mode = 'touch';
+  if ((mode === 'touch' || mode === 'motion') && !touchOk) mode = 'buttons';
+  if (REMOTE_MODES.indexOf(mode) === -1) mode = 'buttons';
+  const root = document.documentElement;
+  REMOTE_MODES.forEach(m => root.classList.toggle('remote-mode-' + m, m === mode));
+  root.classList.remove('remote-inputs');
+  if (q('rp-input')) q('rp-input').setAttribute('aria-expanded', 'false');
+  document.querySelectorAll('#remote-modes [data-mode]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
+  if ((mode === 'touch' || mode === 'motion') && q('disc-pointer')) q('disc-pointer').open = true;
+  if (mode === 'keys' && q('disc-keyboard')) { q('disc-keyboard').open = true; if (!quiet && q('kb-text')) q('kb-text').focus(); }
+  try { localStorage.setItem(REMOTE_MODE_KEY, mode); } catch (e) {}
+}
+// Input: the Control tab's sources in place of the buttons, until one is picked.
+function remoteInputs() {
+  const root = document.documentElement, open = !root.classList.contains('remote-inputs');
+  if (open) remoteMode('buttons');
+  root.classList.toggle('remote-inputs', open);
+  if (q('rp-input')) q('rp-input').setAttribute('aria-expanded', String(open));
+}
+// Screen: off while it is on, on while it is off, as the header's state has it.
+/*
+ * The TV in standby, as the header has it (or finishing panel maintenance):
+ * the TV takes nothing but Power on then. Screen off was refused ("Action
+ * failed"), and the volume keys went nowhere while answering as if they had.
+ */
+function remoteAsleep() {
+  const st = q('state');
+  return !!st && (st.classList.contains('standby') || st.classList.contains('comp'));
+}
+// Power on where the dashboard offers the power buttons (allowPower).
+function remotePowerOk() { return !(q('pwset') && q('pwset').hidden); }
+// Screen: Power on in standby, on while the screen is off, otherwise off.
+function remoteScreen() {
+  const st = q('state');
+  if (remoteAsleep()) { if (remotePowerOk()) sendCommand('powerOn'); return; }
+  sendCommand(st && st.classList.contains('off') ? 'screenOn' : 'screenOff');
+}
+(function initRemotePad() {
+  if (!remoteView || !q('remote-pad')) return;
+  let mode = 'buttons';
+  try { mode = localStorage.getItem(REMOTE_MODE_KEY) || 'buttons'; } catch (e) {}
+  const mirror = () => {
+    const vol = q('vol'), mute = q('mute'), st = q('state'), touch = q('rp-mode-touch'), pointer = q('disc-pointer');
+    if (vol && q('rp-vol') && q('rp-vol').textContent !== vol.textContent) q('rp-vol').textContent = vol.textContent;
+    if (mute && q('rp-mute')) q('rp-mute').classList.toggle('on', mute.classList.contains('on'));
+    if (st && q('rp-screen-label')) {
+      const off = st.classList.contains('off'), asleep = remoteAsleep();
+      const label = asleep ? t('ctl.powerOn', 'Power on') : off ? t('ctl.screenOn', 'Screen on') : t('ctl.screenOff', 'Screen off');
+      if (q('rp-screen-label').textContent !== label) q('rp-screen-label').textContent = label;
+      // In standby, everything but Power on is put aside.
+      if (document.documentElement.classList.contains('remote-asleep') !== asleep) document.documentElement.classList.toggle('remote-asleep', asleep);
+      // Written only when it changes: this runs on changes under what it writes to.
+      document.querySelectorAll('#remote-pad button').forEach(b => {
+        const want = asleep && (b.id !== 'rp-screen' || !remotePowerOk());
+        if (b.disabled !== want) b.disabled = want;
+      });
+      ['disc-pointer', 'disc-keyboard'].forEach(id => {
+        if (q(id)) q(id).querySelectorAll('button, input').forEach(el => {
+          if (asleep && !el.dataset.asleep) { el.dataset.asleep = '1'; el.disabled = true; }
+          else if (!asleep && el.dataset.asleep) { delete el.dataset.asleep; el.disabled = false; }
+        });
+      });
+    }
+    if (touch && pointer) {
+      touch.hidden = pointer.hidden;
+      if (q('rp-mode-motion')) q('rp-mode-motion').hidden = pointer.hidden || !motionApp;
+      const root = document.documentElement;
+      if (pointer.hidden && (root.classList.contains('remote-mode-touch') || root.classList.contains('remote-mode-motion'))) remoteMode('buttons');
+    }
+  };
+  const watch = new MutationObserver(mirror);
+  ['vol', 'mute', 'state', 'disc-pointer'].forEach(id => {
+    if (q(id)) watch.observe(q(id), { attributes: true, childList: true, characterData: true, subtree: true });
+  });
+  mirror();
+  remoteMode(mode, true);
+  // A source picked from Input: back to the buttons.
+  if (q('inputs')) q('inputs').addEventListener('click', e => {
+    if (e.target.closest('button') && document.documentElement.classList.contains('remote-inputs')) remoteMode('buttons');
+  });
+})();
+
 function updateDpadMobileDefault() {
   const dpad = q('disc-dpad');
   if (!dpad) return;
+  if (remoteView) { dpad.open = true; return; }
   let stored = null;
   try { stored = localStorage.getItem('dpadOpen'); } catch (e) {}
   if (stored !== null) {
@@ -793,3 +1272,67 @@ function updateDpadMobileDefault() {
     }
   });
 })();
+
+let huesyncSettingsBusy = false;
+let lastHuesyncSettings = {};
+function renderHuesyncSettingToggle(el, on) {
+  advPill(el.id, el.id, on);
+  el.setAttribute('aria-pressed', String(on === true));
+}
+async function changeHuesyncSetting(el) {
+  if (huesyncSettingsBusy) return;
+  if (el.type === 'number' && (!el.validity.valid || el.value === '')) { el.reportValidity(); return; }
+  const key = el.id.slice(8), previous = lastHuesyncSettings[key];
+  huesyncSettingsBusy = true;
+  el.disabled = true;
+  try {
+    const result = await sendCommand('huesyncSetting', { key,
+      value: el.tagName === 'BUTTON' ? previous !== true : el.type === 'number' ? Number(el.value) :
+        el.id === 'huesync-intensity' ? Number(el.value) : el.value });
+    const actual = result && result.settings ? result.settings[key] : previous;
+    if (el.tagName === 'BUTTON') renderHuesyncSettingToggle(el, actual);
+    else el.value = actual === undefined ? '' : String(actual);
+  } finally {
+    huesyncSettingsBusy = false;
+    el.disabled = false;
+    tick();
+  }
+}
+
+function renderHuesyncSettings(hs) {
+  const container = q('huesync-settings');
+  if (!container) return;
+  const settings = hs && hs.settings || {};
+  lastHuesyncSettings = settings;
+  const diagnostics = hs && hs.diagnostics || {}, stale = settings._stale || [];
+  const notReady = diagnostics.busy === true || diagnostics.ready &&
+    (diagnostics.ready.ready === false || diagnostics.ready.supported === false) || diagnostics.bridge &&
+    (diagnostics.bridge.Connected === false || diagnostics.bridge.Authorized === false);
+  for (const id of ['btn_huesync', 'ctl_huesync']) {
+    q(id).disabled = huesyncSettingsBusy || !!notReady || hs && hs.writable === false;
+  }
+  const advanced = ['background_lightning_video', 'background_lightning_games', 'auto_start', 'auto_start_notification'];
+  container.hidden = !['brightness', 'intensity', 'sync_mode', 'current_ec', ...advanced].some(key => settings[key] !== undefined);
+  const choices = {
+    intensity: [t('adv.huesync.subtle', 'Subtle'), t('adv.huesync.moderate', 'Moderate'), t('adv.huesync.high', 'High'), t('adv.huesync.extreme', 'Extreme')].map((label, index) => ({ value: String(index), label })),
+    sync_mode: [{ value: '0', label: t('adv.huesync.video', 'Video') }, { value: '1', label: t('adv.huesync.game', 'Game') }],
+    current_ec: (settings.ec_list || []).map(area => ({ value: area.id, label: area.name }))
+  };
+  container.querySelectorAll('input, select, button').forEach(el => {
+    const key = el.id.slice(8), value = settings[key];
+    el.closest('.prot-row').hidden = value === undefined || (key === 'current_ec' && !choices.current_ec.length);
+    el.disabled = huesyncSettingsBusy || hs && hs.writable === false || !!notReady || stale.includes(key) || key === 'current_ec' && stale.includes('ec_list');
+    if (huesyncSettingsBusy || document.activeElement === el && el.tagName !== 'BUTTON') return;
+    if (el.tagName === 'SELECT') {
+      el.replaceChildren();
+      (choices[key] || []).forEach(choice => {
+        const option = document.createElement('option');
+        option.value = choice.value;
+        option.textContent = choice.label;
+        el.appendChild(option);
+      });
+      el.value = String(value);
+    } else if (el.tagName === 'BUTTON') renderHuesyncSettingToggle(el, value);
+    else el.value = value === undefined ? '' : value;
+  });
+}

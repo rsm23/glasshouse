@@ -6,13 +6,9 @@
 <title>Glasshouse</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-html,body{height:100%;background:#000;color:#fff;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif}
-body{display:flex;display:-webkit-flex;align-items:center;-webkit-align-items:center;justify-content:center;-webkit-justify-content:center;flex-direction:column;-webkit-flex-direction:column;cursor:none}
-#card{display:flex;display:-webkit-flex;flex-direction:column;-webkit-flex-direction:column;align-items:center;-webkit-align-items:center;text-align:center;padding:4vh 4vw}
-.spinner{width:46px;height:46px;border:3px solid rgba(255,255,255,.12);border-top-color:#1ec15f;border-radius:50%;margin-bottom:3.2vh;animation:spin 1s linear infinite;-webkit-animation:spin 1s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-@-webkit-keyframes spin{to{-webkit-transform:rotate(360deg)}}
-.title{font-size:3.6vh;font-weight:400;letter-spacing:.02em;margin-bottom:1.4vh;color:#fff}
+html,body{height:100%;background:#000;color:#ece7df;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;cursor:none}
+#mark{position:absolute;left:50%;top:50%;width:14vh;height:14vh;margin:-7vh 0 0 -7vh}
+#card{position:absolute;left:0;right:0;top:62vh;text-align:center;padding:0 8vw}
 .status{font-size:2.2vh;color:rgba(255,255,255,.65);min-height:3.2vh}
 .dots::after{content:'...';display:inline-block;width:1.8em;text-align:left;animation:dots 1.5s steps(4,end) infinite;-webkit-animation:dots 1.5s steps(4,end) infinite}
 @keyframes dots{0%,20%{content:''}40%{content:'.'}60%{content:'..'}80%,100%{content:'...'}}
@@ -22,9 +18,8 @@ body{display:flex;display:-webkit-flex;align-items:center;-webkit-align-items:ce
 </style>
 </head>
 <body>
+<svg id="mark" viewBox="0 0 512 512"><path d="M358 214 L256 134 L154 214 V342 A34 34 0 0 0 188 376 H324 A34 34 0 0 0 358 342 V286 H272" fill="none" stroke="#ece7df" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/></svg>
 <div id="card">
-  <div class="spinner"></div>
-  <div class="title">Glasshouse</div>
   <div id="status" class="status">Connecting to TV service<span class="dots"></span></div>
   <button id="retry">Press OK to Retry</button>
 </div>
@@ -44,13 +39,13 @@ body{display:flex;display:-webkit-flex;align-items:center;-webkit-align-items:ce
 (function () {
   /*
    * This page shows while the server that holds the translations is still
-   * starting, so its few strings are here: Spanish on a Spanish TV, English
-   * otherwise. The markup above holds the English, for a page whose script
-   * does not run. English is the first entry of TXT, the base language for
-   * translations in this project.
+   * starting, so its few strings are here, matching the TV's language and
+   * falling back to English. The markup above holds the English, for a page
+   * whose script does not run. English is the first entry of TXT, the base
+   * language for translations in this project.
    */
-  var SPT = String((navigator.languages && navigator.languages[0]) || navigator.language || 'en')
-    .slice(0, 2).toLowerCase() === 'es';
+  var LANG = String((navigator.languages && navigator.languages[0]) || navigator.language || 'en')
+    .slice(0, 2).toLowerCase();
   var TXT = {
     en: {
       connecting: 'Connecting to TV service',
@@ -63,9 +58,15 @@ body{display:flex;display:-webkit-flex;align-items:center;-webkit-align-items:ce
       waiting: 'Esperando a que arranque el servicio en segundo plano',
       out: 'El panel no responde. Puede que aún esté arrancando, o que esté desactivado en esta TV.',
       retry: 'Pulsa OK para reintentar'
+    },
+    vi: {
+      connecting: 'Đang kết nối với dịch vụ TV',
+      waiting: 'Đang chờ dịch vụ nền khởi tạo',
+      out: 'Bảng điều khiển không phản hồi. Có thể máy chủ vẫn đang khởi động hoặc đã bị tắt trên TV này.',
+      retry: 'Nhấn OK để thử lại'
     }
   };
-  TXT = TXT[SPT ? 'es' : 'en'];
+  TXT = TXT[LANG] || TXT.en;
 
   // Rewritten by the server to match config.json's port, at every start.
   var PORT = 8080;                // tvweb:port

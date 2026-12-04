@@ -37,14 +37,23 @@ Paired devices can also be connected and disconnected under **Sound** on the
 [Control tab](control.md). The section isn't shown on TVs without Bluetooth
 audio, or in the TV app.
 
+## LG Wi-Fi soundbar
+
+On the web dashboard, open **LG Wi-Fi soundbar**, enter the local IPv4 address of the soundbar and choose **Connect**. The bar can keep playing over HDMI eARC. **Playback** holds input, volume, mute and audio delay. **Sound processing** holds the listening mode, Night mode and volume processing. **Speaker levels** adjusts individual channels and **Tone controls** adjusts bass, midrange and treble. **Device settings** holds power, display and voice feedback. The slider and mute switch use the bar’s own readings. On HDMI ARC/eARC, **TV-reported volume** appears below the slider label when the TV reports a different numeric level. It updates with the regular Glasshouse remote every two seconds. A setting the bar does not confirm returns to its last reported value. **Remove** forgets the saved connection. Use ThinQ for AI Room Calibration.
+
+The DS90TR has been tested. Other LG Wi-Fi soundbars that answer the same local protocol are untested.
+
+![LG Wi-Fi soundbar settings on a DS90TR](../screenshots/audio-ds90tr.png)
+
 ## Soundbar and receiver
 
 ![G3 audio declarations](../screenshots/audio-g3-formats.png)
 
 Whether a soundbar or receiver is connected over HDMI ARC or eARC, and which
 audio formats the TV and the receiver say they support: useful when Dolby Atmos
-or DTS doesn't come through. On the web tab it is folded under Sound; the TV
-app lists it below Sound.
+or DTS doesn't come through. On the web tab, the live audio signal path sits at
+the top above Sound while the format support table and DTS status fold below
+Sound; the TV app lists it all below Sound.
 The audio coming in, where the TV sends it, and the return channel it has
 negotiated with the receiver (ARC, eARC or none). The negotiated link is
 separate from the eARC setting.
@@ -123,12 +132,15 @@ stream that starts without the eARC set-up above (TV speakers selected, Pass
 Through off, or the receiver on plain ARC) is refused and does not play. The
 description then gives the reason for the last refused stream.
 
+Switching to another app releases the DTS route. The DTS app takes it back
+when playback resumes; an ordinary app switch is not reported as an error.
+
 Both modes are qualified on the OLED83G54LW with a Denon AVC-A10H, through
 Plex and LG's media service, including seek, pause, notifications, end of
 stream, player-crash recovery and disabling and re-enabling. Ordinary ARC and
 other firmware remain unqualified.
 
-![Live OLED83G54LW dashboard during native DTS-HD forwarding](../screenshots/audio-g5-native-hd.png)
+![OLED83G54LW dashboard after resuming native DTS-HD forwarding](../screenshots/audio-g5-native-handover.png)
 
 This capture is from the OLED83G54LW during native HD playback. The status
 describes frames sent by the TV; receiver identification was checked

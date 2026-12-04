@@ -26,6 +26,11 @@ The **Picture** tab has the same settings as the web dashboard's
 slider starts adjusting it: Left and Right change it, faster while held, Up and
 Down take bigger steps, and OK or Back finish.
 
+### OLED care
+
+The **OLED Care** tab shows Screen shift and Logo dimming values in the TV's
+selected language, using the same labels as the web dashboard.
+
 ### Audio capabilities
 
 The **Audio** tab has the same rows as the web dashboard's
@@ -104,3 +109,18 @@ The app can be added or removed at any time:
 * **From deploy.sh**: Pass `--app` to add it or `--no-app` to omit it during installation.
 
 Removing the app changes nothing else, since the dashboard server continues to run in the background and reaches any browser on the network regardless. Where a TV model will not take the app, the control is hidden and everything else works as before.
+
+### Ambient Light
+
+The **Ambient Light** top-level menu sits between **Audio** and **Screen Saver**. **Hue Sync** and **PicCap**
+have their own categories, in that order, with **Hue Sync Enabled** and
+**PicCap Enabled** switches. An unavailable integration is hidden, including its
+category heading. The menu is omitted when neither integration is available.
+PicCap supports Hyperion or HyperHDR. All Hue Sync controls are shown directly:
+brightness, intensity, Video/Game mode, entertainment area, background light for
+each mode, automatic start and its notification. Press OK to toggle or cycle a
+setting. For brightness, press OK, adjust with the arrows, then OK or Back to
+finish. Controls respect read-only, busy and stale states; failed actions show a
+brief error. See [Ambient Light](../dashboard/ambient-light.md).
+
+![Ambient Light controls in the TV app, simulated data](../screenshots/huesync-tv-controls.png)

@@ -41,6 +41,9 @@ var path = require('path');
 var execFile = require('child_process').execFile;
 var mkdirp = require('./util').mkdirp;
 var toBuffer = require('./util').toBuffer;
+var say = require('./say');
+var msg = say.msg;
+var clock = require('./clock');
 
 var LG_HOME = 'com.webos.app.home';
 var APP_DIR = '/usr/palm/applications/' + LG_HOME;
@@ -59,6 +62,7 @@ var sourceDir = path.join(__dirname, '..', 'assets', 'home-app');
 // The dashboard's port, filled into the page when it is staged.
 var serverPort = 8080;
 var PORT_LINE = /(var PORT = )\d+(;\s*\/\/ tvweb:port)/;
+var SLOW_LINE = /(var SLOW_TEXT = ).*(;\s*\/\/ tvweb:slow)/;
 var appDir = APP_DIR;
 var procDir = '/proc';
 var layoutDir = '/mnt/lg/cmn_data/manifest';
@@ -68,6 +72,8 @@ var execFn = execFile;
 var killFn = function (pid) { process.kill(pid, 'SIGTERM'); };
 var blankWanted = function () { return false; };
 var blockFirst = function () { return false; };
+// Whether sam may be restarted when it takes neither the nudge nor a block and release.
+var restartAllowed = function () { return false; };
 
 function init(opts) {
   opts = opts || {};
@@ -85,6 +91,7 @@ function init(opts) {
   if (opts.kill) killFn = opts.kill;
   if (opts.blankAtStart) blankWanted = opts.blankAtStart;
   if (opts.blockFirst) blockFirst = opts.blockFirst;
+  if (opts.restartAllowed) restartAllowed = opts.restartAllowed;
 }
 
 function luna(uri, payload, cb) {
@@ -135,9 +142,13 @@ function copyFile(from, to, transform) {
 function stage() {
   try {
     mkdirp(path.join(stageDir, 'assets'));
-    // The page cannot read config.json, so it carries the port the server is on.
+    // The page cannot read config.json, so it carries the port the server is on,
+    // and the line it shows while the server is silent, in the TV's menu language.
+    var slow = say.forLocale(msg('srv.home.notAnswering', 'Glasshouse is not answering yet. LG\u2019s Home comes back if it stays silent.'), clock.qtLocale());
     var changed = copyFile(path.join(sourceDir, 'index.html'), path.join(stageDir, 'index.html'), function (html) {
-      return html.replace(PORT_LINE, '$1' + serverPort + '$2');
+      return html.replace(PORT_LINE, '$1' + serverPort + '$2').replace(SLOW_LINE, function (line, head, tail) {
+        return head + JSON.stringify(slow).replace(/</g, '\\u003c') + tail;
+      });
     });
     fs.readdirSync(path.join(sourceDir, 'assets')).forEach(function (f) {
       if (copyFile(path.join(sourceDir, 'assets', f), path.join(stageDir, 'assets', f))) changed = true;
@@ -214,7 +225,7 @@ function restoreLayout() {
     });
     try { fs.rmdirSync(layoutDir); } catch (e) {} // only goes if empty
   } catch (e) {
-    return { ok: false, error: 'LG\'s Home layout could not be put back: ' + e.message };
+    return { ok: false, error: msg('srv.home.layoutNotBack', 'LG\'s Home layout could not be put back: {error}', { error: e.message }) };
   }
   LAYOUT_FILES.forEach(function (f) {
     try { fs.unlinkSync(path.join(keptDir, f)); } catch (e) {}
@@ -307,13 +318,12 @@ function samHasManifest(cb) {
 /*
  * sam reads the directory again and reports the type wanted. webOS 10 and 11
  * ignore the nudge, which costs its 8 s of polls before the block and release
- * there, so they go to the block and release first.
+ * there, so they go to the block and release first. Where neither works,
+ * take() fails clean and restores LG's Home, except where restartAllowed()
+ * says sam may be restarted: webOS 7, where an A2 (7.3.0) took Glasshouse Home
+ * only that way, and lost it when 0.145.0 stopped restarting sam (#1412).
  */
-// Whether the last reread had to restart sam, as only webOS 5 and 6 do.
-var restartedLast = false;
-
 function reread(wantWeb, cb, check) {
-  restartedLast = false;
   if (!samrescan) return cb(false);
   check = check || function (done) {
     samType(function (type) { done(type !== null && (type === 'web') === wantWeb); });
@@ -326,13 +336,9 @@ function reread(wantWeb, cb, check) {
   }
   call(first, function (ok) {
     if (ok) return cb(true);
-    call(then, function (ok) {
-      if (ok) return cb(true);
-      // webOS 5 and 6 have neither the configd nudge nor the block and
-      // release (a CX on 5.5.0-19, a C1 on 6.5.3): there sam reads the files
-      // again only by restarting it.
-      if (!samrescan.restart) return cb(false);
-      restartedLast = true;
+    call(then, function (ok2) {
+      if (ok2 || !restartAllowed() || !samrescan.restart) return cb(ok2);
+      console.log('home: sam took neither the nudge nor a block and release; restarting it (webOS 7)');
       samrescan.restart(check, cb);
     });
   });
@@ -387,7 +393,7 @@ function take(cb) {
         var stopped = stopLgHome();
         return cb({ ok: true, stoppedLg: stopped > 0 });
       }
-      giveBack('sam did not take Glasshouse Home as Home');
+      giveBack(msg('srv.home.samRefused', 'sam did not take Glasshouse Home as Home'));
     }, samHasManifest);
   }
   function giveBack(error) {
@@ -426,14 +432,14 @@ function release(cb) {
   var restored = restoreLayout();
   if (!restored.ok) return cb(restored);
   unmount(function () {
-    if (mounted()) return cb({ ok: false, error: 'LG\'s Home could not be put back: the mount is held' });
+    if (mounted()) return cb({ ok: false, error: msg('srv.home.mountHeld', 'LG\'s Home could not be put back: the mount is held') });
     samType(function (type) {
       function closePage() {
         luna('com.palm.webappmanager/killApp', { appId: LG_HOME }, function () { cb({ ok: true }); });
       }
       if (type !== 'web') return closePage();
       reread(false, function (ok) {
-        if (!ok) return cb({ ok: false, error: 'sam did not take LG\'s Home back' });
+        if (!ok) return cb({ ok: false, error: msg('srv.home.samNoBack', 'sam did not take LG\'s Home back') });
         closePage();
       });
     });
@@ -446,7 +452,7 @@ module.exports = {
   stage: stage,
   mounted: mounted,
   samType: samType,
-  restartedSam: function () { return restartedLast; },
+  restartedSam: function () { return false; },
   take: take,
   release: release,
   stopLgHome: stopLgHome,
@@ -470,7 +476,8 @@ if (require.main === module && process.argv[2] === '--release') {
   init({ luna: lunaTransport.call, samrescan: rescan, stageDir: path.join(releaseStateDir, 'home-takeover') });
   remoteKeys.setStarting('', function (keys) {
     function finish(r) {
-      if (!keys || !keys.ok) r = { ok: false, error: 'the Home key\'s starting notice could not be cleared' };
+      // Only a notice left on the Home key; LG's Home is back all the same (#1498).
+      if (!keys || !keys.ok) console.log('home: the Home key\'s starting notice could not be cleared');
       console.log(r.ok ? 'home: LG\'s Home is in its place' : 'home: ' + r.error);
       process.exit(r.ok ? 0 : 1);
     }

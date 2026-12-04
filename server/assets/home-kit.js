@@ -42,6 +42,17 @@
 
   function done(cb) { return typeof cb === 'function' ? cb : function () {}; }
 
+  // Read once, then kept in step by storage.set.
+  var store = null;
+  function loadStore(cb) {
+    if (store) return cb(null, store);
+    request('GET', '/api/home/store', null, function (err, r) {
+      if (err) return cb(err);
+      store = (r && r.values) || {};
+      cb(null, store);
+    });
+  }
+
   function setCovered(now) {
     if (now === covered) return;
     covered = now;
@@ -79,7 +90,7 @@
   var KINDS = { app: 'app', input: 'dev', channel: 'ch' };
 
   /** @type {any} */ (window).Glasshouse = {
-    version: 1,
+    version: 2,
 
     /*
      * cb(err, { apps: [{ id, title, icon, hidden, folder }],
@@ -93,8 +104,9 @@
       request('GET', '/api/home/catalogue', null, function (err, c) {
         if (err) return cb(err);
         var layout = c.layout || {};
-        var hidden = layout.hidden || {};
+        var hidden = layout.hidden || {}, hiddenRows = layout.hiddenRows || [];
         var hiddenApps = hidden.app || [], hiddenInputs = hidden.dev || [], folder = layout.folder || [];
+        var appsOff = hiddenRows.indexOf('app') !== -1, inputsOff = hiddenRows.indexOf('dev') !== -1;
         var order = c.order || {};
         function inOrder(list, ids) {
           if (!ids || !ids.length) return list.slice();
@@ -109,14 +121,17 @@
         for (i = 0; i < appList.length; i++) {
           var a = appList[i];
           apps.push({ id: a.id, title: a.title, icon: a.icon || null,
-            hidden: hiddenApps.indexOf(a.id) !== -1, folder: folder.indexOf(a.id) !== -1 });
+            hidden: appsOff || hiddenApps.indexOf(a.id) !== -1, folder: folder.indexOf(a.id) !== -1 });
         }
         var devList = inOrder(c.devices || [], order.dev);
+        // The names the server gives in English, in the TV's language.
+        var words = c.text || {};
         for (i = 0; i < devList.length; i++) {
           var d = devList[i];
           var unused = d.unused === true;
-          inputs.push({ id: d.id, title: d.name, port: d.port || 0, tuner: d.tuner === true, unused: unused,
-            hidden: hiddenInputs.indexOf(d.id) !== -1 || (unused && layout.hideUnused === true) });
+          var title = !d.defaultName && (d.kind === 'allinputs' && words.allInputs || d.kind === 'screenshare' && words.screenShare) || d.name;
+          inputs.push({ id: d.id, title: title, port: d.port || 0, tuner: d.tuner === true, unused: unused,
+            hidden: inputsOff || hiddenInputs.indexOf(d.id) !== -1 || (unused && layout.hideUnused === true) });
         }
         cb(null, { apps: apps, inputs: inputs });
       });
@@ -160,7 +175,35 @@
     onChanged: function (fn) { if (typeof fn === 'function') changedFns.push(fn); },
 
     // fn() when Home is pressed with the launcher on screen, or it is opened again from an app.
-    onHome: function (fn) { if (typeof fn === 'function') document.addEventListener('webOSRelaunch', function () { fn(); }); }
+    onHome: function (fn) { if (typeof fn === 'function') document.addEventListener('webOSRelaunch', function () { fn(); }); },
+
+    /*
+     * Values kept by Glasshouse for this launcher, which survive a power-on
+     * where the page's own localStorage and IndexedDB may not (#1427). Up to
+     * 256 KB of JSON in all. get(key, cb) answers cb(err, value), undefined
+     * where nothing is kept; set(key, value, cb) keeps a JSON value, null
+     * removing it; all(cb) answers cb(err, { key: value }).
+     */
+    storage: {
+      get: function (key, cb) {
+        cb = done(cb);
+        loadStore(function (err, values) { cb(err || null, values ? values[key] : undefined); });
+      },
+      set: function (key, value, cb) {
+        cb = done(cb);
+        request('POST', '/api/home/store', { key: String(key), value: value === undefined ? null : value }, function (err) {
+          if (!err && store) {
+            if (value === null || value === undefined) delete store[key];
+            else store[key] = JSON.parse(JSON.stringify(value));
+          }
+          cb(err || null);
+        });
+      },
+      all: function (cb) {
+        cb = done(cb);
+        loadStore(function (err, values) { cb(err || null, values ? JSON.parse(JSON.stringify(values)) : {}); });
+      }
+    }
   };
 
   beat();

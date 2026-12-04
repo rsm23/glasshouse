@@ -1,6 +1,8 @@
 /**
  * Screen saver fallback: launch, dismissal, restart recovery and refusals.
  * Strict ES5: runs on node 0.12.
+ *
+ * @slow: started first by run-all.js, which runs a few suites at a time.
  */
 var assert = require('assert');
 var env = require('./mocks/mock-env').createMockEnv();
@@ -13,15 +15,17 @@ function tv(options) {
   options = options || {};
   var state = {
     requested: false, launched: 0, closed: 0, running: !!options.running,
-    closeOK: true, closeReply: null, runningReply: null, watches: [],
-    power: 'Active', foreground: 'com.webos.app.home', media: { state: 'idle', fullScreen: false }
+    closeOK: true, closeReply: null, runningReply: null, watches: [], pointerWatches: [], screenOns: 0,
+    power: 'Active', foreground: 'com.webos.app.home', fronts: 0, media: { state: 'idle', fullScreen: false }
   };
+  state.homeVideo = !!options.homeVideo;
   state.luna = function (uri, params, cb) {
     if (/getPowerState$/.test(uri)) {
       return cb({ returnValue: true, state: options.startsItself && state.requested ? 'Screen Saver' : state.power });
     }
-    if (/getForegroundAppInfo$/.test(uri)) return cb({ returnValue: true, appId: state.foreground });
+    if (/getForegroundAppInfo$/.test(uri)) { state.fronts++; return cb({ returnValue: true, appId: state.foreground }); }
     if (/getAppInfo$/.test(uri)) return cb({ returnValue: true, appInfo: { id: params.id } });
+    if (/turnOnScreen$/.test(uri)) { state.screenOns++; return cb({ returnValue: true }); }
     if (/turnOnScreenSaver$/.test(uri)) {
       state.requested = true;
       return cb(options.invalidState ? { returnValue: false, errorText: 'Invalid State change Request' } : { returnValue: true });
@@ -40,9 +44,11 @@ function tv(options) {
     throw new Error('Unexpected luna call: ' + uri);
   };
   state.initialise = function () {
-    screensavers.init({ luna: state.luna, config: {}, injectKey: function (k, cb) { cb(true); }, KEY_BACK: 412,
+    screensavers.init({ luna: state.luna, config: {}, frontPollMs: 5, injectKey: function (k, cb) { cb(true); }, KEY_BACK: 412,
       inputKey: require('../server/lib/names').shortAppId,
       watchKeys: function (on) { state.watches.push(on); },
+      watchPointer: function (on) { state.pointerWatches.push(on); },
+      homeVideoBackground: function () { return state.homeVideo; },
       mediaState: function (cb, fresh) {
         assert.strictEqual(fresh, true, 'playback is read afresh before a fallback');
         if (state.onMedia) state.onMedia();
@@ -56,6 +62,29 @@ function tv(options) {
 
 var cases = [];
 function test(name, fn) { cases.push([name, fn]); }
+
+// A PS5 woken over HDMI-CEC put HDMI 2 in front under the screen saver, with no key pressed (G3, webOS 10.3).
+test('an input coming to the front closes a screen saver launched directly', function (done) {
+  var state = tv();
+  screensavers.trigger(function (r) {
+    assert.strictEqual(r.ok, true, r.error);
+    assert.strictEqual(screensavers.launchedShowing(), true);
+    setTimeout(function () {
+      assert.strictEqual(state.closed, 0, 'Home still in front under it: left showing');
+      state.foreground = 'com.webos.app.hdmi2';
+      setTimeout(function () {
+        assert.strictEqual(state.closed, 1, 'closed once HDMI 2 came to the front');
+        assert.strictEqual(screensavers.launchedShowing(), false);
+        assert.strictEqual(state.watches[state.watches.length - 1], false);
+        var fronts = state.fronts;
+        setTimeout(function () {
+          assert.strictEqual(state.fronts, fronts, 'stops looking once it is closed');
+          done();
+        }, 30);
+      }, 30);
+    }, 30);
+  });
+});
 
 test('a dropped request launches, survives a server restart and closes on a key', function (done) {
   var state = tv();
@@ -160,6 +189,36 @@ test('a saver started by tvpower is left to tvpower', function (done) {
   });
 });
 
+// #1364: tvpower ends these screen savers on a key, but not on the pointer
+// moving, nor on a click on webOS 11; LG's own ends itself on the pointer.
+test('the pointer ends a Glasshouse screen saver tvpower started, and not LG\'s own', function (done) {
+  var MARKER = '/usr/palm/applications/com.webos.app.screensaver/.tvweb-screensaver';
+  env.files[MARKER] = 'starfield';
+  var state = tv();
+  screensavers.onPowerChange('Screen Saver');
+  assert.deepEqual(state.pointerWatches, [true], 'the pointer is watched while it shows');
+  screensavers.pointerUsed();
+  assert.strictEqual(state.screenOns, 1, 'moving the pointer ends it');
+  screensavers.pointerUsed();
+  screensavers.keyPressed(272);
+  assert.strictEqual(state.screenOns, 1, 'the stream of movement asks once');
+  screensavers.onPowerChange('Active');
+  assert.deepEqual(state.pointerWatches, [true, false], 'and no longer once it has ended');
+  screensavers.pointerUsed();
+  assert.strictEqual(state.screenOns, 1, 'with none showing, the pointer does nothing');
+
+  env.files[MARKER] = 'stock';
+  state = tv();
+  screensavers.onPowerChange('Screen Saver');
+  assert.deepEqual(state.pointerWatches, [false], "LG's own is not watched: it ends itself");
+  screensavers.pointerUsed();
+  screensavers.keyPressed(272);
+  assert.strictEqual(state.screenOns, 0);
+  screensavers.onPowerChange('Active');
+  delete env.files[MARKER];
+  done();
+});
+
 [false, true].forEach(function (invalidState) {
   [null, { state: 'playing', fullScreen: true }].forEach(function (media) {
     test((invalidState ? 'an immediate refusal' : 'a dropped request') +
@@ -176,6 +235,16 @@ test('a saver started by tvpower is left to tvpower', function (done) {
   });
 });
 
+test('a Home video wallpaper may hand over to its selected screen saver', function (done) {
+  var state = tv({ invalidState: true, homeVideo: true });
+  state.media = { state: 'playing', fullScreen: true };
+  screensavers.trigger(function (r) {
+    assert.strictEqual(r.ok, true, r.error);
+    assert.strictEqual(state.launched, 1);
+    done();
+  });
+});
+
 ['ScreenOff', 'ActiveStandby', 'com.webos.app.hdmi2', 'com.webos.app.livetv'].forEach(function (changed) {
   test('a delayed fallback respects a change to ' + changed, function (done) {
     var state = tv();
@@ -189,6 +258,65 @@ test('a saver started by tvpower is left to tvpower', function (done) {
       done();
     });
   });
+});
+
+// A video screen saver tvpower started, ended by the TV as its video begins.
+var MARKER = screensavers.SCREENSAVER_APP_DIR + '/.tvweb-screensaver';
+var STOCK_TYPE = '/var/lib/tvweb/screensaver-stock-type';
+function videoSaverTv(saver, stockType) {
+  env.files[STOCK_TYPE] = stockType || 'flutter';
+  env.files[MARKER] = saver || 'video';
+  return tv();
+}
+function forgetVideoSaver() { delete env.files[STOCK_TYPE]; delete env.files[MARKER]; }
+
+test('a video screen saver the TV ends at once, with no key, is launched again directly', function (done) {
+  var state = videoSaverTv();
+  screensavers.onPowerChange('Screen Saver');
+  assert.strictEqual(state.watches[state.watches.length - 1], true, 'the keys are watched while it shows');
+  screensavers.onPowerChange('Active');
+  assert.strictEqual(state.launched, 1);
+  assert.strictEqual(screensavers.launchedShowing(), true, 'and a key closes it from then on');
+  screensavers.keyPressed();
+  assert.strictEqual(state.running, false);
+  forgetVideoSaver();
+  done();
+});
+
+test('a video screen saver closed by a key is not launched again', function (done) {
+  var state = videoSaverTv();
+  screensavers.onPowerChange('Screen Saver');
+  screensavers.keyPressed();
+  screensavers.onPowerChange('Active');
+  assert.strictEqual(state.launched, 0);
+  assert.strictEqual(state.watches[state.watches.length - 1], false, 'the keys are no longer watched');
+  forgetVideoSaver();
+  done();
+});
+
+test('a video screen saver that ends after a while, or a saver without video, or on LG\'s QML runner, is left closed', function (done) {
+  var realNow = Date.now, now = realNow();
+  Date.now = function () { return now; };
+  try {
+    var state = videoSaverTv();
+    screensavers.onPowerChange('Screen Saver');
+    now += 7000;
+    screensavers.onPowerChange('Active');
+    assert.strictEqual(state.launched, 0, 'ended after 7 s');
+    state = videoSaverTv('clock');
+    screensavers.onPowerChange('Screen Saver');
+    screensavers.onPowerChange('Active');
+    assert.strictEqual(state.launched, 0, 'the clock plays no video');
+    assert.deepEqual(state.watches, [], 'and its keys are left to tvpower');
+    state = videoSaverTv('video', 'qml');
+    screensavers.onPowerChange('Screen Saver');
+    screensavers.onPowerChange('Active');
+    assert.strictEqual(state.launched, 0, 'webOS 9 and earlier do not end it');
+  } finally {
+    Date.now = realNow;
+    forgetVideoSaver();
+  }
+  done();
 });
 
 var index = 0;

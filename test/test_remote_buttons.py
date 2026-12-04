@@ -50,6 +50,24 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(watches, [[10, 20], [10, 20]])
         close.assert_called_once_with(10)
 
+    def test_nodes_without_a_device_in_sysfs_are_not_opened(self):
+        present = {"/sys/class/input", "/sys/class/input/event0", "/sys/class/input/event2",
+                   "/dev/input/event0", "/dev/input/event2", "/dev/input/event8", "/dev/input/event9"}
+        devs = {}
+        with patch.object(worker.os.path, "exists", side_effect=lambda p: p in present), \
+             patch.object(worker.os, "open", side_effect=[10, 11]) as op:
+            worker.open_devices(devs)
+        self.assertEqual([c.args[0] for c in op.call_args_list], ["/dev/input/event0", "/dev/input/event2"])
+        self.assertEqual(devs, {10: "/dev/input/event0", 11: "/dev/input/event2"})
+
+    def test_every_node_is_tried_where_sysfs_is_missing(self):
+        present = {"/dev/input/event0", "/dev/input/event8"}
+        devs = {}
+        with patch.object(worker.os.path, "exists", side_effect=lambda p: p in present), \
+             patch.object(worker.os, "open", side_effect=[10, 11]) as op:
+            worker.open_devices(devs)
+        self.assertEqual([c.args[0] for c in op.call_args_list], ["/dev/input/event0", "/dev/input/event8"])
+
     def test_disconnected_remote_reopens_after_backoff_and_emits_buttons(self):
         worker.running = True
         watches = []
@@ -78,6 +96,38 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(watches, [[10, 20], [20], [11, 20]])
         self.assertEqual(op.call_count, 2)
         self.assertEqual([c.args[0] for c in close.call_args_list], [10, 11])
+
+    def test_pointer_movement_is_reported_at_most_once_a_second(self):
+        worker.running = True
+        reads = [
+            struct.pack("IIHHi", 0, 0, 2, 0, 8) + struct.pack("IIHHi", 0, 0, 2, 1, 4),
+            struct.pack("IIHHi", 0, 0, 2, 0, 8),
+            struct.pack("IIHHi", 0, 0, 2, 0, 8),
+        ]
+        times = [100, 100, 100.4, 101.2]
+        calls = []
+
+        def select(fds, *_):
+            calls.append(1)
+            if len(calls) > len(reads):
+                worker.running = False
+                return [], [], []
+            return [10], [], []
+
+        def now():
+            return times[min(len(calls), len(times) - 1)]
+
+        with patch.object(worker.os.path, "exists", side_effect=lambda p: p == "/dev/input/event0"), \
+             patch.object(worker.os, "open", return_value=10), \
+             patch.object(worker.os, "close"), \
+             patch.object(worker.os, "read", side_effect=reads), \
+             patch.object(worker.sys.stdin, "fileno", return_value=20), \
+             patch.object(worker.sys, "stdout", new_callable=io.StringIO) as output, \
+             patch.object(worker.select, "select", side_effect=select), \
+             patch.object(worker.time, "time", side_effect=now):
+            worker.main()
+            self.assertEqual(output.getvalue(), "pointer\npointer\n",
+                             "the first movement, then the next more than a second later")
 
 
 if __name__ == "__main__":

@@ -42,14 +42,21 @@ nav:
       - dashboard/index.md
       - Control: dashboard/control.md
       - Metrics: dashboard/metrics.md
-      - Apps: dashboard/apps.md
       - Home: dashboard/home.md
+      - Home widgets: dashboard/widgets.md
+      - Launchers: dashboard/launchers.md
+      - Internet TV: dashboard/internet-tv.md
+      - Inputs: dashboard/inputs.md
+      - Remote: dashboard/remote.md
+      - Apps: dashboard/apps.md
+      - Ambient Light: dashboard/ambient-light.md
       - Privacy: dashboard/privacy.md
       - OLED Care: dashboard/oled-care.md
       - Game: dashboard/game.md
       - Picture: dashboard/picture.md
       - Audio: dashboard/audio.md
       - Screen savers: dashboard/screen-savers.md
+      - Community add-ons: dashboard/community.md
       - System: dashboard/advanced.md
       - Service menu: dashboard/service-menu.md
       - Server: dashboard/server.md
@@ -64,7 +71,7 @@ nav:
           - Overview: HOME-ASSISTANT.md
           - Entities: HOME-ASSISTANT-ENTITIES.md
           - Remote button events: HOME-ASSISTANT-REMOTE-BUTTONS.md
-      - Ambient light (PicCap): piccap.md
+      - Ambient Light (PicCap): piccap.md
       - Hue Sync: huesync.md
   - Advanced & Administration:
       - Security: SECURITY.md
@@ -77,6 +84,8 @@ nav:
   - Development:
       - Contributing: CONTRIBUTING.md
       - Internals: IMPLEMENTATION.md
+      - Remote keys: development/remote-keys.md
+      - Remotes: development/remotes.md
       - TV hardware specifications:
           - development/tv-specs/index.md
           - LG B8 (OLED65B8SLC): development/tv-specs/b8.md
@@ -90,7 +99,9 @@ nav:
       - TV research: development/TV-RESEARCH.md
       - Screen saver design: development/SCREENSAVER-DESIGN.md
       - Writing a screen saver: development/WRITING-SCREENSAVERS.md
+      - Writing a No Signal screen: development/WRITING-NOSIGNAL.md
       - Writing a launcher: development/WRITING-LAUNCHERS.md
+      - Writing a widget: development/WRITING-WIDGETS.md
       - Translating the dashboards: STRINGS.md
 
 # Kept until the Homebrew Channel listing is live (webosbrew/apps-repo#261).

@@ -32,6 +32,7 @@ var PAGE_TITLES_FILE = '/var/lib/tvweb/saved_page_titles.json';
 var BROWSER_ID = 'com.webos.app.browser';
 var TILE_HIDING_FLAG_FILE = '/var/lib/tvweb/tile_hiding_enabled';
 var TILES_HELD_ERROR = msg('srv.apps.tilesHeld', 'Hiding system apps is turned off on this TV for now. On webOS 10 and later it can leave the picture, the sound and HDMI control off until the TV is unplugged. Apps already hidden come back after the TV is next fully restarted.');
+var TILES_NOT_TAKEN_ERROR = msg('srv.apps.tilesNotTaken', 'The TV did not take the change to its apps, so it was undone.');
 
 var APP_BASES = [
   '/media/system/apps/usr/palm/applications',
@@ -43,6 +44,10 @@ var APP_BASES = [
 var PROTECTED_APP_IDS = {
   'com.tvweb.dashboard': true,
   'com.tvweb.home': true,
+  'com.tvweb.homebar': true,
+  'com.tvweb.inputbar': true,
+  'com.tvweb.ask': true,
+  'com.tvweb.habar': true,
   'org.webosbrew.hbchannel': true,
   'com.webos.app.livetv': true,
   'com.palm.app.settings': true,
@@ -65,6 +70,14 @@ var PROTECTED_APP_IDS = {
   // apps still open.
   'com.webos.app.browser': true
 };
+
+// System shells, inputs, overlays, screensavers and Glasshouse's own apps that
+// stay out of the "Apps in memory" list and cannot be closed from here.
+var RUNNING_INTERNAL = /^(com\.webos\.app\.(home|fullhome|livetv|livemenu|hdmi\d*|externalinput(\..+)?|usbc\d*|miracast(-overlay)?|voice|container|inputcommon|screensaver|firstuse|eula|webapphost|notificationcenter|starfish_flutter_systemui|factorywin|quicksettings|quickinputpicker|volume|systemmusic)|container|inputcommon|firstuse|eula|webapphost|airplay|com\.tvweb\.(home|homebar|inputbar|dashboard)|io\.github\.rorygallagher2024\.lg-webos-dashboard)$/;
+var CLOSE_POLLS = 10;
+var CLOSE_WAIT_MS = 200;
+var procRoot = '/proc';
+var closeWaitMs = CLOSE_WAIT_MS;
 
 /*
  * AirPlay has no tile of its own (its appinfo says visible: false); its tile is
@@ -127,6 +140,8 @@ function init(opts) {
   lunaFn = opts.luna;
   configObj = opts.config;
   execFn = opts.exec || execFile;
+  procRoot = opts.procRoot || '/proc';
+  closeWaitMs = (typeof opts.closeWaitMs === 'number') ? opts.closeWaitMs : CLOSE_WAIT_MS;
   if (lunaFn) {
     releaseProtected('airplay', 'AirPlay', function () {});
     releaseBrowser();
@@ -243,63 +258,88 @@ function setTileHidingEnabled(enabled, cb) {
     return;
   }
   enabled = !!enabled;
-  if (enabled && !tileHidingAllowed()) {
-    if (cb) cb({ ok: false, error: TILES_HELD_ERROR });
-    return;
-  }
-  try {
-    mkdirp(path.dirname(TILE_HIDING_FLAG_FILE));
-    fs.writeFileSync(TILE_HIDING_FLAG_FILE, enabled ? '1\n' : '0\n', 'utf8');
-  } catch (e) {}
   if (!enabled) {
+    try {
+      mkdirp(path.dirname(TILE_HIDING_FLAG_FILE));
+      fs.writeFileSync(TILE_HIDING_FLAG_FILE, '0\n', 'utf8');
+    } catch (e) {}
     var hiddenMap = readHiddenAppsList();
     var ids = Object.keys(hiddenMap);
     var i = 0;
     function unmountNext() {
       if (i >= ids.length) {
-        return restartSam(function (restarted) {
-          if (cb) cb({ ok: true, tileHidingEnabled: false, samRestarted: restarted });
+        if (!ids.length) {
+          if (cb) cb({ ok: true, tileHidingEnabled: false, samRestarted: false });
+          return;
+        }
+        return restartSam(function (rescanned) {
+          if (cb) cb({ ok: true, tileHidingEnabled: false, samRestarted: rescanned });
         }, visibleAs(ids, true));
       }
       var appId = ids[i++];
       unmountAllForApp(appId, unmountNext);
     }
     unmountNext();
-  } else {
-    try {
-      mkdirp(path.dirname(TILE_HIDING_FLAG_FILE));
-      fs.writeFileSync(TILE_HIDING_FLAG_FILE, '1\n', 'utf8');
-    } catch (e) {}
-    var hiddenMap = readHiddenAppsList();
-    var ids = Object.keys(hiddenMap);
-    var i = 0;
-    function remountNext() {
-      if (i >= ids.length) {
-        return restartSam(function (restarted) {
-          if (cb) cb({ ok: true, tileHidingEnabled: true, samRestarted: restarted });
-        }, visibleAs(ids.filter(function (id) {
-          return fs.existsSync(path.join(OVERRIDE_DIR, id + '.json'));
-        }), false));
-      }
-      var appId = ids[i++];
-      var ovr = path.join(OVERRIDE_DIR, appId + '.json');
-      if (fs.existsSync(ovr)) {
-        var tgts = findAllAppinfoPaths(appId);
-        var j = 0;
-        function mountTarget() {
-          if (j >= tgts.length) return remountNext();
-          var tgt = tgts[j++];
-          execFn('/bin/mount', ['--bind', ovr, tgt], { timeout: 4000 }, function () {
-            mountTarget();
-          });
-        }
-        mountTarget();
-      } else {
-        remountNext();
-      }
-    }
-    remountNext();
+    return;
   }
+
+  if (!tileHidingAllowed()) {
+    if (cb) cb({ ok: false, error: TILES_HELD_ERROR });
+    return;
+  }
+  var wasEnabled = isTileHidingEnabled();
+  try {
+    mkdirp(path.dirname(TILE_HIDING_FLAG_FILE));
+    fs.writeFileSync(TILE_HIDING_FLAG_FILE, '1\n', 'utf8');
+  } catch (e) {}
+  var hiddenMap = readHiddenAppsList();
+  var ids = Object.keys(hiddenMap);
+  var i = 0;
+  var mountedIds = [];
+  function remountNext() {
+    if (i >= ids.length) {
+      if (!mountedIds.length) {
+        if (cb) cb({ ok: true, tileHidingEnabled: true, samRestarted: false });
+        return;
+      }
+      return restartSam(function (rescanned) {
+        if (!rescanned) {
+          var k = 0;
+          function undoNext() {
+            if (k >= mountedIds.length) {
+              try {
+                if (!wasEnabled) fs.writeFileSync(TILE_HIDING_FLAG_FILE, '0\n', 'utf8');
+              } catch (e) {}
+              if (cb) cb({ ok: false, tileHidingEnabled: wasEnabled, error: TILES_NOT_TAKEN_ERROR });
+              return;
+            }
+            unmountAllForApp(mountedIds[k++], undoNext);
+          }
+          undoNext();
+          return;
+        }
+        if (cb) cb({ ok: true, tileHidingEnabled: true, samRestarted: rescanned });
+      }, visibleAs(mountedIds, false));
+    }
+    var appId = ids[i++];
+    var ovr = path.join(OVERRIDE_DIR, appId + '.json');
+    if (fs.existsSync(ovr)) {
+      var tgts = findAllAppinfoPaths(appId);
+      if (tgts.length > 0) mountedIds.push(appId);
+      var j = 0;
+      function mountTarget() {
+        if (j >= tgts.length) return remountNext();
+        var tgt = tgts[j++];
+        execFn('/bin/mount', ['--bind', ovr, tgt], { timeout: 4000 }, function () {
+          mountTarget();
+        });
+      }
+      mountTarget();
+    } else {
+      remountNext();
+    }
+  }
+  remountNext();
 }
 
 /*
@@ -320,7 +360,7 @@ function handOverToHome(hide, cb) {
     if (i < ids.length) return unmountAllForApp(ids[i++], next);
     console.log('apps: tile hiding handed to Glasshouse Home (' + ids.length + ' hidden there)');
     if (!lunaFn || !ids.length) return cb(true);
-    samrescan.refresh(visibilityCheck(visibleAs(ids, true)), function (reread) {
+    rescanApps(visibleAs(ids, true), function (reread) {
       if (!reread) console.log('apps: sam did not read the apps again; they show on LG\'s Home from the next cold boot');
       cb(true);
     });
@@ -360,7 +400,7 @@ function startFailedDependents(cb) {
             'for u in ' + SAM_UNITS + '; do ' +
             'if systemctl is-failed --quiet "$u"; then ' +
             'echo "$u"; systemctl reset-failed "$u"; systemctl start --no-block "$u"; ' +
-            'fi; done; ' +
+            'fi; done; ' + samrescan.RESUBSCRIBE_HDMI_INPUTS + '; ' +
             'elif command -v initctl >/dev/null 2>&1; then ' +
             'initctl restart eim >/dev/null 2>&1 && echo "eim" || true; ' +
             'fi';
@@ -374,6 +414,11 @@ function startFailedDependents(cb) {
 var SAM_SETTLE_POLL_MS = 500;
 var SAM_SETTLE_POLLS = 24;
 
+/*
+ * sam updates asynchronously after a nudge or block-and-release: wait until
+ * listLaunchPoints settles (same three reads running, or after 12 s) before
+ * answering the caller.
+ */
 function waitForSam(cb) {
   if (!lunaFn) return cb();
   var polls = 0, last = null, same = 0;
@@ -392,10 +437,9 @@ function waitForSam(cb) {
 }
 
 /*
- * Hides and unhides each need sam restarted. Several in quick succession share
- * one: those that ask while a restart is running wait for a single next one,
- * and all are answered when it is done. Hiding six tiles on a C2 otherwise ran
- * six restarts back to back, and the Apps tab reloaded between them.
+ * Several rescan requests in quick succession share one run: callers that ask
+ * while one is running wait for a single next run, and all are answered when it
+ * is done.
  */
 var samRestartRunning = false;
 // Each waiting caller as { cb, expect }; see restartSam.
@@ -465,27 +509,64 @@ function visibilityCheck(expect) {
   };
 }
 
-/*
- * Makes sam read the apps again: a nudge where the TV has one (lib/samrescan,
- * #366), checked against expect, and otherwise a restart. cb(true) once sam
- * has them.
- */
-function restartSam(cb, expect) {
-  // Where tile hiding is not allowed, turning it off still unmounts the overrides
-  // and the tiles come back at the next full restart.
-  if (!tileHidingAllowed()) {
-    console.log('apps: sam not restarted - tile hiding is disabled in configuration (#366)');
-    if (cb) cb(false);
-    return;
+function makeSingleCheck(expect) {
+  return function (id) {
+    var one = {};
+    one[id] = expect[id];
+    return visibilityCheck(one);
+  };
+}
+
+function rescanApps(expect, cb) {
+  if (!lunaFn) return cb(false);
+  var ids = expect ? Object.keys(expect) : [];
+  function finish(reread, how) {
+    if (!reread) {
+      console.log('apps: sam did not read the apps again, and is not restarted (#366)');
+      return cb(false);
+    }
+    console.log('apps: sam read the apps again (' + how + '), without a restart');
+    waitForSam(function () { cb(true); });
   }
-  if (lunaFn) {
-    return samrescan.refresh(expect ? visibilityCheck(expect) : null, function (reread) {
-      if (!reread) return restartSamNow(cb);
-      console.log('apps: sam read the apps again, without a restart');
-      waitForSam(function () { if (cb) cb(true); });
+  if (ids.length > 0 && samrescan.canRereadApp()) {
+    return samrescan.rereadApps(ids, makeSingleCheck(expect), function (reread) {
+      finish(reread, 'block and release');
     });
   }
-  restartSamNow(cb);
+  samrescan.refresh(ids.length > 0 ? visibilityCheck(expect) : null, function (reread) {
+    finish(reread, 'nudge');
+  });
+}
+
+/*
+ * Makes sam read the apps again without restarting it: block-and-release per
+ * app on webOS 10+ (lib/samrescan.rereadApps), or the configd nudge on webOS
+ * 7/9 (samrescan.refresh). Never restarts sam (#366, #1315). cb(true) once
+ * sam has caught up, cb(false) otherwise.
+ */
+/*
+ * How this TV's sam is made to read the apps again: a block and release of
+ * each app (webOS 10 and 11), the configd nudge (webOS 7 and 9), or, where it
+ * has neither (webOS 4 to 6), a restart. A restart is kept for tile hiding
+ * there because it is the only way, and owners using LG's launcher hide tiles
+ * with it; Glasshouse Home and the newer TVs never restart sam (#366, #1315).
+ */
+function rescanMethod(cb) {
+  if (samrescan.canRereadApp()) return cb('reread');
+  samrescan.canNudge(function (has) { cb(has ? 'nudge' : 'restart'); });
+}
+
+function restartSam(cb, expect) {
+  cb = cb || function () {};
+  if (!tileHidingAllowed()) {
+    console.log('apps: sam not rescanned - tile hiding is disabled in configuration (#366)');
+    return cb(false);
+  }
+  if (!lunaFn) return restartSamNow(cb);
+  rescanMethod(function (how) {
+    if (how === 'restart') return restartSamNow(cb);
+    rescanApps(expect, cb);
+  });
 }
 
 function restartSamNow(cb) {
@@ -518,6 +599,10 @@ function restartSamNow(cb) {
 
     function restoreApp(err) {
       if (savedAppId && savedAppId !== 'com.webos.app.home' && savedAppId !== 'com.webos.app.screensaver' && lunaFn) {
+        if (!samrescan.hasHdmiSignal(savedAppId)) {
+          if (cb) cb(!err);
+          return;
+        }
         var attempts = 0;
         function tryRestore() {
           attempts++;
@@ -690,6 +775,7 @@ function getApps(cb) {
       error: 'luna bus not available',
       installed: [],
       systemTiles: [],
+      running: [],
       hiddenCount: Object.keys(hiddenMap).length,
       writable: false
     });
@@ -852,21 +938,166 @@ function getApps(cb) {
       installed.sort(function (x, y) { return String(x.title || '').localeCompare(String(y.title || '')); });
       systemTiles.sort(function (x, y) { return String(x.title || '').localeCompare(String(y.title || '')); });
 
-      // Where sam can be nudged, hidden tiles come back at boot without a sam
+      // Where sam can be nudged or reread per app, hidden tiles come back at boot without a sam
       // restart, so the brief blank screen the restart causes does not happen.
-      samrescan.canNudge(function (nudge) {
-        cb({
-          ok: true,
-          installed: installed,
-          systemTiles: systemTiles,
-          savedPages: savedPages,
-          hiddenCount: Object.keys(hiddenMap).length,
-          tileHidingEnabled: isTileHidingEnabled(),
-          tileHidingNudge: nudge,
-          writable: !!(configObj && configObj.allowControl)
+      collectRunningApps(appMap, function (running) {
+        samrescan.canNudge(function (nudge) {
+          cb({
+            ok: true,
+            installed: installed,
+            systemTiles: systemTiles,
+            running: running,
+            savedPages: savedPages,
+            hiddenCount: Object.keys(hiddenMap).length,
+            tileHidingEnabled: isTileHidingEnabled(),
+            tileHidingNudge: (nudge || samrescan.canRereadApp()) ? true : nudge,
+            writable: !!(configObj && configObj.allowControl)
+          });
         });
       });
     });
+  });
+}
+
+/** Reads a process's resident memory in MB from procfs, rounded up to at least 1 MB. */
+function pidRssMb(pid) {
+  if (!pid) return null;
+  try {
+    var status = fs.readFileSync(path.join(procRoot, String(pid), 'status'), 'utf8');
+    var m = /^VmRSS:\s*(\d+)\s*kB/m.exec(status);
+    if (!m) return null;
+    var kb = parseInt(m[1], 10);
+    return kb > 0 ? Math.max(1, Math.round(kb / 1024)) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function isKillableRunningEntry(entry) {
+  if (!entry || !entry.id || RUNNING_INTERNAL.test(entry.id)) return false;
+  if (entry.defaultWindowType && entry.defaultWindowType !== 'card') return false;
+  return true;
+}
+
+/** Collects user-facing card apps currently running in memory along with RSS MB and foreground flag. */
+function collectRunningApps(appMap, cb) {
+  if (!lunaFn) return cb([]);
+  var runRes = null;
+  var fgRes = null;
+  var pending = 2;
+  function finish() {
+    if (--pending > 0) return;
+    var fgId = (fgRes && fgRes.appId) || '';
+    var list = (runRes && runRes.running) || [];
+    var seen = {};
+    /** @type {any[]} */
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (!isKillableRunningEntry(r) || seen[r.id]) continue;
+      seen[r.id] = true;
+      var pidStr = String(r.webprocessid || r.processid || '').trim();
+      var pid = /^\d+$/.test(pidStr) ? parseInt(pidStr, 10) : null;
+      var title = (appMap && appMap[r.id] && appMap[r.id].title) || r.title || r.id;
+      out.push({
+        id: r.id,
+        title: title,
+        appType: r.appType || '',
+        pid: pid,
+        mb: pid ? pidRssMb(pid) : null,
+        foreground: r.id === fgId,
+        iconUrl: '/api/apps/icon?id=' + encodeURIComponent(r.id)
+      });
+    }
+    out.sort(function (x, y) {
+      if (x.foreground !== y.foreground) return x.foreground ? -1 : 1;
+      var mbDiff = (y.mb || 0) - (x.mb || 0);
+      if (mbDiff !== 0) return mbDiff;
+      return String(x.title || '').localeCompare(String(y.title || ''));
+    });
+    cb(out);
+  }
+  lunaFn('com.webos.applicationManager/running', {}, function (res) { runRes = res; finish(); });
+  lunaFn('com.webos.applicationManager/getForegroundAppInfo', {}, function (res) { fgRes = res; finish(); });
+}
+
+function stopRunningEntry(entry, cb) {
+  var method = entry.appType === 'web'
+    ? 'com.palm.webappmanager/killApp'
+    : 'com.webos.applicationManager/closeByAppId';
+  var payload = entry.appType === 'web' ? { appId: entry.id } : { id: entry.id };
+  lunaFn(method, payload, cb);
+}
+
+function waitUntilClosed(targetIds, pollsLeft, cb) {
+  if (pollsLeft <= 0 || !targetIds.length) return cb();
+  lunaFn('com.webos.applicationManager/running', {}, function (res) {
+    var list = (res && res.running) || [];
+    var alive = {};
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id) alive[list[i].id] = true;
+    }
+    var remaining = false;
+    for (var j = 0; j < targetIds.length; j++) {
+      if (alive[targetIds[j]]) { remaining = true; break; }
+    }
+    if (!remaining || pollsLeft <= 1) return cb();
+    setTimeout(function () {
+      waitUntilClosed(targetIds, pollsLeft - 1, cb);
+    }, closeWaitMs);
+  });
+}
+
+/** Stops one running app ({ id }) or all running apps ({ all: true }) and waits for SAM to drop them. */
+function closeRunningApp(opts, cb) {
+  if (!configObj || !configObj.allowControl) {
+    return cb({ ok: false, error: msg('srv.controlsOff.apps', 'Control is disabled in server configuration') });
+  }
+  if (!lunaFn) {
+    return cb({ ok: false, error: 'luna bus not available' });
+  }
+  opts = opts || {};
+  var closeAll = opts.all === true;
+  var targetId = typeof opts === 'string' ? opts : opts.id;
+  if (!closeAll) {
+    if (!targetId || typeof targetId !== 'string' || !/^[a-zA-Z0-9_.-]+$/.test(targetId)) {
+      return cb({ ok: false, error: 'Invalid app ID format' });
+    }
+    if (RUNNING_INTERNAL.test(targetId)) {
+      return cb({ ok: false, error: 'Cannot close a core system app' });
+    }
+  }
+  lunaFn('com.webos.applicationManager/running', {}, function (runRes) {
+    var list = (runRes && runRes.running) || [];
+    var seen = {};
+    /** @type {any[]} */
+    var targets = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (!isKillableRunningEntry(r) || seen[r.id]) continue;
+      if (!closeAll && r.id !== targetId) continue;
+      seen[r.id] = true;
+      targets.push(r);
+    }
+    if (!targets.length) {
+      return cb({ ok: true, closed: [] });
+    }
+    var pending = targets.length;
+    var closedIds = targets.map(function (t) { return t.id; });
+    var closeErr = null;
+    for (var j = 0; j < targets.length; j++) {
+      stopRunningEntry(targets[j], function (res) {
+        if (!closeAll && res && res.returnValue === false && res.errorText && !closeErr) {
+          closeErr = res.errorText;
+        }
+        if (--pending === 0) {
+          if (closeErr) return cb({ ok: false, error: closeErr });
+          waitUntilClosed(closedIds, CLOSE_POLLS, function () {
+            cb({ ok: true, closed: closedIds });
+          });
+        }
+      });
+    }
   });
 }
 
@@ -907,6 +1138,7 @@ function hideTile(appId, cb) {
       return cb({ ok: false, error: 'Failed to write override appinfo: ' + e.message });
     }
 
+    var wasEnabled = isTileHidingEnabled();
     var i = 0;
     var mountErrors = [];
     var mountNext = function () {
@@ -925,12 +1157,29 @@ function hideTile(appId, cb) {
 
         var expect = {};
         expect[appId] = false;
-        return restartSamShared(function (restarted) {
+        return restartSamShared(function (rescanned) {
+          if (!rescanned) {
+            return unmountAllForApp(appId, function () {
+              unlinkQuiet(ovr);
+              var currentMap = readHiddenAppsList();
+              delete currentMap[appId];
+              writeHiddenAppsList(currentMap);
+              try {
+                if (!wasEnabled) fs.writeFileSync(TILE_HIDING_FLAG_FILE, '0\n', 'utf8');
+              } catch (e) {}
+              cb({
+                ok: false,
+                id: appId,
+                hidden: false,
+                error: TILES_NOT_TAKEN_ERROR
+              });
+            });
+          }
           cb({
             ok: true,
             id: appId,
             hidden: true,
-            samRestarted: restarted
+            samRestarted: rescanned
           });
         }, expect);
       }
@@ -947,7 +1196,7 @@ function hideTile(appId, cb) {
 }
 
 /**
- * Unhides a previously hidden tile by unmounting the override and restarting SAM.
+ * Unhides a previously hidden tile by unmounting the override and asking sam to reread.
  */
 function unhideTile(appId, cb) {
   if (!configObj || !configObj.allowControl) {
@@ -966,12 +1215,12 @@ function unhideTile(appId, cb) {
 
     var expect = {};
     expect[appId] = true;
-    restartSamShared(function (restarted) {
+    restartSamShared(function (rescanned) {
       cb({
         ok: true,
         id: appId,
         hidden: false,
-        samRestarted: restarted
+        samRestarted: rescanned
       });
     }, expect);
   });
@@ -986,14 +1235,18 @@ function unhideAllTiles(cb) {
   }
 
   var hiddenMap = readHiddenAppsList();
-  var ids = Object.keys(hiddenMap);
+  var allIds = Object.keys(hiddenMap);
+  var ids = allIds.slice();
 
   var unmountAllRemaining = function () {
     if (ids.length === 0) {
       writeHiddenAppsList({});
-      return restartSam(function (restarted) {
-        cb({ ok: true, restoredCount: Object.keys(hiddenMap).length, samRestarted: restarted });
-      }, visibleAs(Object.keys(hiddenMap), true));
+      if (!allIds.length) {
+        return cb({ ok: true, restoredCount: 0, samRestarted: false });
+      }
+      return restartSam(function (rescanned) {
+        cb({ ok: true, restoredCount: allIds.length, samRestarted: rescanned });
+      }, visibleAs(allIds, true));
     }
 
     var curId = ids.shift();
@@ -1164,15 +1417,15 @@ function uninstallApp(appId, cb) {
     var start = Date.now();
     var poll = function () {
       lunaFn('com.webos.applicationManager/listApps', {}, function (res) {
-        var apps = (res && res.apps) || [];
-        var stillThere = false;
+        var stillThere = !res || Object.prototype.toString.call(res.apps) !== '[object Array]';
+        var apps = stillThere ? [] : res.apps;
         for (var i = 0; i < apps.length; i++) {
           if (apps[i] && apps[i].id === appId) {
             stillThere = true;
             break;
           }
         }
-        if (!stillThere || (Date.now() - start) >= 3000) {
+        if (!stillThere || (Date.now() - start) >= 15000) {
           // Its screen saver, if it was the one in use, goes with it.
           screensavers.restageScreensaver();
           return refreshLauncher(function () {
@@ -1267,6 +1520,7 @@ module.exports = {
   firstFileInside: firstFileInside,
   isProtected: isProtected,
   getApps: getApps,
+  closeRunningApp: closeRunningApp,
   getIconPath: getIconPath,
   findAllAppinfoPaths: findAllAppinfoPaths,
   findAppinfoPath: findAppinfoPath,

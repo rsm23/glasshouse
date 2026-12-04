@@ -2,6 +2,7 @@
  * test/test-controls.js - Unit tests for TV control dispatching and validation
  */
 
+require('./fake-clock').install();
 var assert = require('assert');
 var controls = require('../server/lib/controls');
 var INPUTS = require('../server/lib/names').INPUTS;
@@ -519,6 +520,46 @@ console.log('Running test-controls.js ...');
   console.log('  ✓ homeAutoLaunch and quickBoot coordinate with Glasshouse Home');
 })();
 
+(function testNightlyRefreshControl() {
+  var written = null;
+  var setEnabledVal = null;
+  var cacheCleared = 0;
+  var mockResettime = {
+    _supported: false,
+    supported: function () { return this._supported; },
+    setEnabled: function (val, cb) { setEnabledVal = val; cb({ ok: true }); }
+  };
+
+  controls.init({
+    config: { allowControl: true },
+    resettime: mockResettime,
+    writeSettings: function (patch, cb) { written = patch; cb(null); },
+    telemetry: { clearCache: function () { cacheCleared++; } }
+  });
+
+  // Unsupported TV
+  controls.doControl('nightlyRefresh', true, function (res) {
+    assert.strictEqual(res.ok, false);
+    assert.strictEqual(res.error.indexOf('not supported') !== -1, true);
+  });
+
+  // Supported TV
+  mockResettime._supported = true;
+  controls.doControl('nightlyRefresh', true, function (res) {
+    assert.strictEqual(res.ok, true);
+    assert.deepEqual(written, { nightlyRefresh: true });
+    assert.strictEqual(setEnabledVal, true);
+    assert.strictEqual(cacheCleared, 1);
+  });
+
+  controls.doControl('nightlyRefresh', false, function (res) {
+    assert.strictEqual(res.ok, true);
+    assert.deepEqual(written, { nightlyRefresh: false });
+    assert.strictEqual(setEnabledVal, false);
+  });
+  console.log('  ✓ nightlyRefresh control enforces support and toggles settings');
+})();
+
 // A notification's type is LG's toast type, and ":icon:" opening its text an icon
 (function testToastIcon() {
   var fs = require('fs');
@@ -621,6 +662,25 @@ console.log('Running test-controls.js ...');
   assert.ok(/^rcu right: queued \d+ ms, luna 31 ms, ok$/.test(debugs[0]), debugs[0]);
   assert.ok(/^rcu home: queued \d+ ms, luna 31 ms, ok$/.test(debugs[1]), debugs[1]);
   console.log('  ✓ remote keys and Home use the urgent luna path and log their timing');
+
+  // With Glasshouse Bar chosen, Home opens the Bar, with a press of its own (#1537).
+  // Its timing is logged as Home's is; node 0.10 has no console.debug.
+  var debugBefore = console.debug;
+  console.debug = function () {};
+  var barOn = true;
+  urgent.length = 0;
+  controls.init({ homeBar: { APP: 'com.tvweb.homebar', enabled: function () { return barOn; } } });
+  controls.doControl('rcu', 'home', function (res) { assert.strictEqual(res.ok, true); });
+  var opened = JSON.parse(urgent[0].split(' ').slice(1).join(' '));
+  assert.strictEqual(opened.id, 'com.tvweb.homebar');
+  assert.strictEqual(opened.params.glasshouse, 'bar');
+  assert.ok(opened.params.press > 0, 'a press id of its own');
+  barOn = false;
+  urgent.length = 0;
+  controls.doControl('rcu', 'home', function () {});
+  assert.deepEqual(urgent, ['com.webos.applicationManager/launch {"id":"com.webos.app.home"}'], 'LG\'s Home with the Bar not chosen');
+  console.debug = debugBefore;
+  console.log('  ✓ with Glasshouse Bar chosen, Home opens the Bar rather than LG\'s Home');
 })();
 
 // With LG's on-screen keyboard up, the D-pad, OK and Back go to the remote's
@@ -766,6 +826,32 @@ console.log('Running test-controls.js ...');
   console.log('  ✓ Play / Pause sends pause or play from the pipe, and in turn with no pipe');
 })();
 
+// 5b. screensaverEntities control validation and delegation
+(function testScreensaverEntities() {
+  var savedArgs = null;
+  var cleared = 0;
+  controls.init({
+    config: { allowControl: true },
+    telemetry: { clearCache: function () { cleared++; } },
+    screensavers: {
+      setSaverEntities: function (id, ents, cb) {
+        savedArgs = { id: id, ents: ents };
+        cb({ ok: true });
+      }
+    }
+  });
+  controls.doControl('screensaverEntities', { saver: 'ambient' }, function (res) {
+    assert.strictEqual(res.ok, false);
+    assert.ok(/requires saver and entities/.test(res.error));
+  });
+  controls.doControl('screensaverEntities', { saver: 'ambient', entities: { climate: 'sensor.temp' } }, function (res) {
+    assert.strictEqual(res.ok, true);
+  });
+  assert.deepEqual(savedArgs, { id: 'ambient', ents: { climate: 'sensor.temp' } });
+  assert.strictEqual(cleared, 1);
+  console.log('  ✓ screensaverEntities validates arguments and delegates to screensavers');
+})();
+
 console.log('ALL test-controls.js assertions passed!\n');
 
 // 6. A powerOff answered with a failure is read back before trying again
@@ -780,7 +866,10 @@ console.log('ALL test-controls.js assertions passed!\n');
   function next(i) {
     if (i === cases.length) {
       done = i;
-      return console.log('  ✓ a powerOff answered with a failure counts as done once the TV is switching off');
+      console.log('  ✓ a powerOff answered with a failure counts as done once the TV is switching off');
+      assert.strictEqual(done, cases.length, 'every powerOff case answered');
+      process.exit(0);
+      return;
     }
     var c = cases[i], calls = [];
     controls.init({
