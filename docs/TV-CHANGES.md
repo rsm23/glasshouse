@@ -209,7 +209,8 @@ Picture details and the top live preview are off. Centre requires Last watched
 off; right requires Picture details and the top preview off. Picture details
 beside a top preview also reserve centre. The dashboard explains these rules
 and disables reserved choices; conflicting saves are refused. Home's remote
-can select, expand and position widgets.
+can select, expand and position widgets. Fixed widget positions take precedence
+over the clock-position setting.
 
 Settings backups retain widget definitions, template snapshots and private
 settings; derived display definitions and computed placement are rebuilt.
