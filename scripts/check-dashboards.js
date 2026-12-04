@@ -2115,6 +2115,7 @@ async function visitHomeWidgets(browser, base, problems) {
     // Three widgets can replace Last watched once the other top plates are off.
     layout.showClock = true; layout.widgets.weather.enabled = true;
     layout.widgets.positions.clock = 'left'; layout.widgets.positions.weather = 'right';
+    layout.clockPosition = 'center';
     layout.widgetPlacement = require('../server/lib/home-widget-format').placement(layout);
     version++;
     await page.clock.fastForward(5000);
