@@ -29,7 +29,7 @@
    it and go when not in use: nothing still stays on the panel. */
 .playing #now{z-index:4}
 .playing #rows,.playing #rail,.playing #wall,.playing #wall-caption,.playing #scrim,
-.playing #when,.playing #source,.playing #plate,.playing #weather,.playing #info,.playing #board,.playing #wxCredit{visibility:hidden}
+.playing #widgets,.playing #when,.playing #source,.playing #plate,.playing #weather,.playing #info,.playing #board,.playing #wxCredit{visibility:hidden}
 #preview.full{position:absolute;left:0;top:0;width:1920px;height:1080px;margin:0;box-shadow:none;
   -webkit-transform-origin:0 0;transform-origin:0 0}
 #preview.full:after,#preview.full #pvInfo{display:none}
