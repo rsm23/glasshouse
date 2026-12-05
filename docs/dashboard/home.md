@@ -172,7 +172,7 @@ The **Recommended** row surfaces content cards provided by installed streaming a
 
 ## Home Assistant row
 
-When the **Home Assistant API** is enabled and at least one entity is configured in the [Home Assistant control bar](../HOME-ASSISTANT.md#home-assistant-control-bar) on the **HA & MQTT** tab, a **Home Assistant** row toggle appears under **Rows and tiles** on the web dashboard and under **Rows** on the TV app (off by default).
+When Glasshouse is connected to Home Assistant and at least one entity is configured in the [Home Assistant control bar](../HOME-ASSISTANT.md#home-assistant-control-bar) on the **Home Assistant** tab, a **Home Assistant** row toggle appears under **Rows and tiles** on the web dashboard and under **Rows** on the TV app (off by default).
 
 * **Shared entity list:** Displays and controls the same entities configured for the control bar (`habar.json`), without maintaining a separate list.
 * **Sensors:** a temperature, humidity, power or other sensor shows its reading, with an icon for what it measures, and is not toggled.
@@ -185,7 +185,7 @@ When the **Home Assistant API** is enabled and at least one entity is configured
 > [!WARNING]
 > **Sends queries to LG's search service:** Enabling **Search** sends typed search queries to LG's cloud search service (`com.webos.service.nlpmanager` / `*.nextlgsdp.com` — the same backend used by LG's built-in Search app) and nowhere else. It is **off by default** so nothing leaves the TV unless explicitly switched on.
 
-When switched on under **Home** on the web dashboard or in the TV app's Home section, **Search** adds a mark in the left margin beside the rows: **Left** from the first tile of any row reaches it, and **Right** goes back. **OK** opens a search panel over the left of Glasshouse Home for films and series, typed on the TV's keyboard. While the keyboard is up the titles are single lines, with the icons of the apps that have them; once it closes each shows its poster, year, running time and apps. Editing the query clears the previous titles immediately. Up and down move between titles, left and right between apps, and OK opens the app at that title. A series opens at its start where the app allows: Prime Video and HBO Max at its first season, Disney+ and BBC iPlayer playing its first episode, Netflix at the series; Apple TV opens its latest episode. Titles only on apps the TV does not have are counted, not listed, and trailers, teasers and sneak peeks are never shown or opened. Back closes the keyboard, then the panel. Coming back from an app opened there within 30 minutes, without the TV having been switched off, finds the panel as it was left. Switched off, the mark goes and nothing typed leaves the TV.
+When switched on under **Home** on the web dashboard or in the TV app's Home section, **Search** adds a mark in the left margin beside the rows: **Left** from the first tile of any row reaches it, and **Right** goes back. **OK** opens a search panel over the left of Glasshouse Home for films and series, typed on the TV's keyboard. While the keyboard is up the titles are single lines, with the icons of the apps that have them; once it closes each shows its poster, year, running time and apps. Editing the query clears the previous titles immediately. Up and down move between titles, left and right between apps, and OK opens the app at that title. A series opens at its start where the app allows: Prime Video and HBO Max at its first season, Disney+ and BBC iPlayer playing its first episode, Netflix at the series; Apple TV opens its latest episode. With an [Internet TV](internet-tv.md#electronic-programme-guide-epg) lineup, its channels and the guide's programmes that match come first, searched on the TV. Titles only on apps the TV does not have are counted, not listed, and trailers, teasers and sneak peeks are never shown or opened. Back closes the keyboard, then the panel. Coming back from an app opened there within 30 minutes, without the TV having been switched off, finds the panel as it was left. Switched off, the mark goes and nothing typed leaves the TV.
 
 LG's search needs the TV online and LG's search server (`gb.nextlgsdp.com` on a TV in the UK) reachable. Where the ad blocker blocks that server, on **Everything** or through an uploaded hosts list, the mark is hidden on Glasshouse Home and the **Search** switch is greyed on both dashboards, with a note saying what blocks it. The switch keeps its setting, and search comes back when the blocker is set to **Ads & telemetry** or off.
 
@@ -326,7 +326,7 @@ rows are labelled **Hidden**.
 
 === "Web dashboard"
 
-    ![Rows and tiles on the Home tab in the browser dashboard: each row with its Shown or Hidden switch, Row up and Row down, and + to open its tiles, with the Home Assistant row's entities edited on HA & MQTT](../screenshots/home-dashboard.png)
+    ![Rows and tiles on the Home tab in the browser dashboard: each row with its Shown or Hidden switch, Row up and Row down, and + to open its tiles, with the Home Assistant row's entities edited on the Home Assistant tab](../screenshots/home-dashboard.png)
 
 === "TV app"
 
@@ -339,7 +339,7 @@ The Home tab's **Home customisation** section holds what applies to whichever Ho
 ![Home customisation on a C2, grouped under Starting up, Layout, Shown on Home, Live preview, Search and Animations](../screenshots/home-customisation.png)
 
 * While Glasshouse Home is on:
-    * **Starting up:** Open Home at power-on, Reopen Home after a wake, Hide LG's Home while the TV starts.
+    * **Starting up:** Open Home at power-on, Unresponsive remote control after a wake, Hide LG's Home while the TV starts.
     * **Layout:** Alternative View, Rows along the bottom, Centre the rows, Clock position, Icon shape.
     * **Shown on Home:** Clock and date, Last watched, App count, App labels, Apps as cards, Card transparency, Pulse on the app in focus, Sound when moving with the buttons, Sound when moving with the pointer, Weather, Remote battery, Picture details, CEC addresses.
     * **Live preview:** Live preview, with Preview sound, Keep the preview on, Preview in the tile and Preview size once it is on.
@@ -411,6 +411,8 @@ Each kind of motion has its own switch:
 
 Opens the Home screen when the TV is switched on, rather than staying on the last input. LG calls this Home Auto Launch (`general.homeAutoLaunch`). While Glasshouse Home is on, the Home it opens is Glasshouse Home (see [Switching it on and off](launchers.md#switching-it-on-and-off)).
 
+On webOS 5 and 6, Glasshouse Home runs beside LG's Home, and after some wakes from Quick Start+ the TV puts LG's Home in front by itself rather than its last input. Glasshouse Home is then opened over it, with LG's Home showing for about two seconds.
+
 While Glasshouse Home is on with this set, a TV switched on with Wake-on-LAN, from Home Assistant say, opens Home as the remote's power button does. LG's software otherwise starts the last input under it, and a console or set-top box on that input can wake with the TV over HDMI-CEC. This applies from the TV's next start.
 
 #### Badges and labels
@@ -441,7 +443,7 @@ The badge appears once data is received, is kept when the TV restarts, and is hi
 
 #### Home Assistant: values at a glance
 
-Up to four lines of your own after the weather, or before the clock in the Alternative View, each an icon, a name and a value: *Bin 1 · collected on Wednesday*, *PostNord · arrives tomorrow*, *Viscaria · 14.58 SEK*. For Home Assistant users. The setting chooses where they come from, and offers only what is set up: **Entities you pick** needs the [Home Assistant API](../HOME-ASSISTANT.md#reading-home-assistant-entities) on the HA & MQTT tab, and **Sent by an automation** needs MQTT. With neither, the setting is not shown.
+Up to four lines of your own after the weather unless [another order](#order-beside-the-clock) is chosen, or before the clock in the Alternative View, each an icon, a name and a value: *Bin 1 · collected on Wednesday*, *PostNord · arrives tomorrow*, *Viscaria · 14.58 SEK*. For Home Assistant users. The setting chooses where they come from, and offers only what is set up: **Entities you pick** needs the [Home Assistant API](../HOME-ASSISTANT.md#reading-home-assistant-entities) on the Home Assistant tab, and **Sent by an automation** needs MQTT. With neither, the setting is not shown.
 
 * **Entities you pick (default):** each line reads a Home Assistant entity, every 30 seconds while Home is on screen. **Add a line** uses the Home Assistant entity picker (search by name, entity ID or unit, filter by entity type such as `Sensors` or `Weather`, and load more results on scroll), up to four, and says what it added, or why it could not. Each line can be moved or removed, and **Customise** gives it, all optional:
   * **Name:** shown in place of the entity's own name.
@@ -450,7 +452,7 @@ Up to four lines of your own after the weather, or before the clock in the Alter
 
   Under each line, **Shows as** gives how it reads beside the clock.
 
-  A date shows as today, tomorrow, a weekday within the week, or a day and month after that, in the page's language. A number shows with its own decimals, two at most, and its unit. Anything else shows as Home Assistant has it. The icon is the entity's own, or one for what it measures.
+  A date shows as today, tomorrow, a weekday within the week, or a day and month after that, in the page's language. A number shows with its own decimals, two at most, and its unit. Anything else shows as Home Assistant has it. The icon is the entity's own, or one for what it measures, drawn as a bin, mail, chart, car, bolt, battery, calendar, thermometer, house, parcel or flag, and a dot for any other.
 
   Some examples, with entity names as the integrations usually make them:
 
@@ -475,6 +477,10 @@ Beside the lines, a board of up to twenty lines that Home Assistant sends, shown
 
   **Shown** puts the board **Beside the lines** (default) or **Running along the bottom**: there its lines open every run of the strip the news uses, with the next headlines after them, so a changed line comes round within a run. The strip shows even with the news off.
 * **Off (default).**
+
+#### Order beside the clock
+
+The weather badge, the values at a glance and the board sit beside the clock from left to right in that order unless another is chosen, on whichever side **Clock position** puts them. **Order beside the clock** lists the three with arrows to move each up or down, and Home takes the new order within a few seconds. An item that is off keeps its place in the list and leaves no gap on screen. Not offered without the Home Assistant API or MQTT set up, or in the Alternative View, which has a layout of its own.
 
 #### News strip
 

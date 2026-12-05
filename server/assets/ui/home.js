@@ -416,6 +416,7 @@ function renderHome() {
   renderHomeWeather(st);
   renderHomeInfo(st);
   renderHomeBoard(st);
+  renderHomeTopOrder(st);
   renderHomeNews(st);
   const countAlt = q('home-show-count-alt');
   if (countAlt) countAlt.hidden = !altView;
@@ -436,14 +437,14 @@ function renderHome() {
       ? t('home.searchBlockedList', 'Unavailable: the ad blocker\u2019s hosts list blocks {host}, which LG\u2019s search needs, so the search mark is hidden on Glasshouse Home. Take {host} out of the list to use it. This switch keeps its setting.', { host: searchBlocked.host })
       : t('home.searchBlockedLevel', 'Unavailable: the ad blocker\u2019s Everything setting blocks {host}, which LG\u2019s search needs, so the search mark is hidden on Glasshouse Home. Set the ad blocker to Ads & telemetry or off to use it. This switch keeps its setting.', { host: searchBlocked.host });
   }
-  // On unless switched off, and for webOS 11 only.
+  // For webOS 11 only.
   const wakeRow = q('home-reopen-wake-row');
   if (wakeRow) wakeRow.hidden = !st.supported.ok || !(parseInt(st.supported.webos, 10) >= 11);
-  const wakeBtn = q('home-reopen-wake');
-  if (wakeBtn) {
-    const on = !st.layout || st.layout.reopenAfterWake !== false;
-    updateToggle(wakeBtn, { cls: on ? 'good' : 'idle', label: on ? t('common.on', 'On') : t('common.off', 'Off') });
-    wakeBtn.disabled = !homeWritable();
+  const wakeSel = q('home-reopen-wake');
+  if (wakeSel) {
+    const choice = st.layout && st.layout.remoteWakeFix;
+    wakeSel.value = choice === 'reopen' || choice === 'focus' ? choice : 'off';
+    wakeSel.disabled = !homeWritable();
   }
   // Fading, as Picture details.
   [['home-fade', 'fade'], ['home-rows-bottom', 'rowsBottom'], ['home-center-rows', 'centerRows']].forEach(([id, field]) => {
@@ -707,10 +708,10 @@ function renderHomeRows() {
           <button type="button" class="pill idle" ${usable && vi > 0 ? '' : 'disabled'} onclick="event.preventDefault(); homeMoveRow(${ri}, -1)">${esc(t('home.rowUp', 'Row up'))}</button>
           <button type="button" class="pill idle" ${usable && vi < visibleRows.length - 1 ? '' : 'disabled'} onclick="event.preventDefault(); homeMoveRow(${ri}, 1)">${esc(t('home.rowDown', 'Row down'))}</button>
         </span>`;
-    // The Home Assistant row shares habar.json; entity management lives on the HA & MQTT tab.
+    // The Home Assistant row shares habar.json; entity management lives on the Home Assistant tab.
     if (kind === 'ha') {
       const haDesc = t('home.haRowDesc', 'Controls {n} entities from the Home Assistant bar.', { n: (homeStatus && homeStatus.haBarCount) || 0 });
-      return `<div class="home-row" data-kind="ha"><div class="home-row-head"><span class="prot-title">${esc(HOME_ROWS.ha())}</span>${rowMove}</div><div class="sub" style="padding:2px 0 6px">${esc(haDesc)} <a href="?tab=mqtt" onclick="event.preventDefault(); showTab('mqtt');">${esc(t('home.haRowEdit', 'Edit on HA & MQTT'))}</a></div></div>`;
+      return `<div class="home-row" data-kind="ha"><div class="home-row-head"><span class="prot-title">${esc(HOME_ROWS.ha())}</span>${rowMove}</div><div class="sub" style="padding:2px 0 6px">${esc(haDesc)} <a href="?tab=mqtt" onclick="event.preventDefault(); showTab('mqtt');">${esc(t('home.haRowEditTab', 'Edit on the Home Assistant tab'))}</a></div></div>`;
     }
     // The apps' cards come and go with their lists, so the row has its switch rather than tiles.
     if (kind === 'rec') {
@@ -1369,7 +1370,7 @@ function renderHomeInfo(st) {
   const sel = q('home-info-sel');
   if (!sel) return;
   // Each source only where it can work: entities with the Home Assistant API
-  // set up on the HA & MQTT tab, sent lines with MQTT. With neither, no row.
+  // set up on the Home Assistant tab, sent lines with MQTT. With neither, no row.
   const can = st.haLines || { api: false, mqtt: false };
   const row = q('home-info-row');
   if (row) row.hidden = !st.supported.ok || !(can.api || can.mqtt);
@@ -1547,6 +1548,52 @@ function renderHomeBoard(st) {
   const place = q('home-board-place');
   place.value = st.layout && st.layout.boardStrip ? 'strip' : 'beside';
   place.disabled = !homeWritable();
+}
+
+/*
+ * The order of the weather, the values at a glance and the board beside the
+ * clock on Glasshouse Home. Not offered in the Alternative View, which lays
+ * them out its own way.
+ */
+const HOME_TOP_ITEMS = ['weather', 'info', 'board'];
+
+function homeTopOrderName(id) {
+  if (id === 'weather') return t('home.weather', 'Weather');
+  if (id === 'info') return t('home.info', 'Home Assistant: values at a glance');
+  return t('home.board', 'Home Assistant: board');
+}
+
+function renderHomeTopOrder(st) {
+  const row = q('home-top-order-row');
+  if (!row) return;
+  const lay = st.layout || {};
+  const can = st.haLines || { api: false, mqtt: false };
+  row.hidden = !st.supported.ok || lay.view === 'alternative' || !(can.api || can.mqtt);
+  if (row.hidden) return;
+  const order = Array.isArray(lay.topOrder) && lay.topOrder.length ? lay.topOrder : HOME_TOP_ITEMS;
+  const locked = !homeWritable();
+  const up = esc(t('ss.entityList.moveUp', 'Move up')), down = esc(t('ss.entityList.moveDown', 'Move down'));
+  q('home-top-order').innerHTML = '<div class="ss-li-scroll">' + order.map((id, i) => `
+    <div class="ss-li-item">
+      <div class="ss-li-top">
+        <span class="ss-li-num num">${i + 1}</span>
+        <div class="ss-li-info"><div class="ss-li-name">${esc(homeTopOrderName(id))}</div></div>
+        <div class="ss-li-acts">
+          <button type="button" title="${up}" aria-label="${up}" ${(locked || i === 0) ? 'disabled' : ''} onclick="homeTopOrderMove(${i}, -1)">&#8593;</button>
+          <button type="button" title="${down}" aria-label="${down}" ${(locked || i === order.length - 1) ? 'disabled' : ''} onclick="homeTopOrderMove(${i}, 1)">&#8595;</button>
+        </div>
+      </div>
+    </div>`).join('') + '</div>';
+}
+
+function homeTopOrderMove(i, d) {
+  if (!homeWritable() || !homeStatus) return;
+  const lay = homeStatus.layout || {};
+  const order = (Array.isArray(lay.topOrder) && lay.topOrder.length ? lay.topOrder : HOME_TOP_ITEMS).slice();
+  const j = i + d;
+  if (j < 0 || j >= order.length) return;
+  [order[i], order[j]] = [order[j], order[i]];
+  homeSaveLayout({ topOrder: order });
 }
 
 /*
@@ -2199,8 +2246,8 @@ async function homeVideoSave() {
   }
 }
 
-function homeReopenWake() {
-  homeSaveLayout({ reopenAfterWake: homeLayout.reopenAfterWake === false });
+function homeReopenWake(value) {
+  homeSaveLayout({ remoteWakeFix: value });
 }
 
 function homeRowsBottom() {

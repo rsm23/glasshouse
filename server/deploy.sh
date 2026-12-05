@@ -70,7 +70,7 @@ assets/qr.js assets/i18n.js assets/video-order.js assets/i18n/es.json assets/i18
 assets/dashboard-app/appinfo.json assets/dashboard-app/index.html \
 assets/dashboard-app/packageinfo.json assets/dashboard-app/install-app.sh \
 assets/dashboard-app/assets/icon80.png assets/dashboard-app/assets/icon130.png assets/dashboard-app/assets/splash.png \
-assets/home.html assets/home-iptv.js assets/widget-kit.js assets/widget-layout.js assets/home-widget-panel.js assets/home-widgets-view.js assets/home-football-view.js assets/home-kit.js assets/home-web.html assets/home-minimal.html assets/home-app/appinfo.json assets/home-app/index.html assets/home-app/packageinfo.json \
+assets/home.html assets/home-iptv.js assets/home-iptv-ui.js assets/home-iptv.css assets/widget-kit.js assets/widget-layout.js assets/home-widget-panel.js assets/home-widgets-view.js assets/home-football-view.js assets/home-kit.js assets/home-web.html assets/home-minimal.html assets/home-app/appinfo.json assets/home-app/index.html assets/home-app/packageinfo.json \
 assets/ui/widget-store.js assets/ui/widget-manager.js assets/widget-store/catalogue.json lib/home-widget-template.js lib/home-widget-store.js \
 assets/devicons.js \
 assets/vendor/mpegts.js assets/vendor/mpegts-LICENSE.txt assets/vendor/mpegts-TiviBro-LICENSE.txt \
@@ -79,7 +79,9 @@ assets/homebar-app/appinfo.json assets/homebar-app/index.html assets/homebar-app
 assets/homebar-app/assets/icon80.png assets/homebar-app/assets/icon130.png \
 assets/inputbar-app/assets/icon80.png assets/inputbar-app/assets/icon130.png \
 assets/ask-app/appinfo.json assets/ask-app/index.html assets/ask-app/packageinfo.json assets/ask.html \
+assets/hacamera-app/appinfo.json assets/hacamera-app/index.html assets/hacamera-app/packageinfo.json assets/hacamera.html \
 assets/habar-app/appinfo.json assets/habar-app/index.html assets/habar-app/packageinfo.json assets/habar.html \
+assets/wakefocus-app/appinfo.json assets/wakefocus-app/index.html assets/wakefocus-app/packageinfo.json \
 assets/habar-app/assets/icon80.png assets/habar-app/assets/icon130.png \
 assets/home-app/assets/icon80.png assets/home-app/assets/icon130.png \
 assets/fonts/Outfit.ttf assets/fonts/Onest.ttf assets/fonts/Manrope.ttf \
@@ -87,6 +89,13 @@ assets/fonts/Outfit-Light.ttf assets/fonts/Outfit-Regular.ttf \
 assets/fonts/Manrope-Regular.ttf assets/fonts/Manrope-SemiBold.ttf \
 assets/fonts/OFL-Outfit.txt assets/fonts/OFL-Onest.txt assets/fonts/OFL-Manrope.txt \
 assets/sounds/click.wav assets/sounds/rollover.wav assets/sounds/LICENSE-Kenney.txt \
+assets/screensaver-previews/ambient.jpg assets/screensaver-previews/art.jpg assets/screensaver-previews/bokeh.jpg \
+assets/screensaver-previews/clock.jpg assets/screensaver-previews/currents.jpg assets/screensaver-previews/filament.jpg \
+assets/screensaver-previews/fireworks.jpg assets/screensaver-previews/ha-display.jpg assets/screensaver-previews/harmonograph.jpg \
+assets/screensaver-previews/incense.jpg assets/screensaver-previews/murmuration.jpg assets/screensaver-previews/neo.jpg \
+assets/screensaver-previews/news.jpg assets/screensaver-previews/random.jpg assets/screensaver-previews/starfield.jpg \
+assets/screensaver-previews/stock.jpg assets/screensaver-previews/tesseract.jpg assets/screensaver-previews/veils.jpg \
+assets/screensaver-previews/video.jpg assets/screensaver-previews/vitals.jpg assets/screensaver-previews/vortex.jpg \
 assets/screensavers/ambient/main.qml assets/screensavers/ambient/saver.json \
 assets/screensavers/art/main.qml assets/screensavers/art/Frame.qml assets/screensavers/art/saver.json \
 assets/screensavers/bokeh/bokeh.png assets/screensavers/bokeh/main.qml \
@@ -110,7 +119,7 @@ assets/screensavers/veils/saver.json assets/screensavers/vitals/main.qml \
 assets/screensavers/vitals/saver.json assets/screensavers/vortex/main.qml \
 assets/screensavers/vortex/saver.json \
 lib/mqtt.js lib/ha.js lib/updater.js lib/updateask.js lib/fetch.js lib/repo.js lib/catalog.js lib/installer.js lib/privacy.js lib/devtools.js lib/oled.js lib/screensavers.js lib/qmlcheck.js lib/haentity.js lib/saverpoweroff.js lib/idlesaver.js lib/nosignal.js lib/typing.js lib/pointer.js lib/telemetry.js lib/home-football.js \
-lib/ask.js lib/news.js lib/ca-roots.pem lib/apps.js lib/samrescan.js lib/children.js lib/audiolevels.js lib/beattrack.js lib/art.js lib/dlna.js lib/levelbar.js lib/luna.js lib/piccap.js lib/huesync.js lib/state.js lib/mqtt-state.js lib/reconnect-status.js lib/notifications.js lib/screentime.js lib/services.js lib/preload.js lib/appdns.js lib/apphosts.js lib/doh.js lib/quickaccess.js lib/remotekeys.js lib/remotedetect.js lib/remotes.js lib/remotes.json assets/remotes/generic.png lib/guidepatch.js lib/homescreen.js lib/homescreen-webos9.js lib/homescreen-webos10.js lib/say.js lib/controls.js lib/routes.js lib/lgsettings.js lib/game.js lib/topics.js lib/timers.js lib/util.js lib/names.js lib/prometheus.js lib/remotebuttons.js lib/remotebuttons.py lib/logs.js lib/syslog.js lib/ntp.js lib/power.js lib/resettime.js lib/history.js lib/sshkeys.js lib/remotebattery.js lib/backup.js lib/backup-parts.js lib/iconserver.js lib/home.js lib/weather.js lib/home-widget-format.js lib/home-weather.js lib/home-widgets.js lib/home-picture.js lib/home-launcher.js lib/home-takeover.js lib/home-wallpapers.js lib/home-recent.js lib/clock.js lib/inputbar.js lib/homebar.js lib/habar.js lib/compat.js lib/home-recent-apps.js lib/home-recommended.js lib/home-search.js lib/audio.js lib/soundbar.js lib/btaudio.js lib/iptv.js lib/iptv-lineup.js lib/iptv-memory.js lib/iptv-worker.js lib/iptv-parse.js lib/iptv-timeshift.js lib/iptv-timeshift-worker.js lib/iptv-splice.js lib/perfhistory.js lib/storagescan.js lib/hdmilink.js lib/sysinfo.js lib/bootwake.js lib/screencolour.js lib/inputbanner.js lib/palmbus.js lib/lutslots.js lib/running.js lib/barpress.js"
+lib/ask.js lib/hacamera.js lib/news.js lib/ca-roots.pem lib/apps.js lib/pushedapps.js lib/samrescan.js lib/children.js lib/audiolevels.js lib/beattrack.js lib/art.js lib/dlna.js lib/levelbar.js lib/luna.js lib/piccap.js lib/huesync.js lib/state.js lib/mqtt-state.js lib/reconnect-status.js lib/notifications.js lib/screentime.js lib/services.js lib/preload.js lib/appdns.js lib/apphosts.js lib/doh.js lib/quickaccess.js lib/remotekeys.js lib/remotedetect.js lib/remotes.js lib/remotes.json assets/remotes/generic.png lib/guidepatch.js lib/homescreen.js lib/homescreen-webos9.js lib/homescreen-webos10.js lib/say.js lib/controls.js lib/routes.js lib/lgsettings.js lib/game.js lib/topics.js lib/timers.js lib/util.js lib/names.js lib/prometheus.js lib/remotebuttons.js lib/remotebuttons.py lib/logs.js lib/syslog.js lib/ntp.js lib/power.js lib/resettime.js lib/history.js lib/sshkeys.js lib/remotebattery.js lib/backup.js lib/backup-parts.js lib/iconserver.js lib/home.js lib/weather.js lib/home-widget-format.js lib/home-weather.js lib/home-widgets.js lib/home-picture.js lib/home-launcher.js lib/home-takeover.js lib/home-wallpapers.js lib/home-recent.js lib/clock.js lib/inputbar.js lib/homebar.js lib/habar.js lib/compat.js lib/home-recent-apps.js lib/home-recommended.js lib/home-search.js lib/audio.js lib/soundbar.js lib/btaudio.js lib/iptv.js lib/iptv-lineup.js lib/iptv-memory.js lib/iptv-worker.js lib/iptv-parse.js lib/iptv-timeshift.js lib/iptv-timeshift-worker.js lib/iptv-splice.js lib/iptv-reminders.js lib/iptv-recordings.js lib/iptv-record-worker.js lib/perfhistory.js lib/storagescan.js lib/hdmilink.js lib/sysinfo.js lib/bootwake.js lib/screencolour.js lib/inputbanner.js lib/palmbus.js lib/lutslots.js lib/running.js lib/barpress.js"
 
 for t in tar base64 fold; do
   command -v "$t" >/dev/null 2>&1 && continue

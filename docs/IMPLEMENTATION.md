@@ -62,6 +62,11 @@ and then kept beside the file. The TV's own pages get them as they are: over
 loopback fewer bytes save nothing, and `gzipSync` holds the server's thread,
 126 to 161 ms for a translation file on a B8 (webOS 4.4.3, node 0.12.2).
 
+Local `.m3u` and `.m3u8` files under `/assets/` are read on each request,
+with `Cache-Control: no-cache` and a content-hashed ETag. A playlist can change
+between releases, including a replacement URL of the same length. It is not
+kept in the static asset cache.
+
 ### What it costs the TV
 
 Measured with `scripts/footprint.sh` on 2026-10-03, over a minute each, with MQTT publishing every 10s and no dashboard open:
@@ -120,6 +125,18 @@ its own, `lib/iptv-worker.js` with its readers in `lib/iptv-parse.js`:
   300. In either mode a job also needs 70 MB free where the snapshots live (`df`). Its output is not known before it runs, so the
   worker counts every byte it writes and stops with `disk` once only 50 MB
   would be left.
+- **Home loads its Internet TV part only where a playlist is set up.** The
+  row's channels, the player, the guide and adding channels are in
+  `assets/home-iptv-ui.js` and `assets/home-iptv.css`, beside the stream
+  player `assets/home-iptv.js`. `home.html` starts on all three once the
+  catalogue says a playlist is set up (`sources.iptv`), or at once where the
+  last load said so (`glasshouse.iptv.on` in local storage), and draws that
+  catalogue when they are in. Until then, and for good if they fail to load
+  in 10 s, `iptv` in `home.html` holds stand-ins that do nothing, so a TV
+  without a playlist never fetches or parses them. `install(h)` is handed what
+  the module uses of the page and returns what the page calls. The three are
+  served `no-cache`, as `home.html` is, so a new Home never meets a day-old
+  module.
 - **A stream that fails** is reconnected with a fresh URL, which opens a live
   channel at the live point. A stall is the picture's `currentTime` not
   moving for 8 s, whatever events the `<video>` sent, or for 3 s with under
@@ -270,14 +287,48 @@ its own, `lib/iptv-worker.js` with its readers in `lib/iptv-parse.js`:
   `config.json`; overdue jobs run 3 to 8 minutes after a start or a wake.
   While Home plays a stream it renews a 2-minute lease, and background jobs
   wait for it, but none more than two hours past due.
+- **Archive (catch-up).** An Xtream channel's `tv_archive_duration` (days,
+  seven at most) is kept as the last column of `index.tsv` and goes to the
+  lineup as `archive`. Such a channel's guide keeps its past programmes for
+  those days: the XMLTV job reads them, a favourite's EPG job asks
+  `get_simple_data_table` (the whole guide, past included) rather than
+  `get_short_epg`, and days a new guide no longer lists stay from the last
+  one. `/api/iptv/catchup` (the TV's own Home only, as the address carries
+  the login) answers
+  `/timeshift/user/pass/minutes/YYYY-MM-DD:HH-MM/stream.m3u8`, the start in
+  the panel's local time: its offset from UTC is worked out from
+  `server_info`'s `time_now` and `timestamp_now` at each playlist refresh,
+  so it can be an hour out for a day after a change to or from summer time.
+  The length is the guide's and five minutes. Home plays it in the TV's own
+  player, which seeks within an HLS archive; elsewhere a seek opens the
+  address again from that minute.
+- **Recordings** (`lib/iptv-recordings.js`, `lib/iptv-record-worker.js`).
+  `recordings.json` lists what is recorded or set to be; one is started 30 s
+  before its programme and runs to 5 minutes past its end, one at a time.
+  The worker, a child of the server, opens the file on the stick and starts
+  curl or wget with it as standard output, so the stream passes through no
+  node process; a dropped download is asked for again into the same file, a
+  part is closed at 3.5 GB (FAT32), and the recording ends with 256 MB left
+  on the stick. The stream is the channel's MPEG-TS one (`streamUrl` asked
+  for `ts`). The server stopping cuts a recording, and what was written
+  stays. `/api/iptv/recording` gives Home's player a part's file with byte
+  ranges, to requests from the TV itself.
+- **Search.** `/api/iptv/find` matches the lineup's channel names in the
+  server and the guide's programmes in the worker's `find` job, on the
+  interactive lane, a playlist at a time: every word of the query in the
+  title or description, folded to lower case without accents
+  (`iptv-parse.js` `fold`). It reads the day files of the lineup's channels
+  from now on, and back as far as a channel's archive. At most 20 on now,
+  25 to come and 15 from the archive; ids and times only, no link.
 - **The lineup** (`lib/iptv-lineup.js`, pure functions over `selection.json`)
   is sections in order: a group section names a provider group and the keys
   taken out of it, and the select job reads the group's channels afresh each
   time, so it follows the provider; a pick section lists channels by key, in
   the owner's order. Channels are numbered through the sections, a section
   starting at its own number where it has one; a channel in two sections is
-  in the first. Favourites (60, Home's row), renames and hidden groups are
-  kept beside them. The selection's generation moves only when which channels
+  in the first. Favourites (60, Home's row), renames, hidden groups and the
+  owner's lists (`lists`: 20 of 300 channels, a channel in any number, shown
+  only while the lineup carries it) are kept beside them. The selection's generation moves only when which channels
   are carried does, so a star, rename or new number reaches Home without the
   select job running. At most 2,000 channels, 1,000 from a group, 100
   sections. An edit can name many channels, groups or sections at once (a

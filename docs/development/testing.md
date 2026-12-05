@@ -274,8 +274,11 @@ and renders 0% and standby/connected states.
 `test-audio.js` exercises the public audio endpoint with captured G3/Marantz
 declarations: receiver formats remain separate from TV capabilities, an eARC
 EDID flag does not promote ARC, stale driver values do not become live audio,
-and corrupt or missing evidence remains unknown. Additional driver-fallback cases
-verify both Realtek (`Connect=HDMI0` with kHz `SamplingRate=48`) and
+and corrupt or missing evidence remains unknown. LG capability aliases and
+DTS:X Profile 1 declarations are checked in advanced and basic receiver lists,
+SAD strings and full EDIDs, including DTS-HD without the DTS:X bit.
+
+Additional driver-fallback cases verify both Realtek (`Connect=HDMI0` with kHz `SamplingRate=48`) and
 `HDMI_PORT*` (Hz `SamplingRate=48000`) incoming HDMI audio. A named read of the sound output
 wins over a stale whole-category read, and a refused one leaves the category's
 values. Synthetic C9 cases cover `dimension.input`, HAWK2's native EDID, invalid
@@ -382,7 +385,7 @@ Remote-key log checks include the first press immediately after assigning a
 key: the reader polls from its saved byte offset, so the press is not lost
 before its first read.
 
-`test-repo.js` checks declared source URLs from the Homebrew Channel and added catalogs, including missing, malformed and unsafe addresses, GitHub downloads mapped to their repository, and other `.ipk` downloads omitted without changing installation URLs. `test-catalog-ui.js` checks source-link escaping, new-tab attributes, placement beside the primary action using the idle pill style, and availability across app states and disabled controls in both lists, including corrected and omitted download links.
+`test-repo.js` checks mixed inline and external manifests, relative URLs on later pages, skipping unreadable or invalid manifests, and reusing the catalog cache for install lookups. It also checks declared source URLs from the Homebrew Channel and added catalogs, including missing, malformed and unsafe addresses, GitHub downloads mapped to their repository, and other `.ipk` downloads omitted without changing installation URLs. `test-catalog-ui.js` checks source-link escaping, new-tab attributes, placement beside the primary action using the idle pill style, and availability across app states and disabled controls in both lists, including corrected and omitted download links.
 
 `test-saver-manifests.js` reads screen saver folders, checks that brightness keeps the Bright and Dim levels at 100% and 65% with a layer between and below, the order and ids, a folder with something wrong listed with the reason, staging, the stats and audio addresses (with tokens kept to built-ins), translated names, migrating retired built-ins like Music highway, and what one added on the TV does past the screen. An installed homebrew app's screen saver is listed from its app, by either file name, with the same checks, an app without one is left out, only its QML is staged, and one whose app has gone counts as LG's.
 
@@ -430,7 +433,7 @@ before its first read.
 
 `test-luna-slow.js` checks that the tuner's channel list, 4.6 MB and 3.6 s on a satellite TV, is given a longer wait and a larger reply limit and is asked for without `-f`, while other calls keep their 2 s wait and `-f`.
 
-`test-weather.js` checks Open-Meteo's weather codes against the badge's conditions by day and night, place searches kept to usable results at four decimals, an unknown language asked in English, and °F asked for only for a place in a country that uses it. `test-home.js` also checks the remote battery badge each Remote battery choice sends, a step remote's High, Medium or Low sent as that step and low at Low, and the setting offered only with a remote paired whose read has not given up as unsupported; `test-remotebattery.js` that a step is kept beside its level and across a restart, a saved file from before steps were kept included. `test-home.js` checks that the internet weather is asked for only with a place chosen and the screen on, not again within 30 minutes, kept across a restart and through a failed request, that Home Assistant's pushes are not shown while it is chosen, and that a Weather switch saved off before the choice stays off.
+`test-weather.js` checks Open-Meteo's weather codes against the badge's conditions by day and night, place searches kept to usable results at four decimals, an unknown language asked in English, and °F asked for only for a place in a country that uses it. `test-home.js` also checks the remote battery badge each Remote battery choice sends, a step remote's High, Medium or Low sent as that step and low at Low, and the setting offered only with a remote paired whose read has not given up as unsupported; `test-remotebattery.js` that a step is kept beside its level and across a restart, a saved file from before steps were kept included. `test-home.js` checks that the internet weather is asked for only with a place chosen and the screen on, not again within 30 minutes, kept across a restart and through a failed request, that Home Assistant's pushes are not shown while it is chosen, and that a Weather switch saved off before the choice stays off. It also checks the order beside the clock: weather, lines and board unless chosen, each kept once, one left out put after those saved, and a chosen order kept.
 
 `test-window-state.js` checks that short gaps in window focus do not publish empty remote attributes, persistent gaps do, standby clears immediately, and reconnects republish the retained state. The server boot test checks that the three SurfaceManager subscriptions start only with MQTT enabled.
 
@@ -451,6 +454,8 @@ The state-push suite checks `keyboard_visible` from the window list: pushed on c
 `test-home-launcher.js` puts a custom launcher in Glasshouse Home's place through the HTTP routes: a single HTML file, a zip of a folder and an ipk's web app each unpacked and served with the kit first in the start page's head, the start page and title taken from `appinfo.json` or the page, links and macOS's extra files left out of a zip, and a web address shown in the frame with its address escaped. A zip reaching outside its folder, a native app, a file of another kind and an upload the TV has no room for are refused, keeping the launcher before them. Only a launcher kept can be chosen, Home's page and the heartbeat follow the choice, Minimal, which comes with Glasshouse, is listed first, served with the kit when chosen and never removed, removing the chosen one gives Glasshouse Home its place again, and the first release's single launcher is kept as the owner's own, still chosen. It also keeps values through `/api/home/store` for the chosen launcher: read back, removed with `null`, a missing key and a store over 256 KB refused, kept past a new upload of the launcher, and deleted with it.
 
 `test-home-picture.js` reads a G3's receiver files with Glasshouse Home on screen: the signal and HDR of the input behind it, the picture mode asked for with both input and dynamic range, an empty input, and HDR from the receiver's packets (PQ, HLG, none, Dolby Vision). Only the mode for the range coming in is asked for, none without a signal, and a channel's SDR mode. It also checks that tracking runs only while Glasshouse Home, picture details and the TV are all on, that it retains an app's first video before any app plate is read, and that standby or switching either off stops it and leaves the recorded video available.
+
+`test-pushedapps.js` checks **Remove LG-pushed apps**: switching it on snapshots existing removable internal stub apps into the baseline without removing them, newly appearing stubs under the apps folder are automatically removed (falling back to `appinfo.json` on disk if `listApps` omits `internalInstallationOnly`) while regular apps, non-removable stubs, system-folder stubs and protected app IDs are untouched, forgotten or manually uninstalled baseline stubs are removed if re-pushed, failed removals stop after three tries per session, `allowControl: false` refuses toggling and skips removal, and state persists across restarts.
 
 The same suite checks the preview's HDMI signal read and a channel's decoded
 format through the public picture read, including SDR, HLG, HDR10, Dolby
@@ -556,7 +561,7 @@ For the Home view, arranging checks cover a late catalogue reply, resetting afte
 
 Scrolling checks, on a row of 30 apps under the pointer, cover hovering a tile leaving its row in place, the pointer resting at the screen's side gliding the row and coming to rest when it moves away, a click held still while the row glides opening the tile under the pointer, the wheel moving the row a tile a notch and a click after it opening the tile now under the pointer, moving down a row leaving the scrolled row where it is, the keys focusing a tile in view, and the rows still gliding after Recent apps closes while its cards glide. Motion checks read the row's place every frame: a flick to the screen's side gathers speed over several frames instead of starting at full speed, the row brakes into its last tile, and moving the pointer away lets it slow to a stop. A guide check moves a channel's programme on through the minute's refresh and finds its tile left in place rather than the rows rebuilt.
 
-A weather check finds the badge hidden until the heartbeat brings a push, then drawn with an SVG icon, the rounded temperature, city and condition, hidden again when a heartbeat brings none, and Open-Meteo's weather credited in the corner, the credit gone with the weather. A Weather setting check on the Home tab, with the place search answered by the check itself, so it never reaches Open-Meteo, shows the search only for From the internet, finds no places for an unknown name, saves a chosen place with the source, and hides the search again when switched off. A remote battery check finds the badge after the date hidden until the heartbeat brings it, then a percentage, a step remote's Medium, and Low and 15% drawn in orange, hidden again when a heartbeat brings none; its setting check shows the Remote battery row where the remote's battery can be read, saves Always from it, and finds it hidden where it cannot. Home colour checks cover custom accents matching the stylesheet's original colours, custom tile highlight fills (in both standard and Alternative views), changes and reset to the fork material arriving through the heartbeat, and malformed colour values being discarded without stopping the server.
+A weather check finds the badge hidden until the heartbeat brings a push, then drawn with an SVG icon, the rounded temperature, city and condition, hidden again when a heartbeat brings none, and Open-Meteo's weather credited in the corner, the credit gone with the weather. A Weather setting check on the Home tab, with the place search answered by the check itself, so it never reaches Open-Meteo, shows the search only for From the internet, finds no places for an unknown name, saves a chosen place with the source, and hides the search again when switched off. `visitHomeTopOrder` has the lines chosen before the weather and finds them drawn left of it, and in the Alternative View the weather with no order of its own set, keeping that view's layout. A remote battery check finds the badge after the date hidden until the heartbeat brings it, then a percentage, a step remote's Medium, and Low and 15% drawn in orange, hidden again when a heartbeat brings none; its setting check shows the Remote battery row where the remote's battery can be read, saves Always from it, and finds it hidden where it cannot. Home colour checks cover custom accents matching the stylesheet's original colours, custom tile highlight fills (in both standard and Alternative views), changes and reset arriving through the heartbeat, and malformed colour values being discarded without stopping the server.
 
 Home visibility checks delay the layout reply behind the source reply: last watched stays hidden until its saved switch is known and updates as soon as a changed layout arrives. They also cover app counts, CEC addresses, older layouts with no switches, the clock keeping its place, and with the clock switched off and the rows along the bottom, the clock hidden and the rows lower, and in Alternative View the clock right of Last watched and no row titles. `test-home.js` covers saving each switch, switching them back on and ignoring non-boolean updates.
 
@@ -762,8 +767,10 @@ quotes inside strings, and a refusal object where the list should be; an
 XMLTV guide with a DTD whose entity must not expand, CDATA, numeric entities,
 offsets and shortened times. Logins are refused by `auth` and `status`
 whatever the HTTP status, short EPG text is decoded only when it is base64 of
-UTF-8 text, a guide id matches loosely only where one guide channel does, and
-two channels whose links differ only in a rotated token keep separate keys.
+UTF-8 text, a guide id matches loosely only where one guide channel does,
+two channels whose links differ only in a rotated token keep separate keys,
+and an archive address names its start in the panel's own time, worked out
+from its clock.
 
 `test-iptv-enigma2.js` does the same against a stand-in for a satellite
 receiver's OpenWebif behind a Basic login: a wrong login stopping at the
@@ -793,8 +800,15 @@ be protected once checked, marked in the lineup and given no play link,
 while one with a plain AES-128 key is not. It also checks a channel's saved
 HLS or MPEG-TS choice across a restart, stream event logging without URLs,
 the relay asking again for a stream that goes quiet in the same response,
-and that pausing live TV is off by default, kept across a restart, and
-never records a preview, an HLS channel or without a USB stick.
+that pausing live TV is off by default, kept across a restart, and
+never records a preview, an HLS channel or without a USB stick, and that a
+channel with an archive keeps a day-old programme in its guide and plays one
+from the panel's archive address, while a channel without one, a programme
+older than the archive and one still to come do not. Home's search finds a
+channel by its name and programmes by title, on now and from the archive,
+accents aside, with no link or login in the answer. A channel locks only with
+the PIN, which is set once and kept as a hash, checked with five wrong tries
+a minute, and cleared only from a dashboard, unlocking every channel.
 It is skipped where there is no curl. `test-iptv-drm.js` checks which HLS keys the TV's player cannot use,
 and the resolving of a master playlist's first variant.
 
@@ -805,7 +819,7 @@ from the next connection, and the seconds that connection sends again are droppe
 Before a PMT, a stream passes as it is. Timestamps compare across the 33-bit wrap,
 and a step back of more than a minute counts as the stream starting again and is reported, so the relay can end the response.
 
-`test-home-iptv.js` checks Home's Internet TV player module (`assets/home-iptv.js`): buffer depth and next-gap calculations, provider prebuffer levels and persisted per-channel cushion/format settings, and wiring of play, native playback, stream events, leases and stop.
+`test-home-iptv.js` checks Home's Internet TV player module (`assets/home-iptv.js`): buffer depth and next-gap calculations, provider prebuffer levels and persisted per-channel cushion/format settings, sound and subtitle tracks switched in turn with the chosen languages taken by the next stream, and wiring of play, native playback, stream events, leases and stop.
 
 `test-iptv-timeshift.js` runs the recording for pausing live TV: the real
 worker records a local provider's MPEG-TS packets through curl into a folder
@@ -832,7 +846,24 @@ needs a Node 8 TV; the test injects its downloader exit signal.
 `test-iptv-guide-login.js` runs a real guide worker against a local provider
 that answers 401 without a login. A guide link with a user name and password
 in it is read, the login going as HTTP Basic, and curl's recorded arguments
-hold neither the password nor the address with the login in it.
+hold neither the password nor the address with the login in it. The fixture
+interleaves channels with programme entries and checks that channels defined
+later are imported and that a later duplicate name invalidates a provisional
+name match.
+
+`test-iptv-reminders.js` checks reminders for Internet TV programmes: set
+once, one already started or malformed refused, kept 0600 over a restart,
+said once a minute before the start, and one whose programme ended unseen
+dropped unsaid.
+
+`test-iptv-recordings.js` checks that every node worker in `server/lib` is in
+`tvwebctl`'s list of children the watchdog leaves alone, and runs recordings with the real worker and curl
+against a local provider and a folder for a stick: a programme on now written
+at once, through a dropped download, one at a time; an ended programme, a
+channel without MPEG-TS and a missing stick refused; a second part at the
+size limit; a recording cut by the server stopping kept; one to come started
+half a minute early and a missed one marked; and removing one deleting its
+files. It is skipped where there is no curl.
 
 `test-iptv-lineup.js` checks the lineup's rules alone: a version 1 selection
 becoming one section of favourites, numbering through sections with a start
@@ -843,7 +874,10 @@ the 2,000 cap, moved keys followed, malformed entries dropped, several
 groups added or sections removed in one edit, stars for many stopping at a
 full row, channels moved out of a group into a new section and added into
 one, sections and single channels taken out in one edit, and a refused
-edit leaving the selection as it was.
+edit leaving the selection as it was. The owner's lists hold a channel in
+several, only from the lineup, through a restart, a moved key and a removed
+playlist, with an empty list going and no number moving. A lock follows its
+channel through a restart and a moved key, and goes with its playlist.
 
 `scripts/fake-iptv.js` is a provider to drive Internet TV by hand or in the
 emulator (it is not deployed). It serves an M3U and an Xtream panel with
@@ -855,6 +889,18 @@ node scripts/fake-iptv.js --port 8090
 node scripts/fake-iptv.js --port 8091 --channels 100000 --guide-channels 16000 --no-video
 node scripts/fake-iptv.js --port 8095 --channels 20000 --groups 120 --no-video
 ```
+
+Every third Xtream channel keeps an archive of two days: its guide (XMLTV and
+`get_simple_data_table`) lists those days, and `/timeshift/...` answers a
+finished HLS playlist of a six-minute recording with a clock, made by ffmpeg
+at start, for a start given in the panel's own time (an hour ahead of UTC)
+within the days kept, and 404 otherwise. `/admin/state` lists the last
+archive requests as `archive`, with the start each was read as.
+
+`/live/u/p/<id>.ts` is the same channel as one MPEG-TS stream, for Home's
+own player and for recordings. The emulator has a folder standing in for a
+USB stick (`iptv.usbRoot` and `iptv.mountsFile` in its config), so pausing
+live TV and recordings can be tried in it.
 
 `--groups` adds that many country groups (*DE | Sport*, *FR | News* and so
 on), as a subscription of hundreds of groups lists them, for the channel
@@ -983,3 +1029,7 @@ The widget and calendar dashboard checks open **Appearance & wallpaper** before 
 `test-remotekeys-colors.js` checks webOS 11 color shortcuts: the four dashboard keys and launch choices, physical presses without delayed Qt duplicates, app and HDMI targets, persistence across initialization, removal and restore, operation without MQTT, no native key-handling changes, and omission where the input reader or native filters are unavailable. Its temporary files and assertions use APIs available on Node 0.10, as do the other remote-key suites.
 
 `test-remotekeys-channels.js` checks the webOS 11 fallback for Channel up and Channel down when `lib/guidepatch` has no build for the TV: both keys offered with app and HDMI choices only (`observedChannel`), physical evdev launch (`402`/`403`) ignoring mismatched codes, refusal of Nothing and logged actions, persistence across initialization, removal and restore, and omission where the input reader or native filters are unavailable.
+
+Internet TV checks keep fixed widget placement while a channel preview grows
+into the player. Widget focus and panels use the loaded Internet TV state,
+including its PIN pad and menus, so each view owns its remote input.

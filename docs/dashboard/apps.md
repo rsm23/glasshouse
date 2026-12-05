@@ -4,6 +4,10 @@ The **Apps** tab, `/?tab=apps`, has two groups: **Apps**, for installing and rem
 
 ## Apps
 
+### Remove LG-pushed apps
+
+Automatically uninstalls new promotional stub apps (`type: "stub"`, `internalInstallationOnly: true`, `removable: true`) that LG pushes into `/media/cryptofs/apps/usr/palm/applications` in the background, while keeping the LG Content Store working. Switching it on records any existing stub apps as a baseline so they are left alone; only newly pushed stubs, or baseline stubs uninstalled later and then re-pushed by LG, are removed. While the Privacy tab's **Everything** ad blocker is on, forced pushes are already blocked at the network level, and this toggle stays available if you later switch back to **Ads & telemetry**.
+
 ### Manage applications
 
 ![Manage applications, listing each installed app with its size and Launch and Uninstall buttons](../screenshots/apps-manage.png)
@@ -25,6 +29,8 @@ After a [settings backup](server.md#glasshouse) is restored, the apps it listed 
 ### Other app catalogs
 
 Catalogs other than the Homebrew Channel's, such as the one a developer keeps for a fork of an app. Pasting a catalog's address and choosing **Add catalog** lists its apps here, each with Install, Update or Uninstall (and Launch, once installed) and the catalog it is from, and they are checked for updates with the rest. A GitHub repository's page can be pasted in place of the address, and the dashboard reads the `repo.json` it keeps, as many such catalogs do. Each catalog shows how many apps it offers, or why it could not be read, and **Remove** takes it off the list; apps installed from it stay on the TV. Their apps show 12 at a time in a card grid, as the Homebrew Channel's do, with a search box once there are more than 12.
+
+A catalog can include an app's manifest directly or link to a separate HTTPS manifest. If an app's manifest cannot be read, that app is skipped and the rest of the catalog still loads.
 
 These apps are listed apart from the Homebrew Channel's, so an app both list, such as YouTube AdFree and a fork of it, shows in each, and Install or Update installs the one in that list. Where the TV has an LG store app under the same id, as YouTube is for YouTube AdFree and its forks, the catalog's app shows as not installed, and installing it asks before replacing the store's. An app from an added catalog is never given root without asking, as for an install from a URL.
 

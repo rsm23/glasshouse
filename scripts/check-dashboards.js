@@ -1105,6 +1105,102 @@ async function visitHomeWeather(browser, base, problems) {
   await page.close();
 }
 
+// The order beside the clock: the lines before the weather once chosen, and
+// the Alternative View's own order kept whatever is chosen.
+async function visitHomeTopOrder(browser, base, problems) {
+  const page = await browser.newPage();
+  page.on('pageerror', e => problems.push('Home top order: ' + e.message));
+  const fail = what => problems.push('Home top order: ' + what);
+  const layout = { rows: ['app'], order: { app: [] }, hidden: { app: [] }, channels: [], hintSeen: true, searchHintSeen: true,
+    topOrder: ['info', 'weather', 'board'] };
+  const weather = { condition: 'sunny', temp: 6, city: 'Conflans' };
+  const info = [{ icon: 'trash-can', label: 'Bin', value: 'Tuesday' }];
+  await page.route('**/api/home/**', route => {
+    const url = new URL(route.request().url());
+    const reply = body => route.fulfill({ json: body });
+    if (url.pathname.endsWith('/catalogue')) return reply({ ok: true, layout, layoutVersion: 1,
+      apps: [{ id: 'app', title: 'App' }], devices: [], channels: [], sources: { channels: 0 }, order: { app: ['app', 'lg-home'] } });
+    if (url.pathname.endsWith('/weather')) return reply(Object.assign({ ok: true }, weather));
+    if (url.pathname.endsWith('/guide')) return reply({ ok: true, guide: {} });
+    return reply({ ok: true, build: 'order', layoutVersion: 1, weather, info });
+  });
+  const lefts = () => page.evaluate(() => ({
+    weather: document.getElementById('weather').getBoundingClientRect().left,
+    info: document.getElementById('info').getBoundingClientRect().left }));
+  try {
+    await page.clock.install();
+    await page.goto(base + '/assets/home.html');
+    await page.waitForSelector('.tile');
+    await page.clock.fastForward(5000);
+    await page.waitForFunction(() => document.getElementById('info').className !== 'none' && document.getElementById('weather').className !== 'none');
+    const chosen = await lefts();
+    if (!(chosen.info < chosen.weather)) fail('the lines were not before the weather as chosen: ' + JSON.stringify(chosen));
+    layout.view = 'alternative';
+    await page.reload();
+    await page.waitForSelector('.tile');
+    await page.clock.fastForward(5000);
+    await page.waitForFunction(() => document.getElementById('weather').className !== 'none');
+    const alt = await page.evaluate(() => ({ inline: document.getElementById('weather').style.order,
+      shown: getComputedStyle(document.getElementById('weather')).order }));
+    if (alt.inline !== '' || alt.shown !== '4') fail('the Alternative View did not keep its own order: ' + JSON.stringify(alt));
+  } catch (e) {
+    fail(e.message);
+  }
+  await page.close();
+}
+
+// The Home tab's Order beside the clock: the saved order listed, a move saved
+// as the whole order, and the row left out in the Alternative View.
+async function visitHomeTopOrderSetting(browser, base, problems) {
+  const page = await browser.newPage();
+  page.on('pageerror', e => problems.push('Home top order setting: ' + e.message));
+  const fail = what => problems.push('Home top order setting: ' + what);
+  const layout = { rows: ['app'], order: { app: [] }, sort: { app: 'custom' }, hidden: { app: [] }, channels: [],
+    hintSeen: true, searchHintSeen: true, topOrder: ['weather', 'info', 'board'], view: 'standard' };
+  let haLines = { api: true, mqtt: false };
+  const saves = [];
+  await page.route('**/api/home**', async route => {
+    const url = new URL(route.request().url());
+    let body;
+    if (url.pathname === '/api/home') body = { ok: true, supported: { ok: true }, installed: true, enabled: true, active: true, writable: true, layout, haLines, history: true };
+    else if (url.pathname.endsWith('/catalogue')) body = { ok: true, apps: [], channels: [], devices: [], layout, order: { app: ['lg-home'] } };
+    else if (url.pathname.endsWith('/layout')) {
+      const patch = route.request().postDataJSON();
+      saves.push(patch);
+      if (patch.topOrder) layout.topOrder = patch.topOrder;
+      body = { ok: true, layout: JSON.parse(JSON.stringify(layout)) };
+    } else body = { ok: true };
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  const names = () => page.locator('#home-top-order .ss-li-name').allTextContents();
+  try {
+    await page.goto(base + '/?tab=home');
+    await page.locator('#home-subnav button[data-home-view="behavior"]').click();
+    await page.waitForFunction(() => { const r = document.getElementById('home-top-order-row'); return r && r.offsetParent && r.querySelector('.ss-li-name'); });
+    const before = await names();
+    if (before[0] !== 'Weather' || before.length !== 3) fail('listed as ' + JSON.stringify(before));
+    const saved = page.waitForResponse(r => new URL(r.url()).pathname === '/api/home/layout');
+    await page.locator('#home-top-order .ss-li-item').nth(1).getByRole('button', { name: 'Move up' }).click();
+    await saved;
+    if (JSON.stringify(saves[saves.length - 1]) !== JSON.stringify({ topOrder: ['info', 'weather', 'board'] })) fail('a move saved ' + JSON.stringify(saves));
+    await page.waitForFunction(() => document.querySelector('#home-top-order .ss-li-name').textContent !== 'Weather');
+    layout.view = 'alternative';
+    await page.reload();
+    await page.locator('#home-subnav button[data-home-view="behavior"]').click();
+    await page.waitForFunction(() => { const s = document.getElementById('home-weather-sel'); return s && s.offsetParent; });
+    if (await page.locator('#home-top-order-row').isVisible()) fail('offered in the Alternative View');
+    layout.view = 'standard';
+    haLines = { api: false, mqtt: false };
+    await page.reload();
+    await page.locator('#home-subnav button[data-home-view="behavior"]').click();
+    await page.waitForFunction(() => { const s = document.getElementById('home-weather-sel'); return s && s.offsetParent; });
+    if (await page.locator('#home-top-order-row').isVisible()) fail('offered without Home Assistant');
+  } catch (e) {
+    fail(e.message);
+  }
+  await page.close();
+}
+
 // The Home tab's Weather setting: the source, and a place found by name for
 // Open-Meteo. The search is answered here, so the check never reaches Open-Meteo.
 // The remote's battery after the date: a percentage, or a step remote's word,
@@ -4902,7 +4998,7 @@ async function visitHomeInternetTv(browser, base, problems) {
     const reply = body => route.fulfill({ json: body });
     if (url.pathname.endsWith('/catalogue')) return reply({ ok: true, layoutVersion: 1,
       layout: { rows: ['iptv', 'app'], order: { app: [], dev: [], ch: [], iptv: [] }, sort: {}, hidden: { app: [], dev: [], ch: [], iptv: [] },
-        channels: [], hintSeen: true, searchHintSeen: true, livePreview: true, previewInTile, picture: true },
+        channels: [], hintSeen: true, searchHintSeen: true, livePreview: true, previewInTile, picture: true, widgetPlacement: { manual: true, positions: { clock: 'left' } } },
       apps: [], devices: [], channels: [], iptv: favourites ? tv : [], iptvStatus: { count: favourites ? 2 : 0, lineup: 2, lineupRevision: 1, label: 'Home IPTV' },
       sources: { channels: 0, iptv: true }, order: { app: ['lg-home'], dev: [], ch: [], iptv: favourites ? ['p1:x1', 'p1:x2'] : [] } });
     if (url.pathname.endsWith('/now')) return reply({ kind: null });
@@ -4965,6 +5061,7 @@ async function visitHomeInternetTv(browser, base, problems) {
     await playing();
     await key(13);
     await page.waitForSelector('#preview.full');
+    if (!await page.locator('#now.widget-positioned').count()) fail('the player cleared fixed widget placement');
     if (!/full/.test(await page.locator('#preview').getAttribute('class'))) fail('OK did not grow the preview to the player');
     if (await page.locator('#widgets').isVisible()) fail('top widgets stayed visible over the full-screen player');
     if (streams.length !== 1) fail('the preview grown to the player opened the stream again');
@@ -5443,21 +5540,21 @@ async function visitKeyboardKeys(browser, base, problems) {
     });
     await page.route('**/api/remotekeys', route => route.fulfill({ json: answer() }));
 
-    // An F-key set: the section is open, holds the twelve keys and counts its own change.
+    // An F-key set: the section is open, holds the twelve keys and is not counted in Remote keys.
     await load();
     if (await page.locator('#tab-btn-keyboard').count()) fail('a Keyboard tab is still offered');
     if (await page.locator('#apps-rk-fkeys .rk-key').count() !== 12) fail('the section does not hold twelve keys');
     if (await page.locator('#apps-rk-fkeys .rk-key[data-key="netflix"]').count()) fail('the section holds a remote key');
     if (!await sectionOpen()) fail('the section is shut while an F-key is set');
-    if (!/1 changed/.test(await text('#apps-rk-fkeys summary'))) fail('the section does not count its changed F-key');
-    if (await text('#apps-rk-summary') !== 'As LG has it') fail('Remote keys counts a keyboard key');
+    if (await text('#apps-rk-fkeys summary') !== 'Keyboard keys (F1 to F12)') fail('the section summary has extra status text');
+    if (await text('#apps-rk-summary') !== 'Default') fail('Remote keys counts a keyboard key');
 
     // A remote key set and no F-key: the section is shut, and each counts its own.
     kbdChanged = false;
     remoteChanged = true;
     await load();
     if (await sectionOpen()) fail('the section is open while no F-key is set');
-    if (!/As LG has it/.test(await text('#apps-rk-fkeys summary'))) fail('the section counts a remote key');
+    if (await text('#apps-rk-fkeys summary') !== 'Keyboard keys (F1 to F12)') fail('the section summary has extra status text');
     if (await text('#apps-rk-summary') !== '1 changed') fail('Remote keys does not count the changed remote key');
 
     // Where the server offers no F-keys there is no section.
@@ -6486,12 +6583,47 @@ async function visitRemoteView(browser, base, problems) {
   }
 }
 
+/*
+ * The Android app's menu button, along the foot of the screen, stays in reach
+ * while the remote's modal covers the page. The menu opened from it closes the
+ * remote, which would otherwise cover the menu, and keeps the focus.
+ */
+async function visitRemoteThenMenu(browser, base, problems) {
+  const fail = what => problems.push('Remote then menu: ' + what);
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 Glasshouse-Android/0.7.0' });
+  const page = await context.newPage();
+  page.on('pageerror', e => fail(e.message));
+  try {
+    await page.addInitScript(() => { window.GlasshouseApp = { navState() {}, remoteState() {} }; });
+    await page.goto(base + '/?tab=metrics');
+    await page.waitForFunction(() => !document.getElementById('tab-metrics').hidden);
+    await page.evaluate(() => openRemote());
+    await page.waitForFunction(() => document.getElementById('remote-modal').classList.contains('shown'));
+    // As the app's button does.
+    await page.evaluate(() => openNav());
+    await page.waitForFunction(() => document.getElementById('remote-modal').hidden, null, { timeout: 3000 })
+      .catch(() => fail('the remote stayed open'));
+    const s = await page.evaluate(() => {
+      const nav = document.getElementById('sidenav'), r = nav.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { open: nav.classList.contains('open'), onTop: !!top && nav.contains(top),
+               focus: nav.contains(document.activeElement), remote: !!(history.state && history.state.remote) };
+    });
+    if (!s.open) fail('the menu did not open');
+    if (!s.onTop) fail('the menu is covered');
+    if (!s.focus) fail('the focus left the menu');
+    if (s.remote) fail('the remote\'s step was left in the history');
+  } finally {
+    await context.close();
+  }
+}
+
 function groups(web, tv) {
   return [
-    { job: 'tabs', tabs: web.map(t => ({ path: '/?tab=' + t, label: 'web ' + t })), visits: [visitHomeAnimations, visitHuesyncSettings, visitInputsAndRemote, visitKeyboardKeys, visitBrightnessKeySettings, visitRemoteFolding, visitAdblockCards, visitSaverEntitySlots, visitRemoteView, visitRemoteMotion] },
+    { job: 'tabs', tabs: web.map(t => ({ path: '/?tab=' + t, label: 'web ' + t })), visits: [visitHomeAnimations, visitHuesyncSettings, visitInputsAndRemote, visitKeyboardKeys, visitBrightnessKeySettings, visitRemoteFolding, visitAdblockCards, visitSaverEntitySlots, visitRemoteView, visitRemoteMotion, visitRemoteThenMenu] },
     { job: 'tabs', tabs: tv.map(t => ({ path: '/assets/dashboard.html?tab=' + t, label: 'TV ' + t })),
       visits: [visitTvDashboard, visitTvAudio, visitTvPictureWrites, visitPictureUnavailable, visitTvNonOled, visitTvHuesync] },
-    { job: 'home', tabs: [], visits: [visitHomePicture, visitHomePreview, visitHomePreviewOptions, visitHomePreviewWebos4, visitHomePreviewSize, visitHomePreviewSizeDetails, visitInputBarBehindHome, visitInputBarSwitchOnOk, visitHomeBarPrewarm, visitHomeBarIconsReady, visitHomeBarTiles, visitHomeBarHaTile, visitHomeBarBesideHome, visitHomeBarScroll, visitHaBar, visitHomeHaRow, visitHomeUpDown, visitHomeFolderKeys, visitHomePointerOff, visitHomeOrder, visitHomeAvailability, visitHomeSearch, visitHomeWeather, visitHomeWeatherSetting, visitHomeRemoteBattery, visitHomeRemoteBatterySetting] },
+    { job: 'home', tabs: [], visits: [visitHomePicture, visitHomePreview, visitHomePreviewOptions, visitHomePreviewWebos4, visitHomePreviewSize, visitHomePreviewSizeDetails, visitInputBarBehindHome, visitInputBarSwitchOnOk, visitHomeBarPrewarm, visitHomeBarIconsReady, visitHomeBarTiles, visitHomeBarHaTile, visitHomeBarBesideHome, visitHomeBarScroll, visitHaBar, visitHomeHaRow, visitHomeUpDown, visitHomeFolderKeys, visitHomePointerOff, visitHomeOrder, visitHomeAvailability, visitHomeSearch, visitHomeWeather, visitHomeTopOrder, visitHomeTopOrderSetting, visitHomeWeatherSetting, visitHomeRemoteBattery, visitHomeRemoteBatterySetting] },
     { job: 'home', tabs: [], visits: [visitHomeArrangement, visitHomeVisibility, visitHomeColours, visitHomeInputsEditor, visitHomeEditor,
       visitHomeRecentsHidden, visitHomeSaverWake, visitHomeUploads, visitHomeShuffle, visitHomeLauncher, visitHomeReadiness, visitAudioOverride, visitHomeRecents, visitHomeGuide,
       visitHomeFadeAndInputs, visitHomeReturnOnce] },

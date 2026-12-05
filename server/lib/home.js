@@ -69,6 +69,18 @@ var WEATHER_SOURCES = ['off', 'ha', 'internet'];
 var INFO_SOURCES = ['off', 'entities', 'ha'];
 // Whether the board beside them shows: off, or a board Home Assistant sends.
 var BOARD_SOURCES = ['off', 'ha'];
+// What follows the clock along the top, in the order the view shows it.
+var TOP_ITEMS = ['weather', 'info', 'board'];
+
+// Each of TOP_ITEMS once: those saved in their order, any missing after them.
+function topOrderOf(raw) {
+  var out = [];
+  (isArray(raw) ? raw : []).forEach(function (id) {
+    if (TOP_ITEMS.indexOf(id) !== -1 && out.indexOf(id) === -1) out.push(id);
+  });
+  TOP_ITEMS.forEach(function (id) { if (out.indexOf(id) === -1) out.push(id); });
+  return out;
+}
 var newsLib = require('./news');
 /** @type {typeof import('./news')} */
 var newsModule = null;
@@ -159,12 +171,31 @@ var WAKE_SETTLE_MS = 4500;
 // Standalone Home opens early; on a CX, LG Home/input still arrived 4.1-4.7 s after Active.
 var STANDALONE_WAKE_MS = 750;
 var STANDALONE_REOPEN_MS = 8000;
+/*
+ * webOS 5 and 6: how long LG's Home, which bootd opens itself at a wake from
+ * Quick Start+, stays in front before Glasshouse Home is opened over it
+ * (lgHomeAtWake). Nothing takes the screen back from it there as the input
+ * does elsewhere, so the wait for the input is not needed.
+ */
+var LG_HOME_WAKE_MS = 1000;
 // How long after opening it Home is opened once more if the input comes back in front.
 var WAKE_REOPEN_MS = 4000;
 // After a wake on webOS 11, how long the view is left before it is opened
 // again, and how long it stays closed: the times the reporter's script used.
 var WAKE11_REOPEN_MS = 4000;
 var WAKE11_CLOSED_MS = 2000;
+// Refocus Home: a blank overlay, opened this long after the
+// screen is on, so the compositor hands it the keyboard and then Home when it
+// closes. The Home Assistant bar, kept loaded, open 2 s and closed with
+// closeByAppId, brought the remote control back on a C5. A web app's first
+// launch there got no window, a second one did: the overlay is loaded as the
+// TV goes to standby, or launched twice where it is not.
+var WAKE_FIXES = ['off', 'reopen', 'focus'];
+var WAKE_FOCUS_APP = 'com.tvweb.wakefocus';
+var WAKE_FOCUS_MS = 250;
+// Loaded, its window showed 46 to 115 ms after the launch.
+var WAKE_FOCUS_HOLD_MS = 250;
+var WAKE_FOCUS_RELAUNCH_MS = 1000;
 // After the compositor restarted (lib/guidepatch), how long before the view is closed and opened again: the compositor is up by then.
 var COMPOSITOR_UP_MS = 8000;
 /*
@@ -397,8 +428,8 @@ var launchedAt = 0;
 var lastSource = null;
 var SKIP_CARD_APPS = {
   'com.webos.app.home': true, 'com.tvweb.home': true, 'com.tvweb.homebar': true,
-  'com.tvweb.inputbar': true, 'com.tvweb.habar': true, 'com.tvweb.ask': true,
-  'com.webos.app.screensaver': true
+  'com.tvweb.inputbar': true, 'com.tvweb.habar': true, 'com.tvweb.ask': true, 'com.tvweb.hacamera': true,
+  'com.tvweb.wakefocus': true, 'com.webos.app.screensaver': true
 };
 var lastCard = '';
 // What ha.js's 'weather' text entity last received over MQTT (setWeather
@@ -452,6 +483,7 @@ var wakeOpen = null;
 // Home opened over the input after a wake, until the input has had its chance to take it back.
 var wakeReopen = null;
 var wakeSettleMs = WAKE_SETTLE_MS;
+var lgHomeWakeMs = LG_HOME_WAKE_MS;
 var guideCache = { at: 0, data: {}, key: '' };
 var listCache = {};
 var changing = false;
@@ -551,8 +583,8 @@ function defaults() {
     showTvLogos: true,
     // The Magic Remote's pointer on the view (#1212).
     showPointer: true,
-    // webOS 11: Home closed and opened again after a wake (reopenAfterWake11).
-    reopenAfterWake: true,
+    // webOS 11's fix for an unresponsive remote control after a wake: off, reopen or focus.
+    remoteWakeFix: 'focus',
     // Where the weather comes from, and the place Open-Meteo is asked about.
     weather: 'ha',
     weatherPlace: null,
@@ -560,6 +592,7 @@ function defaults() {
     info: 'entities',
     infoLines: [],
     board: 'off',
+    topOrder: TOP_ITEMS.slice(),
     // The news strip along the bottom, and the feeds it and the News screen
     // saver read.
     news: false,
@@ -725,6 +758,7 @@ function normalise(raw) {
   d.info = INFO_SOURCES.indexOf(raw.info) !== -1 ? raw.info : 'entities';
   d.infoLines = infoLinesOf(raw.infoLines);
   d.board = BOARD_SOURCES.indexOf(raw.board) !== -1 ? raw.board : 'off';
+  d.topOrder = topOrderOf(raw.topOrder);
   d.news = raw.news === true;
   d.boardStrip = raw.boardStrip === true;
   d.newsFeeds = newsLib.feedsOf(raw.newsFeeds);
@@ -734,7 +768,11 @@ function normalise(raw) {
   d.centerRows = raw.centerRows === true;
   d.clockPosition = CLOCK_POSITIONS.indexOf(raw.clockPosition) !== -1 ? raw.clockPosition : 'auto';
   d.iconShape = ICON_SHAPES.indexOf(raw.iconShape) !== -1 ? raw.iconShape : 'auto';
-  d.reopenAfterWake = raw.reopenAfterWake !== false;
+  // Until it is first saved, the switch before it: reopenAfterWake, true or false.
+  // Neither, as in a home.json saved before that switch, is the default: the reopen ran there.
+  var wakeFix = raw.remoteWakeFix;
+  if (wakeFix === undefined && typeof raw.reopenAfterWake === 'boolean') wakeFix = raw.reopenAfterWake ? 'reopen' : 'off';
+  if (WAKE_FIXES.indexOf(wakeFix) !== -1) d.remoteWakeFix = wakeFix;
   d.view = raw.view === 'alternative' ? 'alternative' : 'standard';
   d.previewAlways = raw.previewAlways === true;
   d.previewInTile = raw.previewInTile === true;
@@ -979,7 +1017,7 @@ function setLayout(body, cb) {
     showCec: typeof body.showCec === 'boolean' ? body.showCec : c.showCec,
     showTvLogos: typeof body.showTvLogos === 'boolean' ? body.showTvLogos : c.showTvLogos,
     showPointer: typeof body.showPointer === 'boolean' ? body.showPointer : c.showPointer,
-    reopenAfterWake: typeof body.reopenAfterWake === 'boolean' ? body.reopenAfterWake : c.reopenAfterWake,
+    remoteWakeFix: WAKE_FIXES.indexOf(body.remoteWakeFix) !== -1 ? body.remoteWakeFix : c.remoteWakeFix,
     // showWeather is the switch an older dashboard still sends.
     weather: body.weather !== undefined ? body.weather
       : typeof body.showWeather === 'boolean' ? (body.showWeather ? 'ha' : 'off') : c.weather,
@@ -987,6 +1025,7 @@ function setLayout(body, cb) {
     info: body.info !== undefined ? body.info : c.info,
     infoLines: body.infoLines !== undefined ? body.infoLines : c.infoLines,
     board: body.board !== undefined ? body.board : c.board,
+    topOrder: body.topOrder !== undefined ? body.topOrder : c.topOrder,
     news: typeof body.news === 'boolean' ? body.news : c.news,
     boardStrip: typeof body.boardStrip === 'boolean' ? body.boardStrip : c.boardStrip,
     newsFeeds: body.newsFeeds !== undefined ? body.newsFeeds : c.newsFeeds,
@@ -1061,6 +1100,7 @@ function setLayout(body, cb) {
   if (config.weather === 'internet') setTimeout(internetWeatherTick, 0);
   if (JSON.stringify(c.infoLines) !== JSON.stringify(config.infoLines)) { entityInfo = null; entityInfoAt = 0; }
   if (!c.haBarInHomeBar && config.haBarInHomeBar && haBarAppFn) haBarAppFn();
+  if (config.remoteWakeFix === 'focus' && c.remoteWakeFix !== 'focus') ensureWakeFocusApp();
   if (c.haBarInHomeBar !== config.haBarInHomeBar && haBarModule && haBarModule.sync) haBarModule.sync();
   // A row back in its own order keeps no record of what was opened.
   ROWS.forEach(function (r) { if (!byLastOpened(config, r)) recent.forget(r); });
@@ -1157,7 +1197,7 @@ function layoutOf(c) {
     haRow: c.haRow === true, haBarInHomeBar: c.haBarInHomeBar === true,
     fade: c.fade, wallDrift: c.wallDrift, wallCrossfade: c.wallCrossfade, smoothScroll: c.smoothScroll, slidePanels: c.slidePanels,
     darkening: c.darkening, hideUnused: c.hideUnused, showMediaServers: c.showMediaServers, deviceNames: devNamesNow(c.deviceNames), appNames: c.appNames, appCards: c.appCards, focusPulse: c.focusPulse, navSound: c.navSound, pointerSound: c.pointerSound, ownSound: ownSoundInfo(), cardFade: c.cardFade, appIcons: c.appIcons, inputBarTransparent: c.inputBarTransparent, inputBarSwitchOnOk: c.inputBarSwitchOnOk, showClock: c.showClock, widgets: widgets.forDisplay(c.widgets), widgetPlacement: widgets.placement(c), rowsBottom: c.rowsBottom, centerRows: c.centerRows, clockPosition: c.clockPosition, iconShape: c.iconShape, view: c.view,
-    showLastOn: c.showLastOn, showAppCount: c.showAppCount, showAppLabels: c.showAppLabels, showCec: c.showCec, showTvLogos: c.showTvLogos, showPointer: c.showPointer, reopenAfterWake: c.reopenAfterWake, weather: c.weather, weatherPlace: c.weatherPlace, info: c.info, infoLines: c.infoLines, board: c.board, boardStrip: c.boardStrip, news: c.news, newsFeeds: c.newsFeeds, newsSpeed: c.newsSpeed, newsStyle: c.newsStyle, previewAlways: c.previewAlways, previewInTile: c.previewInTile, previewSize: c.previewSize, previewSound: c.previewSound, wallAnim: c.wallAnim,
+    showLastOn: c.showLastOn, showAppCount: c.showAppCount, showAppLabels: c.showAppLabels, showCec: c.showCec, showTvLogos: c.showTvLogos, showPointer: c.showPointer, remoteWakeFix: c.remoteWakeFix, weather: c.weather, weatherPlace: c.weatherPlace, info: c.info, infoLines: c.infoLines, board: c.board, topOrder: c.topOrder, boardStrip: c.boardStrip, news: c.news, newsFeeds: c.newsFeeds, newsSpeed: c.newsSpeed, newsStyle: c.newsStyle, previewAlways: c.previewAlways, previewInTile: c.previewInTile, previewSize: c.previewSize, previewSound: c.previewSound, wallAnim: c.wallAnim,
     remoteBattery: c.remoteBattery,
     animTheme: c.animTheme, animSky: c.animSky, animLight: c.animLight, animThemes: ANIM_THEMES,
     wallShuffleMinutes: c.wallShuffleMinutes, shuffleMinutes: SHUFFLE_MINUTES, colours: c.colours,
@@ -2430,6 +2470,12 @@ var haEntityModule = null;
 /** @type {typeof import('./habar') | null} */
 var haBarModule = null;
 var haBarAppFn = null;
+var wakeFocusAppFn = null;
+// Whether a question or camera card (lib/ask, lib/hacamera) is up.
+var cardShowingFn = function () { return false; };
+var wakeFocusMs = WAKE_FOCUS_MS;
+var wakeFocusHoldMs = WAKE_FOCUS_HOLD_MS;
+var wakeFocusRelaunchMs = WAKE_FOCUS_RELAUNCH_MS;
 function haBarAvailable() { return !!(haBarModule && haBarModule.available()); }
 function haBarCount() { return haBarModule ? haBarModule.listConfig().entities.length : 0; }
 function haBarInHomeBar() { return readConfig().haBarInHomeBar === true; }
@@ -3177,6 +3223,7 @@ function enable(cb) {
     syncLgAutoLaunch();
     syncDefaultHome();
     syncWakeHome();
+    if (flutterHome() && c.remoteWakeFix === 'focus') ensureWakeFocusApp();
     if (viewInFront() && powerActive) watchBeat(firstBeatGraceMs);
     console.log('home: Glasshouse Home switched on');
     cb({ ok: true });
@@ -3935,6 +3982,60 @@ function barOpened() {
 
 function isLgHome(id) { return id === LG_HOME || id === LG_FULLHOME; }
 
+/*
+ * On webOS 5 and 6 the TV's Home is still LG's, and with auto launch on bootd
+ * opens it at a wake from Quick Start+ where it does not go back to the last
+ * input (a C1 on 6.5.3; a 50NANO776PA on 6.4.0 went back to HDMI 3, with a
+ * Chromecast, and not to HDMI 1). It comes to the front before the screen is
+ * reported on, so the cover for LG's Home opened on its own (foregroundChanged)
+ * does not see it, and it stayed until Home was pressed (#1592). After a wake
+ * it counts as the input Glasshouse Home is opened over.
+ */
+function lgHomeAtWake(id) { return lgHomeOpensOnClose() && isLgHome(id); }
+
+/*
+ * What a wake opens Glasshouse Home over: the input in front, or LG's Home.
+ * getForegroundAppInfo did not name LG's Home on the 50NANO776PA, and kept
+ * naming the app or input before it, while sam's life events did (lifeFront).
+ */
+function wakeFront() {
+  if (lgHomeAtWake(lifeFront)) return lifeFront;
+  return isInputApp(foreground) ? foreground : '';
+}
+
+function wakeAfter(request, ms) {
+  clearTimeout(wakeTimer);
+  wakeTimer = setTimeout(request.settle, ms);
+}
+
+/*
+ * What comes to the front while a wake waits. LG's Home is covered sooner
+ * than an input (LG_HOME_WAKE_MS). An input after it takes its place, with the
+ * full wait, as bootd or eim may put the input there yet; anything else ends
+ * the wait.
+ */
+function wakeSeen(id) {
+  var request = wakeRequest;
+  if (!request || !id || !request.settle) return;
+  if (lgHomeAtWake(id)) {
+    request.input = id;
+    if (!request.sooner && wakeTimer) {
+      request.sooner = true;
+      wakeAfter(request, lgHomeWakeMs);
+    }
+    return;
+  }
+  if (isInputApp(id) && (!request.input || lgHomeAtWake(request.input))) {
+    request.input = id;
+    if (request.sooner && wakeTimer) {
+      request.sooner = false;
+      wakeAfter(request, wakeSettleMs);
+    }
+    return;
+  }
+  if (request.input !== id) cancelWake();
+}
+
 function foregroundChanged(id) {
   var was = foreground;
   foreground = id;
@@ -3942,10 +4043,7 @@ function foregroundChanged(id) {
   var homeId = isStandalone() ? HOME_APP : LG_HOME;
   if (wakeReopen) reopenAfterWake(was, id);
   if (id && id !== homeId && id !== was) otherOpenedAt = nowMs();
-  if (wakeRequest && id && id !== was) {
-    if (!wakeRequest.input && isInputApp(id)) wakeRequest.input = id;
-    else if (wakeRequest.input !== id) cancelWake();
-  }
+  if (id !== was) wakeSeen(id);
   if (legacyAppPending) tryRemoveLegacyApp();
   if (appRefreshPending && id !== HOME_APP) tryRefreshApp();
   if (id && !SKIP_CARD_APPS[id]) lastCard = id;
@@ -4231,7 +4329,9 @@ function syncWakeHome(cb) {
  * does with auto launch on and Quick Start+ on (a C4, webOS 10.3.1). Where the
  * owner has auto launch on, Glasshouse Home is opened over that input, as
  * bootd would have opened it. Where bootd opens Home itself, Home coming to
- * the front cancels this, and an open that still goes out finds it there.
+ * the front cancels this, and an open that still goes out finds it there. On
+ * webOS 5 and 6 the Home bootd opens is LG's, and Glasshouse Home is opened
+ * over it as over an input (lgHomeAtWake).
  */
 function powerStateChanged(raw) {
   var was = powerState;
@@ -4249,16 +4349,23 @@ function powerStateChanged(raw) {
   cancelWake();
   if (was === null || names.powerState(was).systemOn || !names.powerState(powerState).systemOn) return;
   if (!readConfig().enabled) return;
-  var request = { input: isInputApp(foreground) ? foreground : '' };
+  var request = { input: wakeFront() };
   wakeRequest = request;
   // sam can report no window, or the resident standalone page, while the CX resumes.
   function canOpen() {
     return wakeRequest === request && readConfig().enabled &&
       names.powerState(powerState).systemOn && powerActive && !escaped && isHomeInPlace() &&
-      (isInputApp(foreground) && foreground === request.input || isStandalone() && (!foreground || foreground === HOME_APP));
+      (!!request.input && wakeFront() === request.input || isStandalone() && (!foreground || foreground === HOME_APP));
   }
-  wakeTimer = setTimeout(function () {
+  request.settle = function () {
     wakeTimer = null;
+    // LG's Home covered sooner while the screen is still reported off: the
+    // rest of the wait is given once.
+    if (request.sooner && !request.waited && !powerActive && wakeRequest === request) {
+      request.waited = true;
+      wakeAfter(request, Math.max(wakeSettleMs - lgHomeWakeMs, 0));
+      return;
+    }
     if (!canOpen()) return cancelWake();
     homeAtPowerOn(function (wanted) {
       if (wakeRequest !== request) return;
@@ -4271,7 +4378,7 @@ function powerStateChanged(raw) {
         var homeId = isStandalone() ? HOME_APP : LG_HOME;
         var over = request.input;
         cancelWake();
-        console.log('home: opening Glasshouse Home over ' + foreground + ' after a wake by ' + reason);
+        console.log('home: opening Glasshouse Home over ' + over + ' after a wake by ' + reason);
         // Set after cancelWake, which drops a close still in flight.
         var mine = wakeOpen = { over: over };
         function opened(res) {
@@ -4296,18 +4403,52 @@ function powerStateChanged(raw) {
         luna('com.palm.webappmanager/killApp', { appId: homeId }, openNow);
       });
     });
-  }, wakeSettleMs);
+  };
+  wakeTimer = setTimeout(request.settle, wakeSettleMs);
+  if (lgHomeAtWake(request.input)) wakeSeen(request.input);
 }
 
-/*
- * The reopening is on by default: it was needed on a C5 (firmware 43.21.77),
- * and LG numbers firmware per model year, so no number says another TV does
- * not need it. The dashboard's Reopen Home after a wake switch (home.json
- * reopenAfterWake) skips it, for a TV where the remote answers after a wake
- * without it (a C3 on 44.00.92).
- */
-function wakeReopenWanted() {
-  return readConfig().reopenAfterWake !== false;
+function ensureWakeFocusApp() {
+  if (wakeFocusAppFn) wakeFocusAppFn();
+}
+
+// The blank window tells the server whether it was shown before it closed.
+// The blank window's page tells the server when its launch reaches it; one
+// that never does by the close is logged then.
+var wakeFocusSeen = true;
+function wakeFocusReported() {
+  wakeFocusSeen = true;
+  console.log('home: the blank window after the wake was brought up');
+}
+
+function preloadWakeFocus() {
+  if (!flutterHome() || !readConfig().enabled || readConfig().remoteWakeFix !== 'focus') return;
+  luna('com.webos.applicationManager/launch', { id: WAKE_FOCUS_APP, preload: 'full' }, function (r) {
+    if (!r || !r.returnValue) console.log('home: the TV would not load the blank window before the standby');
+  });
+}
+
+function openWakeFocus() {
+  console.log('home: opening a blank window after the wake so webOS 11 hands the remote control back');
+  wakeFocusSeen = false;
+  luna('com.webos.applicationManager/running', {}, function (r) {
+    var loaded = !!(r && isArray(r.running) && r.running.some(function (a) { return a && a.id === WAKE_FOCUS_APP; }));
+    launch(WAKE_FOCUS_APP, { glasshouse: 'wakefocus' }, function (res) {
+      if (!res.ok) return console.error('home: could not open the blank window after the wake');
+      if (loaded) return closeWakeFocusLater();
+      console.log('home: the blank window was not loaded, so it is launched again');
+      setTimeout(function () {
+        launch(WAKE_FOCUS_APP, { glasshouse: 'wakefocus' }, closeWakeFocusLater);
+      }, wakeFocusRelaunchMs);
+    });
+  });
+}
+
+function closeWakeFocusLater() {
+  setTimeout(function () {
+    if (!wakeFocusSeen) console.log('home: the blank window after the wake never showed, so it may not have taken the remote control');
+    luna('com.webos.applicationManager/closeByAppId', { id: WAKE_FOCUS_APP }, function () {});
+  }, wakeFocusHoldMs);
 }
 
 function describeViewFocus() {
@@ -4318,20 +4459,32 @@ function describeViewFocus() {
 }
 
 /*
- * On a C5 (webOS 11.2.0), after every wake from standby, Glasshouse Home was
- * drawn and in front, and surface-manager gave its window the focus, but the
- * page got no keys or pointer while it went on beating. Closing it and
- * opening it again brought them back (#1122). Done once after a wake, while
- * it is still in front and nothing else has been opened since.
+ * A fix was needed on a C5 (firmware 43.21.77), and LG numbers firmware per
+ * model year, so no number says another TV does not need one. A new TV starts
+ * on focus, as does one whose home.json predates the switch; a TV that had the
+ * switch on keeps reopen. Off skips it (a C3 on 44.00.92 kept the remote control with Home left as it was).
+ * Which fix runs is read when its wait is up (#1122).
  */
-function reopenAfterWake11() {
+function scheduleRemoteWakeFix() {
+  var fix = readConfig().remoteWakeFix;
+  if (!fix || fix === 'off') return;
   if (wake11Timer) clearTimeout(wake11Timer);
   var since = nowMs();
   wake11Timer = setTimeout(function () {
     wake11Timer = null;
     if (!powerActive || escaped || switchBusy || recovering || !readConfig().enabled || !takeover.mounted()) return;
     if (foreground !== LG_HOME || otherOpenedAt > since || viewOpenedAt > since) return;
-    console.log('home: opening Glasshouse Home again after the wake, as webOS 11 leaves it without the remote; ' +
+    if (readConfig().remoteWakeFix !== fix) return;
+    /*
+     * A card already up, as from an automation that switches the TV on and
+     * shows a doorbell's camera, is kept: on a C2 (webOS 9.2) the blank window
+     * closed a question or camera card that was showing, and Home Assistant
+     * heard nothing until its timeout. The card is an overlay too, and hands
+     * the remote control back as it closes.
+     */
+    if (fix === 'focus' && cardShowingFn()) return console.log('home: no blank window after the wake, as a card is showing');
+    if (fix === 'focus') return openWakeFocus();
+    console.log('home: opening Glasshouse Home again after the wake, as webOS 11 leaves it without the remote control; ' +
                 'the view last said ' + describeViewFocus());
     luna('com.webos.applicationManager/closeByAppId', { id: LG_HOME }, function () {
       setTimeout(function () {
@@ -4340,7 +4493,7 @@ function reopenAfterWake11() {
         });
       }, WAKE11_CLOSED_MS);
     });
-  }, WAKE11_REOPEN_MS);
+  }, fix === 'focus' ? wakeFocusMs : WAKE11_REOPEN_MS);
 }
 
 /*
@@ -4387,11 +4540,12 @@ function powerChanged(active) {
     clearTimeout(wake11Timer);
     wake11Timer = null;
   }
-  if (!was && active && flutterHome() && readConfig().enabled && wakeReopenWanted()) reopenAfterWake11();
+  if (!was && active && flutterHome() && readConfig().enabled) scheduleRemoteWakeFix();
   if (!active) cancelWake();
   // Off, the view need not beat. A check its beats set in Active Standby is
   // caught as late when a suspend holds it up (watchBeat).
   if (was && !active) stopBeatWatch();
+  if (was && !active) preloadWakeFocus();
   if (was !== active && readConfig().enabled) syncLgAutoLaunch();
   // The preload manager may have started over with the TV.
   if (!was && active && lgHomeHeld) preloadLgHome(false);
@@ -4493,6 +4647,7 @@ function init(opts) {
   webosVersion = opts.webosVersion || null;
   lgHomeWatchMs = opts.lgHomeWatchMs || LG_HOME_WATCH_MS;
   wakeSettleMs = typeof opts.wakeSettleMs === 'number' ? opts.wakeSettleMs : lgHomeOpensOnClose() ? STANDALONE_WAKE_MS : WAKE_SETTLE_MS;
+  lgHomeWakeMs = typeof opts.lgHomeWakeMs === 'number' ? opts.lgHomeWakeMs : LG_HOME_WAKE_MS;
   revalidateDelayMs = typeof opts.revalidateDelayMs === 'number' ? opts.revalidateDelayMs : REVALIDATE_DELAY_MS;
   Object.keys(revalidating).forEach(function (k) { clearTimeout(revalidating[k]); });
   revalidating = {};
@@ -4533,6 +4688,11 @@ function init(opts) {
   haEntityModule = opts.haEntity || null;
   haBarModule = opts.haBar || null;
   haBarAppFn = typeof opts.ensureHaBarApp === 'function' ? opts.ensureHaBarApp : null;
+  wakeFocusAppFn = typeof opts.ensureWakeFocusApp === 'function' ? opts.ensureWakeFocusApp : null;
+  cardShowingFn = typeof opts.cardShowing === 'function' ? opts.cardShowing : function () { return false; };
+  wakeFocusMs = typeof opts.wakeFocusMs === 'number' ? opts.wakeFocusMs : WAKE_FOCUS_MS;
+  wakeFocusHoldMs = typeof opts.wakeFocusHoldMs === 'number' ? opts.wakeFocusHoldMs : WAKE_FOCUS_HOLD_MS;
+  wakeFocusRelaunchMs = typeof opts.wakeFocusRelaunchMs === 'number' ? opts.wakeFocusRelaunchMs : WAKE_FOCUS_RELAUNCH_MS;
   mqttOnFn = typeof opts.mqttOn === 'function' ? opts.mqttOn : function () { return false; };
   newsModule = opts.news || null;
   homeBoard = null;
@@ -4627,7 +4787,12 @@ function appLifeEvent(r) {
   // An overlay (a volume popup, say) is drawn over the app in front and
   // closes back to it, so it never becomes the app in front.
   if (ev === 'foreground' && r.windowType === '_WEBOS_WINDOW_TYPE_OVERLAY') overlays[id] = true;
-  else if (ev === 'foreground') { lifeFront = id; delete overlays[id]; }
+  else if (ev === 'foreground') {
+    lifeFront = id;
+    delete overlays[id];
+    // LG's Home after a wake is seen only here (wakeFront).
+    if (lgHomeAtWake(id) || isInputApp(id)) wakeSeen(id);
+  }
   if (ev !== 'close' || overlays[id] || id !== (lifeFront || foreground)) return;
   if (id === HOME_APP || isLgHome(id) || id === SAVER_APP) return;
   if (r.reason === 'powerOff' || switchingOff() || powerState === 'Screen Saver') return;
@@ -4865,6 +5030,7 @@ module.exports = {
   disable: function (cb) { change(function (done) { disable(function (r) { homeKeysFn(false); done(r); }); }, cb); },
   uninstall: function (cb) { change(uninstall, cb); },
   beat: beat,
+  wakeFocusReported: wakeFocusReported,
   cardIconNames: cardIconNames,
   cardIconFor: cardIconFor,
   cardIconPath: cardIconPath,
