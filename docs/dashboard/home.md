@@ -63,6 +63,12 @@ fallback, updates and submitting a widget.
 
     The starred channels of your Internet TV lineup, chosen on the dashboard or from the row itself, with logos and what is on now and next. See [Internet TV](#internet-tv).
 
+-   **Sport now**
+
+    ---
+
+    Today's events on the Internet TV channels that are named after the one event they carry, as a sport provider's often are: those on now first, then those still to come. Shown only while there are any. See [Sport now](internet-tv.md#sport-now).
+
 -   **Recommended**
 
     ---
@@ -334,7 +340,18 @@ rows are labelled **Hidden**.
 
 ## Home customisation
 
-The Home tab's **Home customisation** section holds what applies to whichever Home is the TV's, grouped under headings. While Glasshouse Home is active, a bar underneath switches between **Rows & tiles**, **Appearance & wallpaper**, **Behavior & startup** and **Internet TV**:
+The Home tab's **Home customisation** section holds what applies to whichever Home is the TV's, grouped under headings. While Glasshouse Home is active, **Starting layouts** at the top offers four one-click presets, and a bar underneath switches between **Rows & tiles**, **Appearance & wallpaper**, **Behavior & startup** and **Internet TV**:
+
+### Starting layouts
+
+Four presets apply layout and appearance bundles in one click without changing your apps, inputs, channels, wallpapers or startup settings:
+
+* **Classic:** Left clock, all rows, app labels on, and full darkening.
+* **Bottom Dock:** Centred clock and squircle app icons docked along the bottom with lighter darkening (`45%`) and no input or channel rows.
+* **App Cards:** Wide app cards with `40%` card transparency and focus pulse glow, leaving the channel and recommended rows off.
+* **Full Dashboard:** Live preview, picture details and every row switched on (including the Home Assistant row where entities are set up).
+
+Every setting remains editable afterwards, and **Undo** puts the previous visual settings back.
 
 ![Home customisation on a C2, grouped under Starting up, Layout, Shown on Home, Live preview, Search and Animations](../screenshots/home-customisation.png)
 
@@ -410,6 +427,10 @@ Each kind of motion has its own switch:
 #### Open Home at power-on
 
 Opens the Home screen when the TV is switched on, rather than staying on the last input. LG calls this Home Auto Launch (`general.homeAutoLaunch`). While Glasshouse Home is on, the Home it opens is Glasshouse Home (see [Switching it on and off](launchers.md#switching-it-on-and-off)).
+
+With Quick Start+ off, every power-on is a full start, and LG's Home would come up first and stay for about 25 seconds before Glasshouse Home could take its place. So while Glasshouse Home is on, Glasshouse switches LG's own setting off and keeps your choice itself: the TV starts on its last input, and Glasshouse Home opens over it once it is ready, 25 to 40 seconds after power-on. LG's Home settings then show Home Auto Launch as **Recent Input**, and a change made there is taken as your choice and set back at the next start. Use this switch to change it. Your setting is put back in LG's menu when Glasshouse Home is switched off.
+
+For Glasshouse Home as soon as the TV is switched on, turn on Quick Start+ in LG's settings. Most power-ons are then a wake from standby, with Glasshouse Home already loaded, and it opens straight away. Some TVs still make a full start now and then, such as a C4, which powers off fully 4 hours after its last start.
 
 On webOS 5 and 6, Glasshouse Home runs beside LG's Home, and after some wakes from Quick Start+ the TV puts LG's Home in front by itself rather than its last input. Glasshouse Home is then opened over it, with LG's Home showing for about two seconds.
 

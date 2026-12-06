@@ -170,6 +170,7 @@ var assetPathFn = null;
 var assetDirsList = [];
 var lunaFn = null;
 var getMqttStatusFn = null;
+var mqttTryFn = null;
 var piccapStatusFn = function (cb) { cb(null); };
 var huesyncStatusFn = function (cb) { cb(null); };
 // Whether LG's on-screen keyboard is up: true, false, or null where the TV does not say.
@@ -943,6 +944,8 @@ function loadUI() {
 function updateSummary() {
   var s = updaterModule.updateSummary();
   s.tvUpdatesBlocked = privacyModule.tvUpdatesBlocked();
+  // LG's own switch for store apps updating by themselves; null where the TV has none.
+  s.appAutoUpdate = controlsModule && controlsModule.appAutoUpdate ? controlsModule.appAutoUpdate() : null;
   s.devtools = devtools.status();
   s.allowNetworkDebugger = !!(config && config.allowNetworkDebugger);
   s.allowTileHiding = !!(appsModule && appsModule.tileHidingAllowed && appsModule.tileHidingAllowed());
@@ -1794,6 +1797,8 @@ function handleIptvRoute(req, res, u, pathname) {
     if (pathname === '/api/iptv/lineup') return reply(iptvModule.lineup());
     // Home's search: channels and programmes from the guide, never a link.
     if (pathname === '/api/iptv/find') return iptvModule.find(String(qs.q || ''), reply);
+    // Home's Sport row: the events the lineup's event channels are named after.
+    if (pathname === '/api/iptv/events') return reply(iptvModule.events());
     if (pathname === '/api/iptv/reminders') return reply({ ok: true, reminders: iptvModule.reminders() });
     if (pathname === '/api/iptv/recordings') return reply(iptvModule.recordings());
     if (pathname === '/api/iptv/recording') {
@@ -1871,6 +1876,7 @@ function handleIptvRoute(req, res, u, pathname) {
       if (pathname === '/api/iptv/event') return reply(iptvModule.streamEvent(body));
       if (pathname === '/api/iptv/output') return reply(iptvModule.setOutput(body));
       if (pathname === '/api/iptv/timeshift') return reply(iptvModule.setTimeshift(body));
+      if (pathname === '/api/iptv/events') return reply(iptvModule.setEvents(body));
       if (pathname === '/api/iptv/check') return iptvModule.checkStream(String(body && body.pl || ''), String(body && body.key || ''), reply);
       send(res, 404, JSON.stringify({ ok: false, error: 'not found' }));
     }, pathname === '/api/iptv/lineup' ? 524288 : 8192);
@@ -2442,6 +2448,21 @@ function handleRequest(req, res) {
         if (customLbl) r.label = customLbl;
       }
       send(res, r.ok ? 200 : 502, JSON.stringify(r));
+    });
+  }
+
+  // The Home Assistant tab's Try it buttons: a notification or a question sent
+  // through the broker to this TV's own command topic, as Home Assistant would.
+  if (pathname === '/api/mqtt/try' && req.method === 'POST') {
+    if (!authed(u.query, req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorized' }));
+    if (!config.allowControl) {
+      return send(res, 403, JSON.stringify({ ok: false, error: msg('srv.controlsOff', 'controls disabled in config') }));
+    }
+    return readJsonBody(req, res, function (body) {
+      var kind = body && body.kind;
+      if (kind !== 'notify' && kind !== 'ask') return send(res, 400, JSON.stringify({ ok: false, error: 'unknown kind' }));
+      if (!mqttTryFn) return send(res, 503, JSON.stringify({ ok: false, error: msg('srv.mqtt.tryOffline', 'Not connected to the broker.') }));
+      mqttTryFn(kind, function (r) { send(res, r.ok ? 200 : 409, JSON.stringify(r)); });
     });
   }
 
@@ -3316,6 +3337,11 @@ function handleRequest(req, res) {
           send(res, r && r.ok ? 200 : 400, JSON.stringify(r));
         });
       }
+      if (body && body.speakerVolumeBar !== undefined) {
+        return remoteKeysModule.setSpeakerVolumeBar(body.speakerVolumeBar, function (r) {
+          send(res, r && r.ok ? 200 : 400, JSON.stringify(r));
+        });
+      }
       if (body && body.remotes !== undefined) {
         return remoteKeysModule.setRemoteSelection(body.remotes && body.remotes.mode, function (r) {
           send(res, r && r.ok ? 200 : 400, JSON.stringify(r));
@@ -3598,6 +3624,7 @@ function init(opts) {
   if (opts.stateDir) uiCacheDir = opts.stateDir;
   if (opts.luna) lunaFn = opts.luna;
   if (opts.getMqttStatus) getMqttStatusFn = opts.getMqttStatus;
+  if (opts.mqttTry) mqttTryFn = opts.mqttTry;
   if (opts.appsChanged) appsChangedFn = opts.appsChanged;
   if (opts.version) versionStr = displayVersionStr = opts.version;
   if (opts.displayVersion) displayVersionStr = opts.displayVersion;

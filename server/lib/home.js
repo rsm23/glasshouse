@@ -57,7 +57,7 @@ var SETTINGS = 'com.webos.service.settings/';
 // iptv, Internet TV (lib/iptv), holds the channels added from the owner's
 // playlists, in the order of its selection.json rather than home.json's.
 // ha, the optional Home Assistant row, reads lib/habar's entity list.
-var ROWS = ['app', 'rec', 'dev', 'ch', 'iptv', 'ha'];
+var ROWS = ['app', 'rec', 'dev', 'ch', 'sport', 'iptv', 'ha'];
 // How a row is ordered: as arranged ('custom'), the tile opened last first
 // ('recent'), or, the Channels row only, those watched last first and the rest shuffled ('shuffle').
 var SORTS = ['custom', 'recent', 'shuffle'];
@@ -198,6 +198,8 @@ var WAKE_FOCUS_HOLD_MS = 250;
 var WAKE_FOCUS_RELAUNCH_MS = 1000;
 // After the compositor restarted (lib/guidepatch), how long before the view is closed and opened again: the compositor is up by then.
 var COMPOSITOR_UP_MS = 8000;
+var compositorTimer = null;
+var compositorReopenTimer = null;
 /*
  * Where giving LG's Home its place back restarts sam (webOS 5 and 6), the TV's
  * last-input handler puts the input or app back over LG's Home about 3 s later
@@ -235,6 +237,96 @@ var HIGHLIGHT_PRESETS = [
   { id: 'plum', colour: '#221930' }
 ];
 var COLOUR_RE = /^#[0-9a-f]{6}$/;
+/*
+ * Visual starting points offered at the top of the Home tab. A preset writes
+ * only layout and appearance settings, leaving apps, inputs, channels,
+ * wallpapers and startup workarounds untouched.
+ */
+var PRESET_KEYS = [
+  'view', 'rowsBottom', 'centerRows', 'clockPosition', 'iconShape',
+  'showClock', 'showLastOn', 'showAppCount', 'showAppLabels',
+  'appCards', 'cardFade', 'focusPulse', 'livePreview', 'picture',
+  'darkening', 'hiddenRows'
+];
+var LAYOUT_PRESETS = [
+  {
+    id: 'classic',
+    settings: {
+      view: 'standard', rowsBottom: false, centerRows: false,
+      clockPosition: 'auto', iconShape: 'auto',
+      showClock: true, showLastOn: true, showAppCount: true, showAppLabels: true,
+      appCards: false, cardFade: 20, focusPulse: false,
+      livePreview: false, picture: false, darkening: 100, hiddenRows: []
+    }
+  },
+  {
+    id: 'dock',
+    settings: {
+      view: 'standard', rowsBottom: true, centerRows: true,
+      clockPosition: 'center', iconShape: 'squircle',
+      showClock: true, showLastOn: false, showAppCount: false, showAppLabels: false,
+      appCards: false, cardFade: 20, focusPulse: false,
+      livePreview: false, picture: false, darkening: 45,
+      hiddenRows: ['dev', 'ch', 'iptv', 'ha', 'rec']
+    }
+  },
+  {
+    id: 'cards',
+    settings: {
+      view: 'standard', rowsBottom: false, centerRows: false,
+      clockPosition: 'left', iconShape: 'auto',
+      showClock: true, showLastOn: true, showAppCount: false, showAppLabels: false,
+      appCards: true, cardFade: 40, focusPulse: true,
+      livePreview: false, picture: false, darkening: 75,
+      hiddenRows: ['ch', 'rec']
+    }
+  },
+  {
+    id: 'full',
+    settings: {
+      view: 'standard', rowsBottom: false, centerRows: false,
+      clockPosition: 'left', iconShape: 'auto',
+      showClock: true, showLastOn: true, showAppCount: true, showAppLabels: true,
+      appCards: false, cardFade: 20, focusPulse: false,
+      livePreview: true, picture: true, darkening: 100, hiddenRows: []
+    }
+  }
+];
+
+function clonePresetSettings(src, withHaRow) {
+  var out = {};
+  PRESET_KEYS.forEach(function (k) {
+    out[k] = k === 'hiddenRows' ? (src.hiddenRows || []).slice() : src[k];
+  });
+  if (withHaRow) out.haRow = true;
+  return out;
+}
+
+function findLayoutPreset(id) {
+  for (var i = 0; i < LAYOUT_PRESETS.length; i++) {
+    if (LAYOUT_PRESETS[i].id === id) return LAYOUT_PRESETS[i];
+  }
+  return null;
+}
+
+function layoutPresetsInfo() {
+  var haAvail = haBarAvailable();
+  return LAYOUT_PRESETS.map(function (p) {
+    return {
+      id: p.id,
+      settings: clonePresetSettings(p.settings, p.id === 'full' && haAvail)
+    };
+  });
+}
+
+function snapshotPreset(c) {
+  var out = {};
+  PRESET_KEYS.forEach(function (k) {
+    out[k] = k === 'hiddenRows' ? (isArray(c.hiddenRows) ? c.hiddenRows.slice() : []) : c[k];
+  });
+  out.haRow = c.haRow === true;
+  return out;
+}
 
 // The settings earlier builds changed, as their snapshot kept them.
 var LEGACY_INPUT_KEYS = ['lastInputApp', 'physicalLastInputApp'];
@@ -330,6 +422,8 @@ var LIST_TTL_MS = 30000;
 var CHANNELS_TTL_MS = 600000;
 
 var lunaFn = null;
+// lib/luna's callHeld, for a launch sam holds while it asks about an update; null where not given.
+var lunaHeldFn = null;
 // lib/privacy's blockedBy: whether the Privacy tab's blocker stops a host.
 var blockedByFn = null;
 /** @type {null | function(): {calls: Object<string, number>, subscriptions: Object<string, number>}} */
@@ -551,9 +645,9 @@ function defaults() {
     enabled: false,
     restorePending: false,
     rows: ROWS.slice(),
-    order: { app: [], dev: [], ch: [], rec: [], iptv: [], ha: [] },
-    sort: { app: 'custom', dev: 'custom', ch: 'custom', rec: 'custom', iptv: 'custom', ha: 'custom' },
-    hidden: { app: PROMO_APPS.slice(), dev: [], ch: [], rec: [], iptv: [], ha: [] },
+    order: { app: [], dev: [], ch: [], rec: [], iptv: [], ha: [], sport: [] },
+    sort: { app: 'custom', dev: 'custom', ch: 'custom', rec: 'custom', iptv: 'custom', ha: 'custom', sport: 'custom' },
+    hidden: { app: PROMO_APPS.slice(), dev: [], ch: [], rec: [], iptv: [], ha: [], sport: [] },
     // Whole rows left off the view, whatever their tiles. They still show
     // while arranging, so that they can be moved.
     hiddenRows: [],
@@ -714,8 +808,9 @@ function normalise(raw) {
   var rows = stringList(raw.rows).filter(function (r) { return ROWS.indexOf(r) !== -1; });
   ROWS.forEach(function (r) {
     if (rows.indexOf(r) !== -1) return;
-    // A layout saved before the Recommended row gets it under Apps, whose cards it shows.
-    rows.splice(r === 'rec' ? rows.indexOf('app') + 1 : rows.length, 0, r);
+    // A layout saved before the Recommended row gets it under Apps, whose cards it shows,
+    // and one from before the Sport row gets it above Internet TV, whose channels it opens.
+    rows.splice(r === 'rec' ? rows.indexOf('app') + 1 : r === 'sport' && rows.indexOf('iptv') !== -1 ? rows.indexOf('iptv') : rows.length, 0, r);
   });
   d.rows = rows;
   d.hiddenRows = stringList(raw.hiddenRows).filter(function (r) { return ROWS.indexOf(r) !== -1; });
@@ -740,6 +835,9 @@ function normalise(raw) {
   // Internet TV's channels are added and removed in lib/iptv, whose list is the order.
   d.order.iptv = [];
   d.hidden.iptv = [];
+  // The Sport row is the day's events: nothing in it is arranged or hidden.
+  d.order.sport = [];
+  d.hidden.sport = [];
   // A hidden app shows nowhere, so it is not also in the folder.
   var appHidden = d.hidden.app;
   d.folder = stringList(raw.folder).filter(function (id) { return appHidden.indexOf(id) === -1; });
@@ -768,11 +866,18 @@ function normalise(raw) {
   d.centerRows = raw.centerRows === true;
   d.clockPosition = CLOCK_POSITIONS.indexOf(raw.clockPosition) !== -1 ? raw.clockPosition : 'auto';
   d.iconShape = ICON_SHAPES.indexOf(raw.iconShape) !== -1 ? raw.iconShape : 'auto';
-  // Until it is first saved, the switch before it: reopenAfterWake, true or false.
-  // Neither, as in a home.json saved before that switch, is the default: the reopen ran there.
+  /*
+   * Before 0.164.0 every save stored the switch before it, reopenAfterWake,
+   * as true, its default, so true says nothing of a choice; false was one and
+   * stays Off. 0.164.0 took true for Reopen Home, which so came to almost
+   * every TV: a Reopen Home saved without remoteWakeFixSettled is moved to
+   * Refocus Home once, and one chosen after that is kept (#1122).
+   */
   var wakeFix = raw.remoteWakeFix;
-  if (wakeFix === undefined && typeof raw.reopenAfterWake === 'boolean') wakeFix = raw.reopenAfterWake ? 'reopen' : 'off';
+  if (wakeFix === undefined && raw.reopenAfterWake === false) wakeFix = 'off';
+  if (wakeFix === 'reopen' && raw.remoteWakeFixSettled !== true) wakeFix = 'focus';
   if (WAKE_FIXES.indexOf(wakeFix) !== -1) d.remoteWakeFix = wakeFix;
+  d.remoteWakeFixSettled = true;
   d.view = raw.view === 'alternative' ? 'alternative' : 'standard';
   d.previewAlways = raw.previewAlways === true;
   d.previewInTile = raw.previewInTile === true;
@@ -977,11 +1082,22 @@ function hideApps(ids) {
 // The layout the dashboard and the view's arrange mode send.
 function setLayout(body, cb) {
   var c = readConfig();
-  if (!body || typeof body !== 'object') return cb({ ok: false, error: 'layout expected' });
+  if (!body || typeof body !== 'object') return cb({ ok: false, error: msg('srv.home.layoutExpected', 'layout expected') });
   if (body.widgets !== undefined && (!body.widgets || typeof body.widgets !== 'object' ||
       !Array.isArray(body.widgets.custom) || body.widgets.custom.length > 8 ||
       body.widgets.custom.some(function (w) { return !widgets.custom(w); }))) {
     return cb({ ok: false, error: msg('srv.widgets.invalid', 'Use a valid text, component or store widget (up to eight installed widgets).') });
+  }
+  var previous = null;
+  if (body.preset !== undefined) {
+    var preset = findLayoutPreset(body.preset);
+    if (!preset) return cb({ ok: false, error: msg('srv.home.presetUnknown', 'unknown layout preset') });
+    previous = snapshotPreset(c);
+    var merged = {};
+    Object.keys(body).forEach(function (k) { if (k !== 'preset') merged[k] = body[k]; });
+    var presetSettings = clonePresetSettings(preset.settings, preset.id === 'full' && haBarAvailable());
+    Object.keys(presetSettings).forEach(function (k) { merged[k] = presetSettings[k]; });
+    body = merged;
   }
   var next = normalise({
     enabled: c.enabled,
@@ -1018,6 +1134,7 @@ function setLayout(body, cb) {
     showTvLogos: typeof body.showTvLogos === 'boolean' ? body.showTvLogos : c.showTvLogos,
     showPointer: typeof body.showPointer === 'boolean' ? body.showPointer : c.showPointer,
     remoteWakeFix: WAKE_FIXES.indexOf(body.remoteWakeFix) !== -1 ? body.remoteWakeFix : c.remoteWakeFix,
+    remoteWakeFixSettled: true,
     // showWeather is the switch an older dashboard still sends.
     weather: body.weather !== undefined ? body.weather
       : typeof body.showWeather === 'boolean' ? (body.showWeather ? 'ha' : 'off') : c.weather,
@@ -1104,7 +1221,9 @@ function setLayout(body, cb) {
   if (c.haBarInHomeBar !== config.haBarInHomeBar && haBarModule && haBarModule.sync) haBarModule.sync();
   // A row back in its own order keeps no record of what was opened.
   ROWS.forEach(function (r) { if (!byLastOpened(config, r)) recent.forget(r); });
-  cb({ ok: true, layout: layoutOf(config), layoutVersion: layoutVersion() });
+  var reply = { ok: true, layout: layoutOf(config), layoutVersion: layoutVersion() };
+  if (previous) reply.previous = previous;
+  cb(reply);
 }
 
 /*
@@ -1997,7 +2116,8 @@ function build(c, apps, devs, chans, recs, tv) {
     ch: picked.map(function (p) { return p.id; }),
     rec: [],
     iptv: (tv || []).map(function (t) { return t.id; }),
-    ha: []
+    ha: [],
+    sport: []
   };
   ROWS.forEach(function (r) { if (c.sort[r] === 'recent') order[r] = lastOpenedFirst(r, order[r]); });
   // Each app's cards together, in the Apps row's order; an app hidden there,
@@ -2758,7 +2878,51 @@ function launch(id, params, cb) {
   var payload = { id: id };
   if (params) payload.params = params;
   luna('com.webos.applicationManager/launch', payload, function (r) {
-    cb({ ok: !!(r && r.returnValue), error: r && r.returnValue ? undefined : msg('srv.home.launchRefused', 'the TV would not open it') });
+    if (r && r.returnValue) return cb({ ok: true });
+    // The TV's own reason, as an app waiting for an update in LG's store may be
+    // refused, and Glasshouse Home has the place where LG's Home would ask (#1927).
+    var why = r ? [r.errorCode, r.errorText].filter(function (v) { return v !== undefined && v !== null && v !== ''; }).join(' ') : 'no answer';
+    console.error('home: ' + id + ' not opened: ' + (why || 'refused'));
+    cb({ ok: false, error: msg('srv.home.launchRefused', 'the TV would not open it') + (r && r.errorText ? ' (' + r.errorText + ')' : '') });
+  });
+}
+
+/*
+ * An app opened from Home, asking about its update where one waits (#1927).
+ * sam asks whether to update an app that has one waiting only when the launch
+ * says checkUpdateOnLaunch, which LG's Home sends and a plain launch does not:
+ * without it a C5 (webOS 11.2) did not open YouTube, with no question shown,
+ * until LG's Home was opened. The apps with one waiting are those LG's own
+ * apps screen reads, com.webos.service.pkgUpdate/statusAll (a C2, webOS 9.2.2).
+ * sam holds that launch until its question is answered, so it is made apart
+ * and the view is answered at once: Home comes back under the question, as
+ * LG's does. Every other app is launched as before.
+ */
+var UPDATE_ASK_MS = 10 * 60000;
+function launchApp(id, cb) {
+  updatesWaiting(function (ids) {
+    if (!ids[id] || !lunaHeldFn) return launch(id, null, cb);
+    console.log('home: ' + id + ' has an update waiting; the TV asks about it');
+    lunaHeldFn('com.webos.applicationManager/launch', { id: id, checkUpdateOnLaunch: true }, UPDATE_ASK_MS, function (r) {
+      if (r && r.returnValue) return console.log('home: ' + id + ' opened after the TV asked about its update');
+      if (r && r.errorCode === -313) return console.log('home: ' + id + ' not opened: its update was declined');
+      // Not answered, or the flag not known here: opened as before.
+      console.error('home: ' + id + ': the TV did not ask about its update (' +
+        (r ? [r.errorCode, r.errorText].join(' ') : 'no answer') + '); opening it as it is');
+      launch(id, null, function () {});
+    });
+    cb({ ok: false, asking: true, error: msg('srv.home.updateAsked', 'It has an update waiting. Answer the TV\'s question about it.') });
+  });
+}
+
+// The apps with an update waiting, as { id: true }; none where the TV does not say.
+function updatesWaiting(cb) {
+  if (!lunaFn) return cb({});
+  lunaFn('com.webos.service.pkgUpdate/statusAll', {}, function (r) {
+    var out = {};
+    var apps = r && r.returnValue !== false && r.status && Object.prototype.toString.call(r.status.apps) === '[object Array]' ? r.status.apps : [];
+    apps.forEach(function (a) { if (a && typeof a.id === 'string') out[a.id] = true; });
+    cb(out);
   });
 }
 
@@ -2854,7 +3018,7 @@ function open(body, cb) {
       // A saved page opens as LG's tile opens it: the browser, at its address.
       if (hit.page) return launch(BROWSER_APP, { target: hit.page }, opened('app', id, cb));
       if (id === AIRPLAY_APP) return openAirPlay(opened('app', id, cb));
-      launch(id, null, opened('app', id, cb));
+      launchApp(id, opened('app', id, cb));
     });
   }
   if (kind === 'dev' && id === TUNER_TILE) {
@@ -3247,6 +3411,7 @@ function disable(cb) {
   wasEnabled = false;
   escaped = false;
   cancelWake();
+  cancelCompositorReopen();
   stopBeatWatch();
   syncWakeHome();
   switchTo(false, function (r) {
@@ -4424,7 +4589,10 @@ function wakeFocusReported() {
 function preloadWakeFocus() {
   if (!flutterHome() || !readConfig().enabled || readConfig().remoteWakeFix !== 'focus') return;
   luna('com.webos.applicationManager/launch', { id: WAKE_FOCUS_APP, preload: 'full' }, function (r) {
-    if (!r || !r.returnValue) console.log('home: the TV would not load the blank window before the standby');
+    if (r && r.returnValue) return;
+    // Not installed where Refocus Home came by the move from Reopen Home, not by a choice made here.
+    console.log('home: the TV would not load the blank window before the standby; installing it');
+    ensureWakeFocusApp();
   });
 }
 
@@ -4500,31 +4668,59 @@ function scheduleRemoteWakeFix() {
  * The compositor was restarted under the open view (lib/guidepatch changing
  * LG's key handler): the view's window went with it, sam still counts it as
  * running, and a launch only brings it to the front, so the view never
- * answers and LG's Home is given the place. It is closed and opened afresh,
- * as after a wake.
+ * answers and LG's Home is given the place. Wait for the compositor to settle,
+ * and reopen Home only if Home is still in front or no app/input is; leave an
+ * HDMI input or other app undisturbed (#1867).
  */
+function cancelCompositorReopen() {
+  if (compositorTimer) clearTimeout(compositorTimer);
+  compositorTimer = null;
+  if (compositorReopenTimer) clearTimeout(compositorReopenTimer);
+  compositorReopenTimer = null;
+}
+
 function reopenAfterCompositor() {
-  // LG's Home is the launcher (Glasshouse Home off, or Glasshouse Bar chosen): the restart left no app, so it is opened.
-  if (!readConfig().enabled || !takeover.mounted()) {
-    return setTimeout(function () {
-      if (readConfig().enabled && takeover.mounted()) return;
-      launch(LG_HOME, null, function (res) {
-        if (!res.ok) console.error('home: could not open LG\'s Home after the compositor restarted');
-      });
-    }, COMPOSITOR_UP_MS);
+  cancelCompositorReopen();
+  var homeId = isStandalone() ? HOME_APP : LG_HOME;
+  var wasFront = foreground;
+  var hadView = viewInFront();
+  if (readConfig().enabled && takeover.mounted()) {
+    stopBeatWatch();
+    stopOpenWatch();
   }
-  stopBeatWatch();
-  stopOpenWatch();
-  setTimeout(function () {
-    if (!readConfig().enabled || !takeover.mounted()) return;
-    luna('com.webos.applicationManager/closeByAppId', { id: isStandalone() ? HOME_APP : LG_HOME }, function () {
-      setTimeout(function () {
-        launch(isStandalone() ? HOME_APP : LG_HOME, null, function (res) {
-          if (!res.ok) return console.error('home: could not open Glasshouse Home again after the compositor restarted');
-          stopBeatWatch();
-          watchOpen(true, FIRST_BEAT_GRACE_MS);
+  compositorTimer = setTimeout(function () {
+    compositorTimer = null;
+    if (!powerActive) return;
+    luna('com.webos.applicationManager/getForegroundAppInfo', {}, function (fg) {
+      if (!powerActive) return;
+      var front = (fg && typeof fg.appId === 'string') ? fg.appId : foreground;
+      var curHome = isStandalone() ? HOME_APP : LG_HOME;
+      var otherInFront = !!(front && front !== LG_HOME && front !== HOME_APP);
+      if (otherInFront) {
+        console.log('home: keeping ' + front + ' in front after the compositor restarted');
+        if (readConfig().enabled && takeover.mounted() && (hadView || wasFront === curHome || wasFront === homeId)) {
+          luna('com.webos.applicationManager/closeByAppId', { id: curHome }, function () {});
+        }
+        return;
+      }
+      if (!readConfig().enabled || !takeover.mounted()) {
+        launch(LG_HOME, null, function (res) {
+          if (!res.ok) console.error('home: could not open LG\'s Home after the compositor restarted');
         });
-      }, WAKE11_CLOSED_MS);
+        return;
+      }
+      luna('com.webos.applicationManager/closeByAppId', { id: curHome }, function () {
+        compositorReopenTimer = setTimeout(function () {
+          compositorReopenTimer = null;
+          if (!powerActive || !readConfig().enabled || !takeover.mounted()) return;
+          if (foreground && foreground !== LG_HOME && foreground !== HOME_APP) return;
+          launch(curHome, null, function (res) {
+            if (!res.ok) return console.error('home: could not open Glasshouse Home again after the compositor restarted');
+            stopBeatWatch();
+            watchOpen(true, FIRST_BEAT_GRACE_MS);
+          });
+        }, WAKE11_CLOSED_MS);
+      });
     });
   }, COMPOSITOR_UP_MS);
 }
@@ -4542,6 +4738,7 @@ function powerChanged(active) {
   }
   if (!was && active && flutterHome() && readConfig().enabled) scheduleRemoteWakeFix();
   if (!active) cancelWake();
+  if (!active) cancelCompositorReopen();
   // Off, the view need not beat. A check its beats set in Active Standby is
   // caught as late when a suspend holds it up (watchBeat).
   if (was && !active) stopBeatWatch();
@@ -4579,6 +4776,7 @@ function status(cb) {
         wallpapers: wallpapers.status(),
         colourPresets: COLOUR_PRESETS,
         highlightPresets: HIGHLIGHT_PRESETS,
+        layoutPresets: layoutPresetsInfo(),
         layout: layoutOf(c)
       };
       if (c.lgAutoLaunch === 'on' || hal === 'on' || hal === 'off') {
@@ -4607,6 +4805,7 @@ function init(opts) {
   opts = opts || {};
   screensaversModule = opts.screensavers || null;
   lunaFn = opts.luna || null;
+  lunaHeldFn = typeof opts.lunaHeld === 'function' ? opts.lunaHeld : null;
   blockedByFn = typeof opts.blockedBy === 'function' ? opts.blockedBy : null;
   lunaStatsFn = opts.lunaStats || null;
   lunaStatsAtBeat = null;
@@ -4621,7 +4820,7 @@ function init(opts) {
   wallpapers.init(stateDir);
   bootwake.init({ copyFile: path.join(stateDir, 'bootd-wake.json'), lgConf: opts.bootdConf, ownConf: opts.bootdOwnConf });
   recent.init(stateDir, opts.now);
-  recentApps.init({ luna: lunaFn, excluded: function () { return readConfig().excludedRecents; } });
+  recentApps.init({ luna: lunaFn, launch: launchApp, excluded: function () { return readConfig().excludedRecents; } });
   recommended.init({ luna: lunaFn });
   widgets.init({ stateDir: stateDir });
   search.init({ luna: lunaFn, Subscription: opts.Subscription, apps: launchPoints,
@@ -4714,6 +4913,7 @@ function init(opts) {
   homeDownInSaver = false;
   lastBeatAt = 0;
   wakeReopen = null;
+  cancelCompositorReopen();
   beats = 0;
   recovering = false;
   guideCache = { at: 0, data: {}, key: '' };
@@ -4954,6 +5154,7 @@ function stop() {
   lgHomeWatch = null;
   lgHomeHeld = false;
   cancelWake();
+  cancelCompositorReopen();
   stopBeatWatch();
   stopOpenWatch();
   if (holdTimer) clearTimeout(holdTimer);
@@ -5000,6 +5201,7 @@ module.exports = {
   // What was opened, written now rather than after its short delay, as the server stops.
   flush: recent.flush,
   status: status,
+  layoutPresets: layoutPresetsInfo,
   catalogue: catalogue,
   catalogueReply: catalogueReply,
   viewStatus: viewStatus,
