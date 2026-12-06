@@ -663,8 +663,8 @@ function clearLunaCache(match) { lunaCacheObj.forget(match); }
 var LIVE_STALE = {
   power: ['com.webos.service.tvpower/power/getPowerState'],
   audio: ['com.webos.audio/', 'com.webos.service.audio/', '"category":"sound"'],
-  application: ['getForegroundAppInfo', '"category":"picture"', 'getVRRInfo'],
-  picture: ['"category":"picture"']
+  application: ['getForegroundAppInfo', '"category":"picture"', '"category":"dimensionInfo"', 'getVRRInfo'],
+  picture: ['"category":"picture"', '"category":"dimensionInfo"']
 };
 
 lgSettings.init({ luna: luna, lunaCached: lunaCached, clearLunaCache: clearLunaCache, stateDir: __dirname });
@@ -722,13 +722,17 @@ function detectRemotes(cb) {
 }
 remoteKeys.init({ detectRemotes: detectRemotes, luna: luna, subscription: lunaTransport.Subscription, services: servicesModule, inputNames: telemetry.inputNameMap, stateDir: __dirname,
   port: CONFIG.port,
+  webosVersion: telemetry.detectWebosVersion(),
   lunaUrgent: lunaTransport.callUrgent,
   colorButtonsSupported: function () { return remotebuttons.findRcuDevices().length > 0; },
   watchColorButtons: function (on) { remotebuttons.want('remoteKeys', on); },
   channelButtonsSupported: function () { return remotebuttons.findRcuDevices().length > 0; },
   watchChannelButtons: function (on) { remotebuttons.want('remoteKeysChannel', on); },
   // The Guide key can open Glasshouse Home's Internet TV guide.
-  homeGuide: function () { return !!(glasshouseHome && iptv && glasshouseHome.enabled() && iptv.hasPlaylists()); },
+  // On webOS 4 also with Home off: Home's app opens for the guide only.
+  homeGuide: function () { return !!(glasshouseHome && iptv && (glasshouseHome.enabled() || glasshouseHome.guideWithoutHome()) && iptv.hasPlaylists()); },
+  homeGuideApp: function () { return glasshouseHome && glasshouseHome.guideWithoutHome() ? glasshouseHome.HOME_APP : ''; },
+  prepareHomeGuide: function (cb) { if (glasshouseHome) glasshouseHome.ensureGuideApp(cb); else cb(false); },
   homeIsGlasshouse: function () { return !!(glasshouseHome && glasshouseHome.enabled() && !glasshouseHome.isStandalone()); },
   // PicCap capture on or off, offered where PicCap is installed on webOS 3+.
   piccap: function () { return !!(piccap && piccap.isInstalled()); },
@@ -1284,6 +1288,7 @@ updateAsk.init({
 });
 // LG's input banner closed for the remote to reach an HDMI device at once (Inputs tab).
 inputBanner.init({ config: CONFIG, luna: luna, writeSettings: routes.writeSettings });
+inputBanner.apply();
 
 // Bare in the user agent: a catalog has no use for the commit.
 fetchLib.init({ config: CONFIG, version: TVWEB_VERSION });

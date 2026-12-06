@@ -381,6 +381,21 @@ function handleSoundbar(req, res) {
   });
 }
 
+// The No Signal screen's state, with a picture for each installed screen:
+// its own preview file, else the catalog's picture of it.
+function noSignalStatus() {
+  var st = nosignal.status();
+  var list = (st && st.customScreens) || [];
+  for (var i = 0; i < list.length; i++) {
+    var s = list[i];
+    if (s && !s.preview && s.id && catalogModule && catalogModule.previewUrl) {
+      var prev = catalogModule.previewUrl('nosignal', s.id);
+      if (prev) s.preview = prev;
+    }
+  }
+  return st;
+}
+
 function trimmedString(v) { return typeof v === 'string' ? v.trim() : ''; }
 
 /*
@@ -1827,13 +1842,28 @@ function handleIptvRoute(req, res, u, pathname) {
       // The play URL carries the login on Xtream: for the TV's own Home only.
       if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'forbidden' }));
       // full=1: the full-screen player, which may play a recording it can pause (lib/iptv-timeshift);
-      // as=hls or ts: the channel's other kind of stream, for this play only.
+      // as=hls or ts: the channel's other kind of stream, for this play only;
+      // audio=PID or lang=ISO 639: a tuner channel's sound track (lib/iptv-tsaudio).
       return iptvModule.playUrl(String(qs.pl || ''), String(qs.key || ''), qs.full === '1', function (stream) {
         if (!stream) return send(res, 404, JSON.stringify({ ok: false, error: 'no-stream' }));
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify({ ok: true, url: stream.url, format: stream.format, account: stream.account, maxConnections: stream.maxConnections,
-          switchable: stream.switchable, timeshift: stream.timeshift === true, relay: stream.relay || null }));
-      }, qs.as === 'hls' || qs.as === 'ts' ? qs.as : '');
+          switchable: stream.switchable, timeshift: stream.timeshift === true, relay: stream.relay || null, tracks: stream.tracks || null }));
+      }, qs.as === 'hls' || qs.as === 'ts' ? qs.as : '', { audio: qs.audio, lang: qs.lang });
+    }
+    if (pathname === '/api/iptv/tracks') {
+      // A tuner channel's sound tracks, as the relay read them: { audio: [{ pid, lang, codec, ad }], chosen }.
+      if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'forbidden' }));
+      var tracks = iptvModule.tracks(String(qs.pl || ''), String(qs.key || ''));
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(tracks ? { ok: true, audio: tracks.audio, chosen: tracks.chosen, text: tracks.text || [] } : { ok: false, error: 'not-yet' }));
+    }
+    if (pathname === '/api/iptv/subs') {
+      // A tuner channel's teletext subtitles after since, with the relay's clock (lib/iptv-teletext).
+      if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'forbidden' }));
+      var subs = iptvModule.subtitles(String(qs.pl || ''), String(qs.key || ''), String(qs.page || ''), parseInt(qs.since, 10) || 0);
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(subs ? { ok: true, cues: subs.cues, base: subs.base, latest: subs.latest, run: subs.run } : { ok: false, error: 'not-yet' }));
     }
     if (pathname === '/api/iptv/catchup') {
       // A programme from the channel's archive: its address carries the login, as the play link's does.
@@ -1847,7 +1877,8 @@ function handleIptvRoute(req, res, u, pathname) {
     if (pathname === '/api/iptv/relay') {
       // A channel's stream, with a tuner's login or for Home's own player: for the TV's own Home only, like the play link.
       if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'forbidden' }));
-      return iptvModule.relay(String(qs.pl || ''), String(qs.key || ''), req, res, qs.as === 'hls' || qs.as === 'ts' ? qs.as : '');
+      return iptvModule.relay(String(qs.pl || ''), String(qs.key || ''), req, res, qs.as === 'hls' || qs.as === 'ts' ? qs.as : '',
+        iptvModule.soundPick({ audio: qs.audio, lang: qs.lang }));
     }
     if (pathname === '/api/iptv/timeshift') {
       if (qs.pl === undefined) return iptvModule.timeshiftStatus(reply);
@@ -2211,7 +2242,7 @@ function handleRequest(req, res) {
     return send(res, 200, JSON.stringify({
       ok: true,
       writable: !!config.allowControl,
-      noSignal: nosignal.status(),
+      noSignal: noSignalStatus(),
       inputBar: inputBarModule ? inputBarModule.summary() : null,
       inputBanner: inputBannerModule ? inputBannerModule.summary() : null
     }));
@@ -2249,6 +2280,13 @@ function handleRequest(req, res) {
   if (pathname === '/api/screensaver/video-busy' && req.method === 'GET') {
     if (!authed(u.query, req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorised' }));
     return screensaversModule.videoBusy(function (r) { send(res, 200, JSON.stringify(r)); });
+  }
+
+  // Live No Signal mode polled by the mounted Screensaver.qml while active so
+  // switching No Signal screens takes effect without restarting inputcommon.
+  if (pathname === '/api/nosignal/live' && req.method === 'GET' && nosignal) {
+    if (!authed(u.query, req)) return send(res, 401, JSON.stringify({ ok: false, error: 'unauthorised' }));
+    return send(res, 200, JSON.stringify(nosignal.live()));
   }
 
   /* The Art screen saver's pictures (lib/art). next is what the screen saver
@@ -2319,6 +2357,14 @@ function handleRequest(req, res) {
     }, prevHit.mime);
   }
 
+  if (pathname === '/api/nosignal/preview' && req.method === 'GET') {
+    var nsPrevHit = nosignal.previewFile(String((u.query && u.query.id) || ''));
+    if (!nsPrevHit) return send(res, 404, JSON.stringify({ ok: false, error: 'no preview' }));
+    return sendIconFile(req, res, nsPrevHit.file, function (status, error) {
+      send(res, status, JSON.stringify({ ok: false, error: error }));
+    }, nsPrevHit.mime);
+  }
+
   if (pathname === '/api/screensaver') {
     var ssList = screensaversModule.screensaverList();
     if (catalogModule && catalogModule.previewUrl && ssList && ssList.modes) {
@@ -2330,7 +2376,7 @@ function handleRequest(req, res) {
         }
       }
     }
-    ssList.noSignal = nosignal.status();
+    ssList.noSignal = noSignalStatus();
     return send(res, 200, JSON.stringify(ssList));
   }
 
@@ -2622,6 +2668,13 @@ function handleRequest(req, res) {
       remoteKeysModule.brightnessFromFilter(body && body.delta, body && body.from, function (r) {
         send(res, r && r.ok ? 200 : 502, JSON.stringify(r || { ok: false }));
       });
+    });
+  }
+  // The key filter's Brightness keys on webOS 4: down and up, the key held here, as the filter hears no answer there. The TV only.
+  if (pathname === '/api/remotekeys/brightness/hold' && req.method === 'POST' && remoteKeysModule) {
+    if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'from the TV only' }));
+    return readJsonBody(req, res, function (body) {
+      remoteKeysModule.brightnessHoldFromFilter(body, function (r) { send(res, r && r.ok ? 200 : 400, JSON.stringify(r || { ok: false })); });
     });
   }
   // The key filter's Ambient light key: PicCap toggled here, as the dashboard does. The TV only.

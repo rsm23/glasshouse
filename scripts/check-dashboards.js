@@ -5038,6 +5038,13 @@ async function visitHomeInternetTv(browser, base, problems) {
     for (const code of list) for (const type of ['keydown', 'keyup']) document.dispatchEvent(new KeyboardEvent(type, { keyCode: code, bubbles: true }));
   }, codes);
   const key = code => keys([code]);
+  // Yellow lists the stream formats with the one playing in focus: the other one, then OK.
+  const otherFormat = async () => {
+    await key(405);
+    await page.waitForSelector('#player.list #clItems .cl.on');
+    const on = await page.locator('#clItems .cl.on').getAttribute('data-lp');
+    await keys([on === '0' ? 40 : 38, 13]);
+  };
   // Back closes the band if it is up, then the player: the band shows itself on each channel change.
   const leavePlayer = async () => {
     if (/band/.test(await page.locator('#player').getAttribute('class'))) await key(461);
@@ -5067,14 +5074,14 @@ async function visitHomeInternetTv(browser, base, problems) {
     if (streams.length !== 1) fail('the preview grown to the player opened the stream again');
     if (!await waitUntil(page, () => leases.some(l => l.full === true))) fail('the player did not say it is full screen');
     await page.waitForFunction(() => document.getElementById('bdFmt').textContent.includes('Yellow: play as MPEG-TS'));
-    await key(405);
+    await otherFormat();
     await page.waitForFunction(() => /x1\.ts/.test(document.getElementById('pvVideo').getAttribute('src')));
     await playing();
     if (!(await page.locator('#bdFmt').textContent()).includes('Yellow: play as HLS')) fail('Yellow did not switch the adopted preview to MPEG-TS');
 
     refuseOutput = true;
     const beforeRefused = streams.length;
-    await key(405);
+    await otherFormat();
     await page.waitForFunction(() => document.getElementById('pmsg').textContent.includes('That didn’t save'));
     if (streams.length !== beforeRefused) fail('a refused format save silently reopened the old stream');
     await key(13);
@@ -5084,7 +5091,7 @@ async function visitHomeInternetTv(browser, base, problems) {
 
     holdOutput = true;
     const pendingOutput = page.waitForRequest(r => new URL(r.url()).pathname === '/api/iptv/output');
-    await key(405);
+    await otherFormat();
     await pendingOutput;
     await leavePlayer();
     await page.waitForFunction(() => !!document.getElementById('pvVideo').getAttribute('src'));
@@ -5375,6 +5382,47 @@ async function visitIptvChannels(browser, base, problems) {
  * choice of LG's list or the input bar and the No Signal switch on Inputs; the remote's keys on
  * Remote, which is left out where a TV has none to set.
  */
+/*
+ * Use Home Assistant, switched off with nothing set up: saved at once, since
+ * Save & restart leaves Home Assistant's settings alone until an address or
+ * token is there, and a switch left for it came back On (#1934).
+ */
+async function visitHaUseSwitch(browser, base, problems) {
+  const page = await browser.newPage();
+  const fail = message => problems.push('Use Home Assistant: ' + message);
+  page.on('pageerror', error => fail(error.message));
+  const saves = [];
+  let enabled = true;
+  try {
+    await page.route('**/api/settings', async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      try {
+        const s = await (await route.fetch()).json();
+        s.writable = true;
+        s.homeAssistant = { enabled, url: '', tokenSet: false, tlsRejectUnauthorized: true, configured: false, status: null };
+        await route.fulfill({ json: s });
+      } catch (e) { /* closed */ }
+    });
+    await page.route('**/api/ha/save', async route => {
+      const body = route.request().postDataJSON();
+      saves.push(body);
+      if (typeof body.enabled === 'boolean') enabled = body.enabled;
+      await route.fulfill({ json: { ok: true, enabled, url: '', tokenSet: false, tlsRejectUnauthorized: true, configured: false, status: null } });
+    });
+    await page.goto(base + '/?tab=mqtt');
+    await page.locator('#cfg-ha-enabled.good').waitFor();
+    await page.locator('#cfg-ha-enabled').click();
+    await page.locator('#cfg-ha-enabled:not(.good):enabled').waitFor();
+    if (saves.length !== 1 || saves[0].enabled !== false) fail('switching it off with nothing set up was not saved: ' + JSON.stringify(saves));
+    await page.reload();
+    await page.locator('#cfg-ha-enabled:not(.good):enabled').waitFor();
+  } catch (e) {
+    fail(e.message);
+  } finally {
+    await page.close();
+  }
+}
+
 async function visitInputsAndRemote(browser, base, problems) {
   const page = await browser.newPage();
   const fail = message => problems.push('Inputs and Remote: ' + message);
@@ -5462,12 +5510,14 @@ async function visitInputsAndRemote(browser, base, problems) {
     await page.locator('#inputs-bar-transparent').click();
     await page.locator('#inputs-bar-transparent.good').waitFor();
     if (JSON.stringify(writes[writes.length - 1]) !== JSON.stringify({ inputBarTransparent: true })) fail('the Transparent tiles switch did not save inputBarTransparent');
-    await page.locator('#inputs-nosignal-lg.on').waitFor();
-    await page.locator('#inputs-nosignal-plain').click();
-    await page.locator('#inputs-nosignal-plain.on').waitFor();
+    await page.locator('#ns-list [data-ns="lg"].on').waitFor();
+    if (await page.locator('#ns-list .ss-card img.ss-preview').count() < 3) fail('the No Signal cards have no pictures');
+    if (await page.locator('#ns-hero-title').textContent() !== 'LG\u2019s screen') fail('the No Signal stage does not show the screen in use');
+    await page.locator('#ns-list [data-ns="plain"]').click();
+    await page.locator('#ns-list [data-ns="plain"].on').waitFor();
     if (writes[writes.length - 1].action !== 'plainNoSignal' || writes[writes.length - 1].value !== 'plain') fail('the No Signal card did not send plain');
-    await page.locator('#inputs-nosignal-icon').click();
-    await page.locator('#inputs-nosignal-icon.on').waitFor();
+    await page.locator('#ns-list [data-ns="icon"]').click();
+    await page.locator('#ns-list [data-ns="icon"].on').waitFor();
     if (writes[writes.length - 1].action !== 'plainNoSignal' || writes[writes.length - 1].value !== 'icon') fail('the No Signal icon card did not send icon');
     await page.locator('#tab-btn-remote').click();
     if (await page.evaluate(() => activeTab) !== 'remote') fail('the Remote tab button did not open Remote');
@@ -5483,7 +5533,7 @@ async function visitInputsAndRemote(browser, base, problems) {
     // A TV with no keys to set: no Remote tab, no input bar on Inputs, and no Your inputs while LG Home is active.
     hasKeys = false;
     await page.goto(base + '/?tab=inputs');
-    await page.locator('#inputs-nosignal-icon.on').waitFor();
+    await page.locator('#ns-list [data-ns="icon"].on').waitFor();
     await page.locator('#tab-btn-remote').waitFor({ state: 'hidden' });
     if (await page.locator('#inputs-grp-bar').isVisible()) fail('the input bar is offered with no keys to open it');
     if (await page.locator('#inputs-grp-list').isVisible()) fail('Your inputs is shown with neither the input bar nor a Glasshouse launcher active');
@@ -6621,7 +6671,7 @@ async function visitRemoteThenMenu(browser, base, problems) {
 
 function groups(web, tv) {
   return [
-    { job: 'tabs', tabs: web.map(t => ({ path: '/?tab=' + t, label: 'web ' + t })), visits: [visitHomeAnimations, visitHuesyncSettings, visitInputsAndRemote, visitKeyboardKeys, visitBrightnessKeySettings, visitRemoteFolding, visitAdblockCards, visitSaverEntitySlots, visitRemoteView, visitRemoteMotion, visitRemoteThenMenu] },
+    { job: 'tabs', tabs: web.map(t => ({ path: '/?tab=' + t, label: 'web ' + t })), visits: [visitHomeAnimations, visitHuesyncSettings, visitHaUseSwitch, visitInputsAndRemote, visitKeyboardKeys, visitBrightnessKeySettings, visitRemoteFolding, visitAdblockCards, visitSaverEntitySlots, visitRemoteView, visitRemoteMotion, visitRemoteThenMenu] },
     { job: 'tabs', tabs: tv.map(t => ({ path: '/assets/dashboard.html?tab=' + t, label: 'TV ' + t })),
       visits: [visitTvDashboard, visitTvAudio, visitTvPictureWrites, visitPictureUnavailable, visitTvNonOled, visitTvHuesync] },
     { job: 'home', tabs: [], visits: [visitHomePicture, visitHomePreview, visitHomePreviewOptions, visitHomePreviewWebos4, visitHomePreviewSize, visitHomePreviewSizeDetails, visitInputBarBehindHome, visitInputBarSwitchOnOk, visitHomeBarPrewarm, visitHomeBarIconsReady, visitHomeBarTiles, visitHomeBarHaTile, visitHomeBarBesideHome, visitHomeBarScroll, visitHaBar, visitHomeHaRow, visitHomeUpDown, visitHomeFolderKeys, visitHomePointerOff, visitHomeOrder, visitHomeAvailability, visitHomeSearch, visitHomeWeather, visitHomeTopOrder, visitHomeTopOrderSetting, visitHomeWeatherSetting, visitHomeRemoteBattery, visitHomeRemoteBatterySetting] },

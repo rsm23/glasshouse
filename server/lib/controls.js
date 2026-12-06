@@ -563,6 +563,11 @@ function doControl(action, value, cb) {
                   { id: names.inputAppId(value) },
                   function (r) { cb({ ok: !!(r && r.returnValue) }); });
 
+    case 'soundTest':
+      return luna('com.webos.applicationManager/launch',
+                  { id: 'com.webos.app.customersupport', params: { target: 'soundTest' } },
+                  function (r) { cb({ ok: !!(r && r.returnValue) }); });
+
     case 'sendText':
       /*
        * The dashboard's keyboard box: types into the text field in focus on
@@ -1013,6 +1018,14 @@ function doControl(action, value, cb) {
         cb(r);
       });
 
+    // The picture mode on screen back to LG's defaults, as LG's own Reset.
+    case 'pictureReset':
+      return lgSettings.resetPicture(cb);
+
+    // The white balance of the picture on screen back to LG's, as LG's own Reset.
+    case 'whiteBalanceReset':
+      return lgSettings.resetWhiteBalance(cb);
+
     case 'piccap':
       // PicCap's screen capture, which feeds an ambient light.
       if (!piccap) return cb({ ok: false, error: msg('srv.piccap.unavailable', 'PicCap is not available') });
@@ -1387,6 +1400,12 @@ function doControl(action, value, cb) {
     case 'closeInputBanner':
       if (!inputBanner) return cb({ ok: false, error: 'not available' });
       return inputBanner.setEnabled(value === true || value === 'on' || value === 'true', function (r) {
+        cb(r && r.ok ? { ok: true, inputBanner: inputBanner.summary() } : r);
+      });
+
+    case 'hideInputBanner':
+      if (!inputBanner) return cb({ ok: false, error: 'not available' });
+      return inputBanner.setHideEnabled(value === true || value === 'on' || value === 'true', function (r) {
         cb(r && r.ok ? { ok: true, inputBanner: inputBanner.summary() } : r);
       });
 
