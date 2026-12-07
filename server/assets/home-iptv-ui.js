@@ -78,6 +78,7 @@
       '' +
       '<section id="player">' +
       '  <div id="tvsubs"></div>' +
+      '  <div id="radioArt"></div>' +
       '  <div id="pmsg"></div>' +
       '  <div id="digits"></div>' +
       '  <div id="band">' +
@@ -326,7 +327,7 @@
     function formatText() {
       var v = $('pvVideo'), out = [];
       if (v.videoWidth && v.videoHeight) out.push(t('home.plate.sizeOnly', '{width} × {height}', { width: v.videoWidth, height: v.videoHeight }));
-      if (tvStream.format) out.push(tvStream.format);
+      if (tvStream.format) out.push(tvStream.output === 'transcode' ? outputLabel('transcode') : tvStream.format);
       return out;
     }
 
@@ -543,8 +544,67 @@
       playTvStream(it, false, playerState);
     }
 
+    /*
+     * A radio station plays with a black picture. While neither the band nor
+     * the list is open, Home's Glow fills the screen in the colour of its logo
+     * (the mean of its opaque pixels, read once on a small canvas), with the
+     * logo softly blurred in the middle. Nothing on it is sharp or still: the
+     * logo drifts slowly, so an OLED panel does not keep it.
+     */
+    var RADIO_DEFAULT = '#3a4f78';
+    function radioArt() {
+      var box = $('radioArt'), it = playerChannel();
+      var on = player.open && !player.catchup && tvStream.radio && tvStream.playing && it && tvStream.item === it;
+      if (!on) {
+        if (box.getAttribute('data-for')) h.radioGlow.stop();
+        box.className = '';
+        box.innerHTML = '';
+        box.removeAttribute('data-for');
+        return;
+      }
+      var withLogo = hasLogo(it);
+      var key = it.id + (withLogo ? ':' + it.logo : '');
+      if (box.getAttribute('data-for') !== key) {
+        box.setAttribute('data-for', key);
+        box.innerHTML = '<canvas class="glow"></canvas>' + (withLogo ? '<div class="soft"></div>' : '');
+        var canvas = box.firstChild;
+        h.radioGlow.start(canvas, RADIO_DEFAULT);
+        if (withLogo) {
+          box.lastChild.style.backgroundImage = 'url("' + String(it.logo).replace(/"/g, '%22') + '")';
+          logoColour(it.logo, function (hex) {
+            if (hex && box.getAttribute('data-for') === key) h.radioGlow.start(canvas, hex);
+          });
+        }
+      }
+      box.className = 'on';
+    }
+
+    // The mean colour of a logo's opaque pixels as #rrggbb, or null.
+    function logoColour(src, cb) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var c = document.createElement('canvas'), w = 40, hgt = 24;
+          c.width = w;
+          c.height = hgt;
+          var g = c.getContext('2d');
+          g.drawImage(img, 0, 0, w, hgt);
+          var d = g.getImageData(0, 0, w, hgt).data, r = 0, gr = 0, b = 0, n = 0;
+          for (var i = 0; i < d.length; i += 4) {
+            if (d[i + 3] < 128) continue;
+            r += d[i]; gr += d[i + 1]; b += d[i + 2]; n++;
+          }
+          if (!n) return cb(null);
+          cb('#' + [r, gr, b].map(function (x) { return ('0' + Math.round(x / n).toString(16)).slice(-2); }).join(''));
+        } catch (e) { cb(null); }
+      };
+      img.onerror = function () { cb(null); };
+      img.src = src;
+    }
+
     function playerState(s) {
       if (!player.open) return;
+      radioArt();
       if (player.catchup) return catchupState(s);
       if (s !== 'format') endAskLive();
       if (s === 'playing') { player.failed = false; renderPmsg(); renderBand(); }
@@ -596,6 +656,7 @@
       if (it) { player.lastId = it.id; try { window.localStorage.setItem(LAST_KEY, it.id); } catch (e) {} }
       player.fromGuide = null;
       player.open = false;
+      radioArt();
       player.list = false;
       clearTimeout(player.bandTimer);
       clearTimeout(player.listTimer);
@@ -659,6 +720,7 @@
 
     function renderBand() {
       var it = playerChannel();
+      radioArt();
       if (!it) return;
       if (player.catchup) return renderCatchupBand(it);
       $('bdGlyph').innerHTML = glyphHtml(it);
@@ -675,7 +737,8 @@
       if (it.tags && it.tags.length && !fmt.length) fmt = it.tags;
       $('bdFmt').innerHTML = (player.idx + 1 ? '<span>' + esc(t('home.tv.position', '{n} of {total}', { n: indexIn(scopeItems(), playerChannel().id) + 1, total: scopeItems().length })) + '</span>' : '') +
         (fmt.length ? '<span>' + esc(fmt.join('\u2002\u2002')) + '</span>' : '') +
-        (tvStream.switchable && tvStream.item === it && tvStream.format ? '<span>' + esc(t('home.tv.playAs', 'Yellow: play as {format}', { format: otherFormat() })) + '</span>' : '') +
+        (tvStream.switchable && tvStream.item === it && tvStream.format ? '<span>' + esc(streamOutputs().length > 2 ? t('home.tv.yellowStream', 'Yellow: the stream')
+          : t('home.tv.playAs', 'Yellow: play as {format}', { format: outputLabel(otherOutput()) })) + '</span>' : '') +
         (tvStream.item === it && tsText() ? '<span>' + esc(tsText()) + '</span>' : '') +
         (tracksHint() ? '<span>' + esc(tracksHint()) + '</span>' : '') +
         '';
@@ -1088,7 +1151,18 @@
       if (k === KEY.left) { navTick(); return openList(); }
     }
 
-    function otherFormat() { return tvStream.format === 'MPEG-TS' ? 'HLS' : 'MPEG-TS'; }
+    /*
+     * The ways the channel can play: a tuner's from the server ('ts', 'hls',
+     * 'transcode'), an Xtream channel's MPEG-TS or HLS.
+     */
+    function streamOutputs() { return tvStream.outputs.length ? tvStream.outputs : ['ts', 'hls']; }
+    function currentOutput() { return tvStream.output || (tvStream.format === 'HLS' ? 'hls' : 'ts'); }
+    function otherOutput() {
+      var cur = currentOutput(), outs = streamOutputs();
+      for (var i = 0; i < outs.length; i++) if (outs[i] !== cur) return outs[i];
+      return cur;
+    }
+    function outputLabel(o) { return o === 'hls' ? 'HLS' : o === 'transcode' ? t('home.tv.transcode', 'Transcoding') : 'MPEG-TS'; }
 
     // Red: back to the channel watched before, and again to this one.
     function previousChannel() {
@@ -1182,7 +1256,7 @@
         return;
       }
       closeList();
-      if (kind === 'format') { if (!row.on) switchFormat(); return; }
+      if (kind === 'format') { if (!row.on) switchFormat(row.out); return; }
       // Said in a toast where it changes the stream's tracks.
       var done = kind === 'audio' ? iptvPlayer.selectAudio(row.track) : iptvPlayer.selectText(row.track);
       if (done) toast(kind === 'audio' ? t('home.tv.sound', 'Sound') : t('home.tv.subtitles', 'Subtitles'), row.label);
@@ -1197,7 +1271,9 @@
         });
       }
       if (kind !== 'format') return trackRows(kind);
-      return ['MPEG-TS', 'HLS'].map(function (f) { return { label: f, on: tvStream.format === f, badge: f === 'HLS' ? 'HLS' : 'TS' }; });
+      return streamOutputs().map(function (o) {
+        return { label: outputLabel(o), out: o, on: o === currentOutput(), badge: o === 'hls' ? 'HLS' : o === 'transcode' ? 'H.264' : 'TS' };
+      });
     }
 
     // What OK held offers in the player, each with what it does under its name.
@@ -1211,7 +1287,9 @@
       rows.push({ act: 'audio', label: t('home.tv.sound', 'Sound'), sub: t('home.tv.menuSoundDesc', 'The language or sound track to hear') });
       rows.push({ act: 'text', label: t('home.tv.subtitles', 'Subtitles'), sub: t('home.tv.menuSubsDesc', 'Subtitles to show, or none') });
       if (!player.catchup && tvStream.switchable && tvStream.item === playerChannel()) {
-        rows.push({ act: 'format', label: t('home.tv.streamTitle', 'Stream'), sub: t('home.tv.menuStreamDesc', 'Choose the MPEG-TS or HLS stream') });
+        var outs = streamOutputs().join(' ');
+        rows.push({ act: 'format', label: t('home.tv.streamTitle', 'Stream'), sub: outs === 'ts hls transcode' ? t('home.tv.menuStreamDescAll', 'Choose the MPEG-TS, HLS or transcoded stream')
+          : outs === 'ts transcode' ? t('home.tv.menuStreamDescTc', 'Choose the MPEG-TS or transcoded stream') : t('home.tv.menuStreamDesc', 'Choose the MPEG-TS or HLS stream') });
       }
       if (!player.catchup) rows.push({ act: 'list', label: t('home.tv.menuList', 'Channel list'), sub: t('home.tv.menuListDesc', 'Another channel from the list') });
       if (sportTiles().length) rows.push({ act: 'sport', label: t('home.sport.menu', 'Sport now'), sub: t('home.sport.menuDesc', 'Sport on now and later, with reminders') });
@@ -1428,17 +1506,18 @@
     }
 
     /*
-     * Yellow: this channel as the provider's other kind of stream, kept for it
-     * on the TV, and opened again at the live point.
+     * A kind of stream chosen from Yellow's list (to: 'ts', 'hls' or
+     * 'transcode'), kept for the channel on the TV, and opened again at the
+     * live point.
      */
-    function switchFormat() {
-      var it = playerChannel(), to = otherFormat();
+    function switchFormat(to) {
+      var it = playerChannel();
       // The viewer's choice: what playback switched to before is forgotten.
       iptvPlayer.clearFormatMemo(it.pl + ':' + it.key);
       stopTvStream();
       var gen = tvStream.gen;
-      renderPmsg(t('home.tv.connecting', 'Connecting to {name}', { name: it.name }), to);
-      postJson('/api/iptv/output', { pl: it.pl, key: it.key, output: to === 'MPEG-TS' ? 'ts' : 'hls' }, function (r) {
+      renderPmsg(t('home.tv.connecting', 'Connecting to {name}', { name: it.name }), outputLabel(to));
+      postJson('/api/iptv/output', { pl: it.pl, key: it.key, output: to }, function (r) {
         if (gen !== tvStream.gen || !player.open || playerChannel() !== it) return;
         if (r && r.ok) return startPlayerStream();
         player.failed = true;

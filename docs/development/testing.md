@@ -350,8 +350,8 @@ shows the Picture tab.
 | [`TypeScript`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L57-L58) | Type errors, from the JSDoc types in the server's JavaScript. |
 | [`check-entities.py`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L60-L61) | A Home Assistant entity reading a field the TV's telemetry does not have, checked against a B8's real telemetry. A field read with a fallback (`else`, or `or` another field) may be absent. |
 | [`check-upgrade.js`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L64-L65) | A release the updater already installed on a TV would refuse. The updaters of the latest release and the oldest still in use install the change in place, from a local copy, as a TV does when it updates; 0.82.0 and 0.82.1 could not be installed that way (#586). |
-| [`Package build`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L68-L80) | The Homebrew Channel `.ipk` still builds, and passes the Homebrew Channel's own compatibility check for webOS 2.2 and later, the oldest confirmed (a 49LF632V). |
-| [`Unit tests`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L84-L149) | Each part of the server, and one suite that starts the whole server against a fake TV and MQTT broker, with a TV that answers, one that answers late, wrongly or not at all, MQTT disabled, and a Glasshouse Home file missing, and checking the dashboard keeps answering and telemetry keeps flowing. |
+| [`Package build`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L68-L86) | The Homebrew Channel `.ipk` still builds, and passes the Homebrew Channel's own compatibility check for webOS 2.2 and later, the oldest confirmed (a 49LF632V). |
+| [`Unit tests`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L88-L153) | Each part of the server, and one suite that starts the whole server against a fake TV and MQTT broker, with a TV that answers, one that answers late, wrongly or not at all, MQTT disabled, and a Glasshouse Home file missing, and checking the dashboard keeps answering and telemetry keeps flowing. |
 
 No unit test runs a TV's own commands on the computer it runs on. A module
 that restarts LG's services, such as `apps.js` and `samrescan.js`, takes the
@@ -362,7 +362,7 @@ Linux computer for a password and could end a Mac's own processes (#918).
 ## On each supported TV's node
 
 The unit tests run on node 0.10 (webOS 2, a 49LF632V), 0.12 (webOS 4, the B8), 8.12 (webOS 6), 16
-(webOS 9, the C2), 20 and 24, each in parallel in the [`tv-node` job](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L84-L149). A computer's node
+(webOS 9, the C2), 20 and 24, each in parallel in the [`tv-node` job](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/checks.yml#L88-L153). A computer's node
 accepts calls an older one lacks.
 
 Now and then a unit-test job's runner stops answering: the job is cancelled at 10 minutes and GitHub keeps no log of it. So while the tests run, `scripts/ci-heartbeat.sh` copies run-all's status line, which run-all writes to `RUN_ALL_STATUS` at each suite's start and finish, into a check run of its own on the commit, "Test heartbeat (Node …)", at most every 10 s, which keeps it to about 35 API calls a run. It is created finished, as neutral, so it never shows as pending, and its title is the last status posted, with the machine's process count, load and free memory, and the time and a link to the run in its summary. For a job that froze, that names the suites running when it did. A pull request from a fork has no token to post it with, and runs without. The heartbeats of the runners that froze last showed `tvwebctl` running, beside `server-boot` or on its own. That suite drives the real watchdog, which finds what to stop by pid file and by pattern across every process it can see, so CI leaves it out of run-all (`TEST_SKIP=tvwebctl`) and runs it in a step of its own, in a process namespace (`unshare --pid --mount-proc`) where it sees and can stop only its own processes. Its release of LG's Home is a stub there (`TVWEB_RELEASE`), so the runner never runs the TV's. The step runs as root, which the runner cannot stop at the job's time limit, so `timeout` ends the suite after 150 s and lists the processes left with what each waits on, and each `tvwebctl` command it runs fails it after 30 s.
@@ -592,7 +592,7 @@ change is merged.
 
 ## Releases
 
-Publishing a release runs [`homebrew-channel.yml`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/homebrew-channel.yml#L22-L56), which checks
+Publishing a release runs [`homebrew-channel.yml`](https://github.com/rorygallagher2024/glasshouse/blob/main/.github/workflows/homebrew-channel.yml#L22-L60), which checks
 that the tag matches `TVWEB_VERSION`, verifies the release notes have a plain
 summary above `## Details`, builds the `.ipk`, attaches it and the Homebrew
 Channel manifest to the release, and records the package's sha256 in the
@@ -794,20 +794,31 @@ setting kept and refused when it is no zone.
 
 `test-iptv-enigma2.js` does the same against a stand-in for a satellite
 receiver's OpenWebif behind a Basic login: a wrong login stopping at the
-first request, bouquets read as groups with markers left out, a bare
+first request, TV and radio bouquets read as groups (each with its band, a radio one named for
+its provider and Radio) with markers left out, a radio station played through the
+relay with a black picture and null packets while the receiver is silent, a bare
 `host:port` accepted, picons fetched with the login and kept, the guide
 matched by service reference and cut at a week, a channel with no guide not
 breaking the others, an edit keeping or clearing the login, no address, user
 name or password in any reply, and the tuner's own takeover: a tuner showing
 live TV moved only when none is free and never one that records or streams,
-and the relay for a tuner's channels (asked without the login until it is on,
-then with it, a refused one a 502), its sound tracks read from the PMT of the
+and the relay for a tuner's channels (asked without the login, again with it
+once refused and with it at once from then on, a refused one a 502, and a
+login switch on with none saved refused), its sound tracks read from the PMT of the
 channel's program and let go with its subtitles once the stream ends, and a
 track asked for by language or PID the only one passed on. A tuner's HLS is read from its OpenWebif's WebTV page (off, an
 older OpenWebif and an address with a login are none), its channels play as
 MPEG-TS through the relay or as HLS straight from the tuner, switched per
-channel or all by `hlsFirst`, and are MPEG-TS only again once the tuner stops
-serving HLS.
+channel and kept across a restart (a saved `hlsFirst` dropped), and no longer
+offer HLS once the tuner stops serving it. A tuner whose OpenWebif's `/api/about` says it transcodes (an older one, or
+`transcoding: false`, is not offered it, and its transcoded channels play as
+MPEG-TS) can play a channel transcoded by its encoder, on 8002
+unless another port is set (one out of range refused, and 8002 again once
+emptied): kept for the channel and relayed from the encoder's port with that
+stream's own program read for its sound track. A transcoded channel opened
+twice at once asks a stand-in encoder that, like a receiver's, gives its one
+stream to the latest request only once, and the first relay plays on after
+the second goes.
 
 `test-iptv.js` runs the server module with real worker processes and curl
 against a local provider: a playlist read and published 0600 in a 0700
@@ -853,7 +864,11 @@ the others' packets are dropped, though not a PCR riding on one. A PAT of severa
 programs is read for the channel's own, a PMT over two packets is gathered and
 sent on with its continuity counter counting on by one, and the output is the
 same however the stream is cut. A teletext descriptor's subtitle pages are read,
-not its index page, and every packet is handed on for the teletext decoder.
+not its index page, and every packet is handed on for the teletext decoder. A
+radio station goes out with its own PAT and PMT (H.264 beside the station's
+entry for its sound, the PCR where it sends it, the CRC right), its sound's
+packets as they came, and a black frame every 40 ms of its PTS, up to 0.2 s
+ahead.
 
 `test-iptv-teletext.js` checks the decoding of a tuner channel's teletext
 subtitles: a page's rows gathered until its magazine's next header, with Polish

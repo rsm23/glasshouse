@@ -253,8 +253,17 @@ its own, `lib/iptv-worker.js` with its readers in `lib/iptv-parse.js`:
   guessed. A key gone after a refresh is matched again only to the one entry
   with its name and group, else shown as gone.
 - **Enigma2 tuner.** A tuner is a playlist kind (`enigma2`) read through
-  its OpenWebif: `/api/getservices` lists the bouquets (references starting
-  `1:7:`), and each bouquet's `/web/services.m3u` is read as an M3U feed, so a
+  its OpenWebif: `/api/getservices` lists the TV bouquets (references starting
+  `1:7:`), and with `sRef` set to the radio root (`1:7:2:…FROM BOUQUET
+  "bouquets.radio"`) the radio ones, which it names `1:7:1` like a TV
+  bouquet; their M3U gives radio services (`1:0:2:`) that stream from the same
+  port. A radio bouquet's group is named for its provider and Radio
+  (`CANAL+ - Kanały radiowe` is `CANAL+ Radio`, with no dash, which would
+  read as a prefix), so a section made of it reads the same on the dashboard
+  and the TV in any language the receiver uses. Their names go into `meta.json` as `radioGroups`, and `groups` gives a
+  tuner's groups a `band` of `tv` or `radio` for the dashboard to list them
+  apart. A radio list that cannot be read leaves the TV bouquets as they are.
+  Each bouquet's `/web/services.m3u` is read as an M3U feed, so a
   channel's key is the SHA-1 carry of its stream URL and its `tvg-id` is the
   service reference the guide is matched on. Markers (`1:64:`) are dropped.
   Picons come from the same host and are the only logos fetched with the
@@ -268,12 +277,14 @@ its own, `lib/iptv-worker.js` with its readers in `lib/iptv-parse.js`:
   becomes unresponsive under many rapid requests.
   The M3U carries the receiver's own streaming port in each channel's URL;
   `streamPort`, set, replaces it in `streamUrl` for every channel, for a
-  tuner whose channels are to come from a different port instead, such as a
-  transcoding profile on its own port.
+  tuner whose channels are to come from a different port instead.
   A tuner's channels are played through `/api/iptv/relay`, for the TV's own
-  Home only. For a tuner whose stream port asks for a login (`streamLogin`),
-  the server asks it with Basic auth: a `<video>` cannot send a login and
-  drops one written into its URL. The stream passes through
+  Home only. The stream port is asked without a login; one that answers 401
+  or 403 is asked again at once with the OpenWebif login, with Basic auth,
+  and that tuner gets it from the start until the server restarts
+  (`streamAuth`). A `<video>` cannot send a login and drops one written into
+  its URL. A playlist saved with the former `streamLogin` switch starts with
+  it known and loses the switch when read. The stream passes through
   `lib/iptv-tsaudio`, which reads the channel's sound tracks from its PMT:
   the receiver streams every track a channel carries (TVN 7 HD: Polish in
   MPEG audio and the original in AC-3), but the TV's player plays the first
@@ -309,11 +320,42 @@ its own, `lib/iptv-worker.js` with its readers in `lib/iptv-parse.js`:
   channels are switchable: HLS is `http://<tuner>:8090/stream.m3u8?ref=<ref>`,
   played by the TV's player straight from the tuner (H.264 with one AAC
   track, a few seconds of a placeholder first), and MPEG-TS goes through the
-  relay as above, which always asks for MPEG-TS. `hlsFirst` makes HLS the
-  default and `flip` lists the channels the owner switched the other way
-  (`setOutput`). An address with a login is not used, as the TV's player
+  relay as above, which always asks for MPEG-TS. `flip` lists the channels
+  the owner switched to HLS (`setOutput`); the rest play as MPEG-TS. A
+  playlist saved with the former `hlsFirst` (every channel as HLS, `flip`
+  then listing the MPEG-TS ones) loses both when read. An address with a login is not used, as the TV's player
   cannot send one. HLS fails behind a stream port login on openATV 8.1:
   `enigma2-live555` reads 8001 without one (openatv/enigma2#4118).
+  A tuner whose OpenWebif's `/api/about` says `transcoding: true` (read with
+  its playlist into `meta.json` as `transcoding`) can also play a channel
+  transcoded by the receiver's encoder, on its
+  transcoding port (8002 by default), asked as `http://<tuner>:8002/<ref>`.
+  On the receiver tried it answered with MPEG-TS of one program numbered 1
+  (not the service ID), H.264 at the size set in the receiver's transcoding
+  settings (720p) and one AAC track, about 7 Mbit/s, the first picture after
+  some 6 s. It goes through the relay with
+  `as=transcode`, which reads the stream's only program rather than the
+  channel's. The encoder serves one stream at a time: a second request takes
+  it and the first is answered 502. As the TV's player opens a channel a
+  second time while the first plays, a transcoded channel's relays share one
+  request to the encoder (`encoderRequest`), each getting the stream from
+  when it joined, and the request ends when the last relay goes.
+  A radio station (service type 2 or 0xA) is offered as MPEG-TS only and
+  relayed through `RadioMux` (lib/iptv-tsaudio): a PAT and PMT of its own
+  (program 1, H.264 on `BLACK_PID` and the station's own entry for its
+  chosen track, its PCR where the station sends it), the track's and PCR's
+  packets as they come, and one black 640x360 frame 25 times a second along
+  the track's PTS, up to 0.2 s ahead. While the receiver is silent for 100
+  ms the relay sends seven null packets: it sends a station in 3 s bursts,
+  and the TV's player asks again after 3 s with nothing. Why sound alone,
+  layer II alone and fewer frames do not play on webOS 11.2 is in
+  TV-RESEARCH.md. Home shows such a station with Glow in its logo's colour
+  (`radioArt` in home-iptv-ui.js, `radioGlow` in home.html).
+  The playlist's `transcodePort` replaces 8002 where set, for a
+  receiver whose encoder is on another port. Nothing asks the port before a
+  channel is played on it, as a request there starts the encoder. `transcode`
+  lists the channels the owner chose to have transcoded, which keep their
+  place in `flip`; a transcoded channel is never switched on its own.
   Only the tuner's own host name is asked, an answer other than 200 is a 502 (`login` for a 401 or 403), a
   silent tuner is dropped after 20 s, and the recording that lets Home pause
   is not used for such a channel.
@@ -2117,7 +2159,7 @@ feature off, or `tvwebctl restore-home` before uninstalling, deletes the webOS
 ## Glasshouse Home
 
 `lib/home.js` runs a home screen of Glasshouse's own in place of LG's, opt-in
-from the dashboard's Home tab on every webOS version, standalone on webOS 2 to 6 and laid over LG's Home from webOS 7. `lib/compat.js` says where it has been reported working; elsewhere the dashboard warns and links to a report. The view is `assets/home.html`,
+from the dashboard's Home tab on every webOS version, standalone on webOS 2 to 6 and on webOS 7 "webOS TV Lite" builds, whose compositor closes a web app launched under `com.webos.app.home` before it loads, and laid over LG's Home from webOS 7. `lib/compat.js` says where it has been reported working; elsewhere the dashboard warns and links to a report. The view is `assets/home.html`,
 opened by a small web app whose files are `assets/home-app/index.html` and its
 icons.
 
