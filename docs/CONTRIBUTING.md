@@ -258,7 +258,7 @@ The documentation site is built with [MkDocs](https://www.mkdocs.org/) and the [
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install 'mkdocs>=1.6,<2' 'mkdocs-material>=9.7,<10' 'markdown-callouts>=0.4,<0.5'
+.venv/bin/pip install 'mkdocs>=1.6,<2' 'mkdocs-material>=9.7,<10' 'markdown-callouts>=0.4,<0.5' 'mkdocs-redirects>=1.2,<2'
 NO_MKDOCS_2_WARNING=1 .venv/bin/mkdocs serve
 ```
 

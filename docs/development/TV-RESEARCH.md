@@ -453,6 +453,18 @@ and `avSyncWisa`. Both store `dobyDigitalPlus` without the second `l`, and both
 launch LG's speaker test via `com.webos.applicationManager/launch` on
 `com.webos.app.customersupport` with `{ target: 'soundTest' }`.
 
+Factory defaults for `audioBalance` and the `avSync*` delay keys read back from
+`getSystemSettings` as strings (`"0"`), but LG's own Settings app writes them as
+JSON numbers on both webOS 4.4.3 (B8) and webOS 9.2.2 (C2). On the C2,
+`com.webos.service.audio` forwards `audioBalance` and `avSync*` changes verbatim
+to `com.webos.service.audiooutput/quality/setSettings`, where `libumi.so.1.0.0`
+(`umiTVAmplifier::setAmpAudioBalance` and `umiTVDelay::updateUserDelayValues`)
+extracts them with `pbnjson::JValue::asNumber<int>()`. Writing a JSON string
+logs `PBNJSON ... Trying to access 3 as a number` in `audiooutputd` and applies
+`0` to the I2C amplifier (`aal_amp::AALAmplifier::setAmpBalance`) and delay
+driver instead of the requested value; writing a JSON number produces no pbnjson
+error and applies cleanly.
+
 ## Homebrew Channel screen saver apps
 
 Read from their sources on 28 October 2026 (#1067). Custom Screensaver
@@ -757,7 +769,7 @@ returned to zero and `com.webos.media/getForegroundAppInfo` no longer listed
 its media session. Calling `play()` again did not recover that session.
 Keeping the element attached and positioning it over the tile preserved the
 same media ID through full screen and Back, with playback time advancing
-from 43.127 to 50.151 seconds. Internet TV uses that placement; the guide
+from 43.127 to 50.151 seconds. IPTV uses that placement; the guide
 returns the picture beside the clock without moving its parent.
 
 RTÉ One, RTÉ2 and RTÉ News, as listed by the public Free-TV playlist (on
@@ -1026,6 +1038,24 @@ and `whiteBalanceIre` at 50 or 100. `setSystemSettings` takes
 `whiteBalanceIre` only as a number; `"50"` is refused as out of range, though
 the TV first reported `"100"`. The TV's own screen capture does not show white
 balance (it is taken before it), so the change was checked by eye.
+
+The code value methods (`10code`, `22code`) are the ones LG's menu offers in
+HDR (an OLED65C1PTB, webOS 6, issue #1968). LG's Settings app on the C2
+edits the same lists for them as for `10` and `22`, and names each point by a
+10-bit code value instead of a signal level: `getSystemSettingValues` with
+`category: 'picture'` and `key: 'whiteBalanceCodeValue'`
+(`whiteBalanceCodeValue10pt` for 10 points) answers a list for each mastering
+level, `540nit`, `1000nit` and `4000nit`, read from
+`/mnt/lg/cmn_data/hdrCodeValue.json` and `hdrCodeValue10pt.json`, and the app
+uses the one named by `masterLuminanceLevel` in the `other` category (the
+C2 reads `540nit`). Entry i of a colour's list is the point at entry i of
+that list; LG's menu only shows them in reverse. The C2's 22 points at 540 nit
+run 15, 48, 135, ... 669, 1023, and its 10 run 321, 420, ... 652, 1023, so
+they differ from model to model and are read from the TV. In HDR (an HDR10
+video in YouTube, HDR Standard) the C2 turns this round: it describes `2`,
+`10code` and `22code` as visible and `10` and `22` as not, and luminance is
+not offered for the points. A point written there as above landed in the
+list and marked the mode adjusted, as in SDR.
 
 LG's White Balance Reset (both TVs) is `resetSystemSettings` with
 `category: picture` and `keys` set to the TV's `keyListForCopyWb`, with no
@@ -4134,7 +4164,7 @@ The debugger rule in `devtools.js` tries an aborted call once more.
 
 Issue [#1248](https://github.com/rorygallagher2024/glasshouse/issues/1248)
 shows the same assertion on an OLED65CX9LA, from the curl or wget the
-Internet TV worker starts: the worker itself goes on and reports the failed
+IPTV worker starts: the worker itself goes on and reports the failed
 download. A job's later downloads start from the previous one's exit
 callback, the case that aborted every time, and its first is the process's
 first child, as the first `iptables` call at server start was. The worker

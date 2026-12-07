@@ -54,7 +54,7 @@ var LG_FULLHOME = 'com.webos.app.fullhome';
 var SETTINGS = 'com.webos.service.settings/';
 
 // rec, the apps' recommendations, sits under the Apps row it follows and is not arranged tile by tile.
-// iptv, Internet TV (lib/iptv), holds the channels added from the owner's
+// iptv, IPTV (lib/iptv), holds the channels added from the owner's
 // playlists, in the order of its selection.json rather than home.json's.
 // ha, the optional Home Assistant row, reads lib/habar's entity list.
 var ROWS = ['app', 'rec', 'dev', 'ch', 'sport', 'iptv', 'ha'];
@@ -240,13 +240,14 @@ var COLOUR_RE = /^#[0-9a-f]{6}$/;
 /*
  * Visual starting points offered at the top of the Home tab. A preset writes
  * only layout and appearance settings, leaving apps, inputs, channels,
- * wallpapers and startup workarounds untouched.
+ * wallpapers, which rows are shown and startup workarounds untouched. Classic
+ * is the layout Glasshouse Home starts with.
  */
 var PRESET_KEYS = [
   'view', 'rowsBottom', 'centerRows', 'clockPosition', 'iconShape',
   'showClock', 'showLastOn', 'showAppCount', 'showAppLabels',
   'appCards', 'cardFade', 'focusPulse', 'livePreview', 'picture',
-  'darkening', 'hiddenRows'
+  'darkening'
 ];
 var LAYOUT_PRESETS = [
   {
@@ -256,7 +257,7 @@ var LAYOUT_PRESETS = [
       clockPosition: 'auto', iconShape: 'auto',
       showClock: true, showLastOn: true, showAppCount: true, showAppLabels: true,
       appCards: false, cardFade: 20, focusPulse: false,
-      livePreview: false, picture: false, darkening: 100, hiddenRows: []
+      livePreview: false, picture: false, darkening: 100
     }
   },
   {
@@ -266,8 +267,7 @@ var LAYOUT_PRESETS = [
       clockPosition: 'center', iconShape: 'squircle',
       showClock: true, showLastOn: false, showAppCount: false, showAppLabels: false,
       appCards: false, cardFade: 20, focusPulse: false,
-      livePreview: false, picture: false, darkening: 45,
-      hiddenRows: ['dev', 'ch', 'iptv', 'ha', 'rec']
+      livePreview: false, picture: false, darkening: 45
     }
   },
   {
@@ -277,8 +277,7 @@ var LAYOUT_PRESETS = [
       clockPosition: 'left', iconShape: 'auto',
       showClock: true, showLastOn: true, showAppCount: false, showAppLabels: false,
       appCards: true, cardFade: 40, focusPulse: true,
-      livePreview: false, picture: false, darkening: 75,
-      hiddenRows: ['ch', 'rec']
+      livePreview: false, picture: false, darkening: 75
     }
   },
   {
@@ -288,7 +287,7 @@ var LAYOUT_PRESETS = [
       clockPosition: 'left', iconShape: 'auto',
       showClock: true, showLastOn: true, showAppCount: true, showAppLabels: true,
       appCards: false, cardFade: 20, focusPulse: false,
-      livePreview: true, picture: true, darkening: 100, hiddenRows: []
+      livePreview: true, picture: true, darkening: 100
     }
   }
 ];
@@ -296,7 +295,7 @@ var LAYOUT_PRESETS = [
 function clonePresetSettings(src, withHaRow) {
   var out = {};
   PRESET_KEYS.forEach(function (k) {
-    out[k] = k === 'hiddenRows' ? (src.hiddenRows || []).slice() : src[k];
+    out[k] = src[k];
   });
   if (withHaRow) out.haRow = true;
   return out;
@@ -322,7 +321,7 @@ function layoutPresetsInfo() {
 function snapshotPreset(c) {
   var out = {};
   PRESET_KEYS.forEach(function (k) {
-    out[k] = k === 'hiddenRows' ? (isArray(c.hiddenRows) ? c.hiddenRows.slice() : []) : c[k];
+    out[k] = c[k];
   });
   out.haRow = c.haRow === true;
   return out;
@@ -809,7 +808,7 @@ function normalise(raw) {
   ROWS.forEach(function (r) {
     if (rows.indexOf(r) !== -1) return;
     // A layout saved before the Recommended row gets it under Apps, whose cards it shows,
-    // and one from before the Sport row gets it above Internet TV, whose channels it opens.
+    // and one from before the Sport row gets it above IPTV, whose channels it opens.
     rows.splice(r === 'rec' ? rows.indexOf('app') + 1 : r === 'sport' && rows.indexOf('iptv') !== -1 ? rows.indexOf('iptv') : rows.length, 0, r);
   });
   d.rows = rows;
@@ -832,7 +831,7 @@ function normalise(raw) {
     .filter(function (id) { return chHidden.indexOf(id) === -1; });
   d.order.ch = [];
   d.hidden.ch = [];
-  // Internet TV's channels are added and removed in lib/iptv, whose list is the order.
+  // IPTV's channels are added and removed in lib/iptv, whose list is the order.
   d.order.iptv = [];
   d.hidden.iptv = [];
   // The Sport row is the day's events: nothing in it is arranged or hidden.
@@ -1030,7 +1029,7 @@ function readConfig() {
  */
 // The view reloads when this changes, so it also follows the ad blocker
 // blocking or freeing LG's search, which is not saved in the layout.
-// Internet TV's revision too: a playlist read, a guide or a channel added.
+// IPTV's revision too: a playlist read, a guide or a channel added.
 // And card icons or the own sound added or removed (mediaRevision).
 function layoutVersion() {
   readConfig();
@@ -1195,7 +1194,7 @@ function setLayout(body, cb) {
     error: msg('srv.football.selection', 'Choose at least one league or team before switching football scores on.') });
   if (next.widgets.calendar.enabled && !next.widgets.calendar.calendars.length) return cb({ ok: false,
     error: msg('srv.calendar.selection', 'Choose at least one calendar before switching Google Calendar on.') });
-  // A moved or emptied Internet TV row reorders, or removes from, its channels.
+  // A moved or emptied IPTV row reorders, or removes from, its channels.
   if (iptvModule && body.order && isArray(body.order.iptv)) iptvModule.setOrder(stringList(body.order.iptv, 100));
   if (body.haRow === true) next.hiddenRows = next.hiddenRows.filter(function (r) { return r !== 'ha'; });
   if (body.reset === true) {
@@ -2064,8 +2063,11 @@ function catalogueText() {
 
 /*
  * The Inputs tab's state for each HDMI input agrees with the HDMI view:
- * plugged in by the TV's input service, but with no powered source on the
- * cable and no picture, it is no signal, not connected. On copies: the
+ * plugged in by the TV's input service, but with no picture coming in, it is
+ * no signal, not connected. A source's +5V on the cable is not enough: a
+ * MacBook asleep on a C2's HDMI 2 kept it up, with no link, while the HDMI
+ * view said "Device seen, no signal", and so does every input with the TV
+ * off. Connected takes the receiver's link (PHY lock). On copies: the
  * devices are the cached list itself, and a flag set on it would be saved to
  * home-lists.json and differ from every fresh read, reloading the view each
  * time the list was read again.
@@ -2075,7 +2077,7 @@ function markNoSignal(c, done) {
   hdmiSignalFn(function (byInput) {
     c.devices = c.devices.map(function (d) {
       var sig = d && !d.unused && !d.kind && d.port ? byInput[d.port] : null;
-      if (!sig || sig.powered || sig.locked) return d;
+      if (!sig || sig.locked) return d;
       var copy = {};
       Object.keys(d).forEach(function (k) { copy[k] = d[k]; });
       copy.noSignal = true;
@@ -2954,7 +2956,7 @@ function openAirPlay(cb) {
 }
 
 /*
- * Plays an Internet TV channel full screen on Home: the view is launched with
+ * Plays an IPTV channel full screen on Home: the view is launched with
  * the channel in its parameters and opens its player on it.
  */
 function playChannel(pl, key, cb) {
@@ -2966,7 +2968,7 @@ function playChannel(pl, key, cb) {
 }
 
 /*
- * Opens Internet TV's guide on Home, for a source picked in Home Assistant's
+ * Opens IPTV's guide on Home, for a source picked in Home Assistant's
  * media player: the view is launched asking for its guide, as the remote's
  * Guide key does (lib/remotekeys).
  */
@@ -4100,7 +4102,7 @@ function beat(body) {
   if (body && typeof body.focused === 'boolean') {
     viewFocus = { focused: body.focused, visible: String(body.visible || ''), at: lastBeatAt };
   }
-  // Whether Internet TV is in front, its guide or a player: Home Assistant's media player shows IPTV then.
+  // Whether IPTV is in front, its guide or a player: Home Assistant's media player shows IPTV then.
   if (iptvModule && body && typeof body.iptv === 'boolean') iptvModule.front(body.iptv && viewInFront());
   beats++;
   if (wakeRequest && isStandalone() && foreground === HOME_APP && !viewCovered() && powerActive &&

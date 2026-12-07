@@ -1791,7 +1791,7 @@ function pipeRange(req, res, file, type) {
 }
 
 /*
- * Internet TV (lib/iptv). Nothing here carries a playlist's URL, user name
+ * IPTV (lib/iptv). Nothing here carries a playlist's URL, user name
  * or password back, except the play URL, which only the TV itself is given:
  * Home plays it in its own <video>.
  */
@@ -2086,7 +2086,7 @@ function handleRequest(req, res) {
     // longer has, or miss text it now does.
     // So is the script a custom launcher is given: a launcher written for a
     // newer one calls what an older copy lacks, and the playlist order Home calls.
-    // So are Internet TV's files, which Home hands its own functions to as it loads them.
+    // So are IPTV's files, which Home hands its own functions to as it loads them.
     var fresh = playlistAsset || ext === '.html' || ext === '.json' || path.basename(file) === 'home-calendar.css' ||
       /(^|\/)(i18n|home-kit|video-order|home-iptv|home-iptv-ui|widget-kit|widget-layout|home-widget-panel|home-widgets-view|home-football-view|home-calendar-view)\.js$|(^|\/)home-iptv\.css$/.test(file);
     var cacheHdr = fresh ? 'no-cache' : 'public, max-age=86400';

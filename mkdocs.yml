@@ -32,6 +32,12 @@ theme:
     - content.code.copy
     - search.highlight
 
+plugins:
+  - search
+  - redirects:
+      redirect_maps:
+        dashboard/internet-tv.md: dashboard/iptv.md
+
 nav:
   - Home: index.md
   - Getting started:
@@ -45,7 +51,7 @@ nav:
       - Home: dashboard/home.md
       - Home widgets: dashboard/widgets.md
       - Launchers: dashboard/launchers.md
-      - Internet TV: dashboard/internet-tv.md
+      - IPTV: dashboard/iptv.md
       - Inputs: dashboard/inputs.md
       - Remote: dashboard/remote.md
       - Apps: dashboard/apps.md

@@ -4,7 +4,7 @@
  * A row names the key in LG's settings service, its category, and the values
  * LG stores: for a switch, those for on and off; for a choice, each value
  * with its label; for a number, the range. store: 'string' is for a number
- * LG keeps as text, as it does the sound settings.
+ * LG expects written back as text.
  *
  * port and column place an HDMI input's rows in the dashboard's table.
  *
@@ -195,7 +195,10 @@ var ROWS = [
   { id: 'supportATMOS', section: 'sound', category: 'sound', key: 'supportATMOS', on: 'on', off: 'off', hideable: true,
     title: msg('srv.lgs.supportATMOS', 'Dolby Atmos'),
     desc: msg('srv.lgs.supportATMOS.desc', 'Enables Dolby Atmos processing for the TV’s built-in speakers.') },
-  { id: 'audioBalance', section: 'sound', category: 'sound', key: 'audioBalance', type: 'number', min: -50, max: 50, store: 'string',
+  // Factory defaults read back as "0", but LG's Settings app writes numbers
+  // (webOS 4.4.3 and 9.2.2) and webOS 9 audiooutputd (libumi) calls
+  // pbnjson::JValue::asNumber<int>() — strings are rejected and applied as 0.
+  { id: 'audioBalance', section: 'sound', category: 'sound', key: 'audioBalance', type: 'number', min: -50, max: 50,
     title: msg('srv.lgs.audioBalance', 'Balance'),
     desc: msg('srv.lgs.audioBalance.desc', 'Between the left and right TV speakers, and only those. At 0 both play at the same level.') },
   { id: 'autoVolume', section: 'sound', category: 'sound', key: 'autoVolume', on: 'on', off: 'off',
@@ -278,16 +281,17 @@ var ROWS = [
   { id: 'avSync', group: 'avsync', section: 'sound', category: 'sound', key: 'avSync', on: 'on', off: 'off', hideable: true,
     title: msg('srv.lgs.avSync', 'AV sync adjustment'),
     desc: msg('srv.lgs.avSync.desc', 'Enables manual lip-sync delay adjustments for the current input.') },
-  { id: 'avSyncSpeaker', group: 'avsync', section: 'sound', category: 'sound', key: 'avSyncSpeaker', type: 'number', min: 0, max: 60, store: 'string', hideable: true,
+  // Written as JSON numbers for the same reason as audioBalance above.
+  { id: 'avSyncSpeaker', group: 'avsync', section: 'sound', category: 'sound', key: 'avSyncSpeaker', type: 'number', min: 0, max: 60, hideable: true,
     title: msg('srv.lgs.avSyncSpeaker', 'TV speaker delay'),
     desc: msg('srv.lgs.avSyncSpeaker.desc', 'Adjusts the lip-sync delay for the TV speakers on the current input.') },
-  { id: 'avSyncSpdif', group: 'avsync', section: 'sound', category: 'sound', key: 'avSyncSpdif', type: 'number', min: 0, max: 60, store: 'string', hideable: true,
+  { id: 'avSyncSpdif', group: 'avsync', section: 'sound', category: 'sound', key: 'avSyncSpdif', type: 'number', min: 0, max: 60, hideable: true,
     title: msg('srv.lgs.avSyncSpdif', 'Optical & HDMI ARC delay'),
     desc: msg('srv.lgs.avSyncSpdif.desc', 'Adjusts the lip-sync delay for Optical and HDMI ARC on the current input.') },
-  { id: 'avSyncBtSurround', group: 'avsync', section: 'sound', category: 'sound', key: 'avSyncBtSurround', type: 'number', min: 0, max: 60, store: 'string', hideable: true,
+  { id: 'avSyncBtSurround', group: 'avsync', section: 'sound', category: 'sound', key: 'avSyncBtSurround', type: 'number', min: 0, max: 60, hideable: true,
     title: msg('srv.lgs.avSyncBtSurround', 'Bluetooth surround delay'),
     desc: msg('srv.lgs.avSyncBtSurround.desc', 'Adjusts the lip-sync delay for Bluetooth surround speakers on the current input.') },
-  { id: 'avSyncWisa', group: 'avsync', section: 'sound', category: 'sound', key: 'avSyncWisa', type: 'number', min: 0, max: 60, store: 'string', hideable: true,
+  { id: 'avSyncWisa', group: 'avsync', section: 'sound', category: 'sound', key: 'avSyncWisa', type: 'number', min: 0, max: 60, hideable: true,
     title: msg('srv.lgs.avSyncWisa', 'WiSA speakers delay'),
     desc: msg('srv.lgs.avSyncWisa.desc', 'Adjusts the lip-sync delay for WiSA speakers on the current input.') },
 
@@ -449,9 +453,10 @@ var ROWS = [
 
   /*
    * Multipoint white balance, as LG's Settings app has it on a C2 (webOS
-   * 9.2.2: 2, 10 or 22 points) and a B8 (4.4.3: 2 or 20 points). The method
-   * says which lists LG's menu shows and changes; the code value methods it
-   * hides are left out, as the TV reports them not visible. wbPoints is every
+   * 9.2.2: 2, 10 or 22 points) and a B8 (4.4.3: 2 or 20 points), and in HDR
+   * on a C1 (webOS 6: 10 or 22 points by code value, #1968). The method says
+   * which lists LG's menu shows and changes; the methods a context hides are
+   * left out, as the TV reports them not visible. wbPoints is every
    * point of the method, one row whatever the number of points (see
    * pointsRow); the lists it is made from are read as pointsData rows.
    */
@@ -856,12 +861,37 @@ function foregroundApp(ttl, cb) {
  * whiteBalanceRed10pt and the rest; on a B8 (4.4.3) 20 points in
  * whiteBalanceRed. ire is the key whose description lists the points' signal
  * levels, in the order of the lists' entries.
+ *
+ * The code value methods (HDR) keep the same lists. Their points are 10-bit
+ * code values instead: code is the key whose getSystemSettingValues answers
+ * a list of them for each mastering level ("540nit", "1000nit", "4000nit",
+ * read from /mnt/lg/cmn_data/hdrCodeValue.json and hdrCodeValue10pt.json),
+ * and LG's menu labels the points with the one for masterLuminanceLevel, in
+ * the order of the lists' entries (com.palm.app.settings on a C2).
  */
 var WB_POINTS = {
   '22': { ire: 'whiteBalanceIre', red: 'whiteBalanceRed', green: 'whiteBalanceGreen', blue: 'whiteBalanceBlue', luminance: 'adjustingLuminance' },
   '20': { ire: 'whiteBalanceIre', red: 'whiteBalanceRed', green: 'whiteBalanceGreen', blue: 'whiteBalanceBlue', luminance: 'adjustingLuminance' },
-  '10': { ire: 'whiteBalanceIre10pt', red: 'whiteBalanceRed10pt', green: 'whiteBalanceGreen10pt', blue: 'whiteBalanceBlue10pt', luminance: 'adjustingLuminance10pt' }
+  '10': { ire: 'whiteBalanceIre10pt', red: 'whiteBalanceRed10pt', green: 'whiteBalanceGreen10pt', blue: 'whiteBalanceBlue10pt', luminance: 'adjustingLuminance10pt' },
+  '22code': { code: 'whiteBalanceCodeValue', red: 'whiteBalanceRed', green: 'whiteBalanceGreen', blue: 'whiteBalanceBlue', luminance: 'adjustingLuminance' },
+  '10code': { code: 'whiteBalanceCodeValue10pt', red: 'whiteBalanceRed10pt', green: 'whiteBalanceGreen10pt', blue: 'whiteBalanceBlue10pt', luminance: 'adjustingLuminance10pt' }
 };
+
+/*
+ * A code value method's points, as text, for the mastering level on screen:
+ * cb(list) or cb(null) where the TV answers none for it. ttl as lunaCached.
+ */
+function codeLevels(keys, ttl, cb) {
+  if (!keys || !keys.code) return cb(null);
+  lunaCached('com.webos.service.settings/getSystemSettings', { category: 'other', keys: ['masterLuminanceLevel'] }, ttl, function (o) {
+    var level = o && o.settings && o.settings.masterLuminanceLevel;
+    if (typeof level !== 'string' || !level) return cb(null);
+    lunaCached('com.webos.service.settings/getSystemSettingValues', { category: 'picture', key: keys.code }, ttl, function (v) {
+      var list = v && v.returnValue !== false && v[level];
+      cb(Array.isArray(list) && list.length ? list.map(String) : null);
+    });
+  });
+}
 var WB_CHANNELS = ['red', 'green', 'blue', 'luminance'];
 
 /*
@@ -882,13 +912,14 @@ function pointLevels(d) {
  * Every point of the white balance method on screen, as one row: its signal
  * levels and, for each colour and the brightness the TV keeps a list for, the
  * value at each, the range, and LG's default. Left out for two points, for a
- * code value method, and where a list's length does not match the levels.
+ * code value method whose points the TV does not list, and where a list's
+ * length does not match the levels.
  */
-function pointsRow(store, descs, factory) {
+function pointsRow(store, descs, factory, codes) {
   var row = rowById('wbPoints');
   var method = store.whiteBalanceMethod;
   var keys = WB_POINTS[method];
-  var levels = keys && pointLevels(descs[keys.ire]);
+  var levels = keys && (keys.code ? codes : pointLevels(descs[keys.ire]));
   if (!levels || !levels.length) return null;
   var channels = [];
   WB_CHANNELS.forEach(function (c) {
@@ -904,6 +935,8 @@ function pointsRow(store, descs, factory) {
   if (!channels.length) return null;
   var out = { id: row.id, section: 'picture', type: 'points', group: row.group, title: row.title, desc: row.desc,
     method: method, levels: levels, channels: channels };
+  // Code values rather than percentages of the signal.
+  if (keys.code) out.unit = 'code';
   var md = descs.whiteBalanceMethod;
   if (md && md.active === false) out.active = false;
   return out;
@@ -944,11 +977,19 @@ function collect(section, cb, ttl, descTtl) {
   var descs = {};
   var factory = {};
   var colourSystem = null;
+  var codes = null;
   var appId = null;
   var i = 0;
   if (rows.some(function (r) { return r.perApp; })) foregroundApp(ttl, function (id) { appId = id; next(); });
   else next();
   function next() {
+    if (i >= stores.length && sections.indexOf('picture') !== -1 && codes === null) {
+      // A code value method's points are listed for the mastering level.
+      var method = values.picture && values.picture.whiteBalanceMethod;
+      if (WB_POINTS[method] && WB_POINTS[method].code) {
+        return codeLevels(WB_POINTS[method], ttl, function (list) { codes = list || false; next(); });
+      }
+    }
     if (i >= stores.length) {
       // Video Range kept for each colour system needs the one on screen.
       var split = rows.some(function (r) {
@@ -981,7 +1022,7 @@ function collect(section, cb, ttl, descTtl) {
       out.push(rowValue(r, v, desc, storeOf(r) === 'picture' ? ofColourSystem(r, factory[r.key], colourSystem) : undefined));
     });
     if (sections.indexOf('picture') !== -1) {
-      var points = pointsRow(values.picture || {}, descs.picture || {}, factory);
+      var points = pointsRow(values.picture || {}, descs.picture || {}, factory, codes || null);
       if (points) out.push(points);
       colourManagementState(out, dims.picture);
     }
@@ -1183,13 +1224,16 @@ function setPoint(r, value, cb) {
     var keys = WB_POINTS[now.whiteBalanceMethod];
     if (!keys) return cb(refused);
     var key = keys[value.channel];
-    luna('com.webos.service.settings/getSystemSettingDesc', { category: 'picture', keys: ['whiteBalanceMethod', keys.ire, key] }, function (d) {
+    luna('com.webos.service.settings/getSystemSettingDesc', { category: 'picture', keys: ['whiteBalanceMethod', keys.ire || keys.code, key] }, function (d) {
       var desc = {};
       ((d && d.results) || []).forEach(function (x) { desc[x.key] = describe(x); });
       var own = desc[key];
       if (!own || !own.visible || own.active === false || (desc.whiteBalanceMethod && desc.whiteBalanceMethod.active === false)) return cb(refused);
       if (typeof own.min !== 'number' || typeof own.max !== 'number' || value.value < own.min || value.value > own.max) return cb(bad);
-      var levels = pointLevels(desc[keys.ire]);
+      if (!keys.code) return write(pointLevels(desc[keys.ire]));
+      codeLevels(keys, 0, write);
+    });
+    function write(levels) {
       luna('com.webos.service.settings/getSystemSettings', { category: 'picture', keys: [key] }, function (got) {
         var list = got && got.settings && got.settings[key];
         if (!levels || !Array.isArray(list) || list.length !== levels.length || value.point >= list.length) return cb(refused);
@@ -1203,7 +1247,7 @@ function setPoint(r, value, cb) {
           cb(res && res.returnValue ? { ok: true } : { ok: false, error: msg('srv.lgs.refused', 'The TV did not take the change.') });
         });
       });
-    });
+    }
   });
 }
 
