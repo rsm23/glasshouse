@@ -15,7 +15,7 @@ Preview cards at the top of the **Home** tab switch between five launcher option
 | **[Custom](#custom-launcher)** | Replaces LG's Home with an uploaded `.ipk`/`.zip`/`.html` app or a full-screen web URL (such as Home Assistant). | Same as Glasshouse Home |
 
 > [!NOTE]
-> On webOS 2 and 3, which have no remote key filters, Glasshouse takes the Magic Remote's Home press before LG sees it, so Home opens Glasshouse Home straight away (a 60UJ6519, webOS 3.9.3). Holding Home still opens LG's ribbon, and three quick presses give the button back to LG until Glasshouse Home is switched off and on again or Glasshouse restarts. With the standard remote, Glasshouse Home opens just after the press, so LG's ribbon shows for about a second first; see [why](../tested-tvs.md#why-some-versions-are-not-offered).
+> On webOS 2 and 3, which have no remote key filters, Glasshouse takes the Home press before LG sees it on both the Magic Remote and (where the TV has `LGE Simple Premium`) the standard IR remote, so Home opens Glasshouse Home straight away (a 60UJ6519, webOS 3.9.3). Holding Home still opens LG's ribbon, and three quick presses give the remotes back to LG until Glasshouse Home is switched off and on again or Glasshouse restarts. On a TV without `LGE Simple Premium`, the standard remote opens Glasshouse Home just after LG's ribbon; see [why](../tested-tvs.md#why-some-versions-are-not-offered).
 >
 > On webOS 4 (tried on a B8), LG's launcher is an in-compositor ribbon and Glasshouse Home runs as a standalone app (`com.tvweb.home`) launched by the remote key filter, so **Back** dismisses it. On webOS 5 and 6 (tried on a CX, C1 and B1), running standalone avoids app-manager restarts that break DRM/audio on takeover mounts, and switching launchers keeps the app manager and open apps running. On webOS 7, 9, 10 and 11, Glasshouse Home is bind-mounted over LG's Home without modifying the root filesystem.
 
@@ -58,7 +58,7 @@ Its app, `com.tvweb.homebar`, has no tile of its own. It is kept loaded in the b
 
 The Home button on the web dashboard's remote opens it too. A phone remote app that opens LG's Home directly, rather than pressing Home, opens LG's Home, as Glasshouse Bar leaves it in place. With the Magic Remote, a notch of the scroll wheel moves the row a tile, and resting the pointer near either end of the row steps it along, as on Glasshouse Home. **Smooth scrolling**, under Animations on the Home tab, applies to the Bar too: off, the row jumps rather than glides.
 
-When the Home Assistant control bar has at least one entity, **Home Assistant bar tile**, under **Glasshouse Bar** on the Home tab and in the TV app, adds a **Home Assistant** tile at the end of Glasshouse Bar that opens the [Home Assistant control bar](../HOME-ASSISTANT.md#home-assistant-control-bar).
+**Clock**, under **Glasshouse Bar** on the Home tab and in the TV app, switches the time above the right end of Glasshouse Bar and the Home Assistant bar on or off (on by default). When the Home Assistant control bar has at least one entity, **Home Assistant bar tile**, under **Glasshouse Bar** on the Home tab and in the TV app, adds a **Home Assistant** tile at the end of Glasshouse Bar that opens the [Home Assistant control bar](../HOME-ASSISTANT.md#home-assistant-control-bar).
 
 ![Glasshouse Bar along the bottom of the TV screen with the focused Home Assistant shortcut tile at the end and the matching clock above](../screenshots/home-bar-ha.png)
 
