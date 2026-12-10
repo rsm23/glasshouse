@@ -533,7 +533,10 @@ read, no write when auto launch was already off, and a refused takeover with
 and without an earlier hold. Wake cases cover source changes, standby,
 server stop and switch-off, including delayed power-on reason replies, and
 a wake with Quick Start+ on, where LG's own auto launch value is read and
-nothing is opened with Home already in front.
+nothing is opened with Home already in front on takeover TVs. On webOS 5
+and 6, an unresponsive resident Home page is recovered, while a visible,
+focused heartbeat or a tile choice cancels it. The same boot input returning
+within eight seconds is recovered once across LG Home’s late handoff.
 
 ## Home Assistant
 

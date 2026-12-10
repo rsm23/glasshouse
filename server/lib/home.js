@@ -4451,9 +4451,11 @@ function foregroundChanged(id) {
   if (id && id !== homeId && id !== was) otherOpenedAt = nowMs();
   // Leaving Glasshouse Home for an input is the owner's move, not a boot input
   // (except on webOS 5/6 when LG's Home is what the wake is waiting to cover,
-  // and getForegroundAppInfo kept naming Glasshouse Home from before standby).
+  // and getForegroundAppInfo kept naming Glasshouse Home from before standby,
+  // or while its same-input recovery still waits out LG's late handoff).
   if (id !== was) {
-    if (was === homeId && !(wakeRequest && lgHomeAtWake(wakeRequest.input))) cancelWake();
+    if (was === homeId && !(wakeRequest && lgHomeAtWake(wakeRequest.input)) &&
+        !(wakeReopen && lgHomeOpensOnClose())) cancelWake();
     else wakeSeen(id);
   }
   if (legacyAppPending) tryRemoveLegacyApp();
@@ -4794,13 +4796,12 @@ function powerStateChanged(raw) {
   if (!names.powerState(powerState).systemOn) viewOpenedSinceStandby = false;
   if (was === null || names.powerState(was).systemOn || !names.powerState(powerState).systemOn) return;
   if (!readConfig().enabled) return;
-  // Home already in front (with no LG Home to cover on webOS 5/6), or a tile
-  // already opened from it while waking (#2004): do not arm a wake open, or
-  // leaving Home for Live TV / HDMI within WAKE_SETTLE_MS would be mistaken
-  // for a boot input and reopen Home over it.
+  // A tile choice during the wake must not be mistaken for a boot input.
+  // On webOS 5/6, sam may still name the unresponsive resident Home page;
+  // its focused heartbeat cancels recovery once it has resumed.
   var homeId = isStandalone() ? HOME_APP : LG_HOME;
   var over = wakeFront();
-  if ((!over && foreground === homeId) || viewOpenedSinceStandby) return;
+  if ((!over && foreground === homeId && !lgHomeOpensOnClose()) || viewOpenedSinceStandby) return;
   var request = { input: over };
   wakeRequest = request;
   // sam can report no window, or the resident standalone page, while the CX resumes.
