@@ -1061,6 +1061,17 @@ function saverRows(d) {
                press: nsArt ? t('tv.saver.allow.off', 'Press OK to switch off') : t('tv.noSignal.on', 'Press OK to switch on'),
                hint: t('inputs.noSignal.artDescTv', 'The picture frame\u2019s pictures, with \u201cNo Signal\u201d on each picture\u2019s label. Pick them in Picture frame settings, on the Screensaver or Inputs tab of the dashboard in a browser.') });
     }
+    // Glasshouse's own screen savers that can be the No Signal screen, each with "No Signal" over it.
+    var saverList = d.noSignal.savers || [];
+    for (var si = 0; si < saverList.length; si++) {
+      var sv = saverList[si];
+      var svOn = nsMode === sv.id;
+      r.push({ label: t('inputs.noSignal.saverTv', 'Screen saver: {name}', { name: sv.label }),
+               value: svOn ? t('common.on', 'On') : t('common.off', 'Off'), cls: svOn ? 'on' : 'off',
+               act: 'plainNoSignal', target: sv.id, on: svOn,
+               press: svOn ? t('tv.saver.allow.off', 'Press OK to switch off') : t('tv.noSignal.on', 'Press OK to switch on'),
+               hint: t('inputs.noSignal.saverDesc', 'One of Glasshouse\u2019s screen savers, with \u201cNo Signal\u201d drifting over it.') });
+    }
     var customList = d.noSignal.customScreens || [];
     for (var ci = 0; ci < customList.length; ci++) {
       var cs = customList[ci];
@@ -1328,8 +1339,8 @@ function glasshouseHomeRows(d) {
              value: d.hideLgHomeAtStart ? t('common.on', 'On') : t('common.off', 'Off'), cls: d.hideLgHomeAtStart ? 'on' : 'off',
              act: can ? 'homeHideLg' : null, on: !!d.hideLgHomeAtStart,
              press: d.hideLgHomeAtStart ? t('tv.press.switchOff', 'Press OK to switch off') : t('tv.home.hideLg.on', 'Press OK, then again, to hide it'),
-             hint: t('home.hideLgDesc', 'For about 25 seconds after a cold start, until Glasshouse Home takes its place, LG’s Home opens as a black screen instead of its own.'),
-             warn: t('home.hideLgWarn', 'Warning: If Glasshouse stops running (for example after a firmware update removes root), LG’s Home will stay black until it is put back over SSH.') });
+             hint: t('home.hideLgDesc', 'After a cold start, LG’s Home is kept off the screen until Glasshouse Home opens: as a black screen for about 25 seconds on webOS 9, and with Glasshouse Home in its place from the start on webOS 11. On webOS 11, switching this or Glasshouse Home off takes effect after the next restart.'),
+             warn: t('home.hideLgWarn', 'Warning: If Glasshouse stops running (for example after a firmware update removes root), the TV’s Home will stay black until it is put back over SSH.') });
   }
   if (d.supported.ok && d.layout) {
     var picOn = d.layout.picture === true;

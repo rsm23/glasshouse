@@ -19,7 +19,7 @@
  * first 4096 bytes of a downloaded tvweb.js for this line (up to 0.82.2), and
  * refuses a release where it is further down (#586).
  */
-var TVWEB_VERSION = '0.168.0';
+var TVWEB_VERSION = '0.170.0';
 
 var http = require('http');
 var fs = require('fs');
@@ -723,6 +723,8 @@ function detectRemotes(cb) {
   });
 }
 remoteKeys.init({ detectRemotes: detectRemotes, luna: luna, subscription: lunaTransport.Subscription, services: servicesModule, inputNames: telemetry.inputNameMap, stateDir: __dirname,
+  // Whether the picture is HDR, for Glasshouse's volume looks to be dimmed.
+  readPicture: telemetry.getPictureEngineInfo,
   port: CONFIG.port,
   webosVersion: telemetry.detectWebosVersion(),
   lunaUrgent: lunaTransport.callUrgent,
@@ -892,7 +894,11 @@ require('./lib/art').init({
   watchKeys: function (on) { if (!on || remotebuttons.isSupported()) remotebuttons.want('art', on); }
 });
 // A mount does not outlive a reboot: the plain No Signal screen is mounted again.
-nosignal.init({ luna: luna, config: CONFIG, inputNames: telemetry.inputNameMap });
+nosignal.init({ luna: luna, config: CONFIG, inputNames: telemetry.inputNameMap,
+  // A screen saver shown for No Signal is drawn at the level it is as the screen saver.
+  saverLevel: function () { return screensavers.tunedLevel(screensavers.screensaverBrightness()); },
+  // A folder an update left behind under an old name is not offered, as the Screensaver tab leaves it out.
+  skipSavers: Object.keys(screensavers.RENAMED).concat(screensavers.RETIRED_BUILTINS) });
 nosignal.apply();
 telemetry.init({
   luna: luna,
