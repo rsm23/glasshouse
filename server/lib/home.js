@@ -5263,7 +5263,7 @@ function init(opts) {
   widgets.init({ stateDir: stateDir });
   search.init({ luna: lunaFn, Subscription: opts.Subscription, apps: launchPoints,
     opened: function (id) { noteOpened('app', id); }, enabled: function () { return readConfig().search; },
-    blockedBy: opts.blockedBy, appInfoLaunch: isStandalone });
+    blockedBy: opts.blockedBy, appInfoLaunch: isStandalone, jellyfin: { stateDir: stateDir } });
   takeover.init({
     luna: lunaFn,
     samrescan: opts.samrescan || null,
