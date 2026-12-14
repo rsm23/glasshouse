@@ -247,6 +247,7 @@ async function homeUndoPreset() {
 
 let homeTopView = 'launchers';
 const homeCommCache = {};
+let homeCommAutoChecked = false;
 
 function setHomeTopView(view) {
   homeTopView = view === 'community' ? 'community' : 'launchers';
@@ -277,17 +278,26 @@ function syncHomeTopView() {
 function homeSyncCommunityPreviews(items) {
   if (!Array.isArray(items)) return;
   let changed = false;
+  const seen = {};
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     if (!it || !it.id) continue;
+    seen[it.id] = true;
     const prev = homeCommCache[it.id] || {};
     const nextPrev = it.previewUrl || prev.previewUrl || '';
     const nextDesc = it.description || prev.description || '';
-    if (nextPrev !== prev.previewUrl || nextDesc !== prev.description) {
-      homeCommCache[it.id] = { previewUrl: nextPrev, description: nextDesc };
+    const nextUpd = (it.installed && it.updateAvailable && !it.revoked && it.version) ? it.version : '';
+    if (nextPrev !== prev.previewUrl || nextDesc !== prev.description || nextUpd !== (prev.updateVersion || '')) {
+      homeCommCache[it.id] = { previewUrl: nextPrev, description: nextDesc, updateVersion: nextUpd };
       changed = true;
     }
   }
+  Object.keys(homeCommCache).forEach(k => {
+    if (!seen[k] && homeCommCache[k].updateVersion) {
+      homeCommCache[k].updateVersion = '';
+      changed = true;
+    }
+  });
   if (changed && homeStatus && homeStatus.launchers && Array.isArray(homeStatus.launchers.launchers)) {
     renderHome();
   }
@@ -359,6 +369,16 @@ function homePreviewTiles(count) {
 function renderLauncherPreview(kind, st) {
   const clock = st && st.clockHour12 ? '9:40' : '21:40';
   if (kind === 'lg') {
+    const webosMajor = parseInt(String((st && st.supported && st.supported.webos) || ''), 10) || 0;
+    if (webosMajor > 0 && webosMajor <= 5) {
+      return `<span class="hm-s hm-s-lg-ribbon">
+        <span class="hm-bar-scene"></span>
+        <span class="hm-bar-shade"></span>
+        <span class="hm-lg-rib-row">
+          <i class="r1 on"></i><i class="r2"></i><i class="r3"></i><i class="r4"></i><i class="r5"></i><i class="r6"></i><i class="r7"></i>
+        </span>
+      </span>`;
+    }
     return `<span class="hm-s hm-s-lg">
       <span class="hm-lg-top"><i></i><i></i><i></i></span>
       <span class="hm-lg-hero"><span></span><span></span></span>
@@ -758,13 +778,12 @@ function renderHome() {
   if (modeGrid && customBtn) {
     modeGrid.querySelectorAll('.home-comm-card').forEach(n => n.remove());
     const commLaunchers = unavailable ? [] : homeLaunchersKept().filter(l => l.id.indexOf('community-') === 0);
-    let missingMeta = false;
     commLaunchers.forEach(l => {
       const slug = l.id.slice('community-'.length);
       const cached = homeCommCache[slug] || {};
       const prev = l.preview || cached.previewUrl || '';
       const desc = l.description || cached.description || t('home.communityCardFallback', 'Installed community launcher.');
-      if (!prev || !l.description && !cached.description) missingMeta = true;
+      const upd = cached.updateVersion || '';
       const metaParts = [];
       if (l.author) metaParts.push(t('ss.by', 'by {author}', { author: l.author }));
       if (l.version) metaParts.push('v' + l.version);
@@ -780,6 +799,7 @@ function renderHome() {
           ${prev ? `<img class="ss-preview" src="${esc(prev)}" alt="" loading="lazy" decoding="async" onerror="this.hidden=true;this.nextElementSibling.hidden=false;">` : ''}
           <div class="ss-thumb-empty"${prev ? ' hidden' : ''}>${fallbackSvg}</div>
           <span class="ss-card-badge"${on ? '' : ' hidden'}>${on ? `<span class="ss-live-dot" aria-hidden="true"></span>${esc(inUse)}` : ''}</span>
+          ${upd ? `<span class="ss-card-upd">${esc(t('community.updateBadge', 'Update v{version}', { version: upd }))}</span>` : ''}
         </div>
         <div class="ss-card-body">
           <div class="ss-name">${esc(l.title)}</div>
@@ -788,7 +808,8 @@ function renderHome() {
         </div>`;
       modeGrid.insertBefore(card, customBtn);
     });
-    if (missingMeta && typeof commState === 'object' && commState.launcher && !commState.launcher.loaded && !commState.launcher.busy && typeof loadCommunity === 'function') {
+    if (!homeCommAutoChecked && commLaunchers.length > 0 && typeof commState === 'object' && commState.launcher && !commState.launcher.loaded && !commState.launcher.busy && typeof loadCommunity === 'function') {
+      homeCommAutoChecked = true;
       loadCommunity('launcher', false);
     }
   }
