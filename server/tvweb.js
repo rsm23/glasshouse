@@ -19,7 +19,7 @@
  * first 4096 bytes of a downloaded tvweb.js for this line (up to 0.82.2), and
  * refuses a release where it is further down (#586).
  */
-var TVWEB_VERSION = '0.175.0';
+var TVWEB_VERSION = '0.177.0';
 
 var http = require('http');
 var fs = require('fs');
@@ -932,6 +932,7 @@ screensavers.init({
   mediaState: telemetry.readMediaState,
   homeVideoBackground: function () { return !!(glasshouseHome && glasshouseHome.videoBackgroundActive()); },
   haEntity: haEntity,
+  installPreviewApp: function (runtime, cb) { tvApp('install', cb, 'saver-preview-' + runtime + '-app'); },
   // The News saver's feeds are those on the Home tab.
   newsFeeds: glasshouseHome ? function () { return glasshouseHome.newsFeeds(); } : undefined
 });
@@ -971,6 +972,7 @@ telemetry.init({
 resettime.init({ luna: luna, config: CONFIG, alwaysOnSupported: telemetry.alwaysOnSupported });
 
 var liveState = stateModule.init({
+  keepApplication: true,
   inputNameMap: telemetry.inputNameMap,
   inputKey: telemetry.inputKey,
   formatSoundOutput: telemetry.formatSoundOutput,
@@ -1087,6 +1089,7 @@ controls.init({
   clearLunaCache: clearLunaCache,
   config: CONFIG,
   pointerChanged: function () { if (!pointer.isEnabled()) pointer.stop(); },
+  outputPreferenceChanged: audioCapabilities.refreshOutputPreference,
   telemetry: telemetry,
   oled: oled,
   privacy: privacy,
@@ -1121,6 +1124,15 @@ controls.init({
 });
 
 var doControl = controls.doControl;
+if (!CLI_MODE) audioCapabilities.initOutputPreference({
+  config: CONFIG,
+  state: liveState,
+  control: doControl,
+  onRestored: function (event) {
+    if (!activeMqttClient || !activeMqttClient.connected) return;
+    activeMqttClient.publish(activeMqttTopics.eventsSoundOutputRestored, JSON.stringify(event), false);
+  }
+});
 
 
 
@@ -2749,6 +2761,9 @@ function startGlasshouseHome() {
       return list.filter(function (c) { return typeof c === 'string' && c; });
     },
     version: TVWEB_VERSION,
+    luna: luna,
+    Subscription: lunaTransport.Subscription,
+    busSubscribe: lunaTransport.busSubscribe,
     onChange: function () { iptvLineupChanged(); },
     onFront: function () { iptvFrontChanged(); },
     onReminder: askReminder,
@@ -2853,6 +2868,7 @@ if (!CLI_MODE) {
 
   screensavers.restageScreensaver();
   screensavers.adoptLaunched();
+  screensavers.clearOldPreviews();
 
   // Started here so its start positions are taken now; without a hostname in
   // config it sends nothing until it has the device name to send as.
@@ -2888,8 +2904,10 @@ if (!CLI_MODE) {
 
   history.init({ config: CONFIG, luna: luna, liveState: liveState, appTitle: telemetry.appTitle });
   history.start();
-  perfHistory.init({ liveState: liveState, presentCpus: telemetry.presentCpus, socTemp: telemetry.socTemp, socMhz: telemetry.socMhz });
+  perfHistory.init({ liveState: liveState, appTitle: telemetry.appTitle, presentCpus: telemetry.presentCpus, socTemp: telemetry.socTemp, socMhz: telemetry.socMhz });
   perfHistory.start();
+  liveState.startGroup('application');
+  screensavers.onLaunchedChange(perfHistory.screensaverChanged);
   // The HDMI view's link error counts, kept from when a link comes up.
   require('./lib/hdmilink').startTally(telemetry.readHdmiReceiverStatus);
   storageScan.init({

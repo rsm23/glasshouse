@@ -536,6 +536,13 @@ its other end read `connected: true`, `hdmiPlugIn: false`, ports with no cable
 (#1382), as the G3 does. So `connected` tells a cable apart only on a TV where
 some port reports it `false`; the Metrics tab shows such a port as Cable only.
 
+### A receiver with two CEC roles (C1, webOS 6.5.3)
+
+In [#929](https://github.com/rorygallagher2024/glasshouse/issues/929), the
+OLED65C1PUB listed a Sony STR-AN1000 twice at depth 1 on HDMI 2. The entries
+had the same name and physical address (8192, or 2.0.0.0), with logical
+addresses 3 for the tuner and 5 for the audio system.
+
 ### Selecting and waking a source through a receiver (G3, webOS 9.2.2)
 
 LG's installed `InputPicker/Controllers/ConnectionsInterfaces/Interfaces.qml`
@@ -840,6 +847,15 @@ Found while playing a Ring doorbell's live view in the camera card, on 10 Decemb
 - **The B8's browser** (Chrome 53) has only `webkitRTCPeerConnection`, no `RTCRtpReceiver` and no `MediaStreamTrackProcessor` or `VideoDecoder`: frames could only be shown through `<video>`. It keeps the stills.
 - **A Ring camera's stills stop once its live view starts**: the card's picture went black for about two seconds between the two, until the card held the last still instead.
 - **A Generic camera with only a stream URL** (an RTSP feed of the same Ring cameras) gives a still from `camera_proxy` in about 3.7 s, but `camera_proxy_stream` (MJPEG) ends at once with no frames, so its card shows no picture on a TV without video.
+
+## WebRTC frames on webOS 11 (G5, webOS 11.2.0)
+
+Found on 11 December 2026 on an OLED G5 (webOS 11.2.0, Chrome 132), playing a Frigate camera (Home Assistant 2026.12.2, its built-in go2rtc) and a Ring doorbell's live view in the camera card over WebRTC.
+
+- **A WebRTC track's frames read as black.** The connection came up and frames arrived through `MediaStreamTrackProcessor` at the camera's rate, reporting `I420` at the picture's size (720x720), but every byte `copyTo` gave was zero, and the card drew black. The track is decoded in hardware, whose frames cannot be read here, as with WebCodecs' hardware decoding on the C3 (above).
+- **Encoded insertable streams work.** With `encodedInsertableStreams: true` in the `RTCPeerConnection` config, `receiver.createEncodedStreams()` hands over the encoded H.264 frames (`type` `key` or `delta`, the RTP timestamp, the payload type in `getMetadata()`), Annex B with no `description` needed. Fed to WebCodecs' `VideoDecoder` with `prefer-software`, they decode to frames that draw with the right colours. Frames not written back to the stream's `writable` never reach the browser's own decoder.
+- **Times.** The answer came about 0.3 s after the offer, and go2rtc's first frame is a key frame: the Frigate camera's first frame was drawn about 0.7 s after the card. Ring's live view (`avc1.4d001f`) gave its first frame in about 3.7 s.
+- **`camera/capabilities`** gives a camera's `frontend_stream_types`, which are what Home Assistant's dashboard plays: `["hls", "web_rtc"]` for a Frigate camera with go2rtc, `["web_rtc"]` for Ring's live view.
 
 ## Broadcast HDR and preview metadata (G3, webOS 9.2.2)
 
@@ -3233,6 +3249,8 @@ worker reads from `/dev/input`. On an LCD TV (or when Screen Saver is disabled
 in LG's settings), tvpower refuses `turnOnScreenSaver` with `screenSaverEnabled value is off`;
 falling back to launching the screensaver app directly allows the manual trigger to start it.
 
+On an OLED65B8SLC (webOS 4.4.3), `tvpowerd` matches `responseScreenSaverRequest` against both `clientName` and the subscriber's own Luna bus connection (`clientID`). Subscribing with `luna-send -i` and replying with a separate `luna-send` process returns `returnValue: true` yet logs `clientID / clientName is not exist` and proceeds to `Screen Saver` (even when both pass the same `-a <appId>`). Subscribing and replying on the same `palmbus.Handle('', false)` vetoes the screen saver (`ack: false`) cleanly, and cancelling the subscription restores normal screen saver behaviour.
+
 ## Panel care holding the screen saver back (webOS 9.2.2, G3)
 
 `ls-monitor -c` (`/usr/sbin/ls-monitor`, run as root with a terminal: over a
@@ -4458,6 +4476,25 @@ re-wrote that input's EDID and hot-plugged it, and the app stayed in front.
   `FavoriteChannels` (whose `SuperRibbon` names the ribbon) and LG's other QML
   modules.
 
+## Separate screen saver previews (OLED55CX6LA, webOS 5.6.2)
+
+The developer install service accepts a hidden `type: qml` app. SAM runs its
+`main.qml` through `qml-runner`. A `Loader` can load a packaged screen saver's
+window from that app's own folder. With the preview app's ID and window type
+`_WEBOS_WINDOW_TYPE_OVERLAY`, the window appears over Glasshouse Home while
+the foreground app remains Home. A hidden Web app with `defaultWindowType:
+overlay` behaves the same way. Closing either app removes its overlay
+without a change to the foreground app or the system screen saver's mount.
+
+On an OLED65B8SLC (webOS 4.4.3), `appInstallService/dev/install` writes the
+`type: qml` preview app to `/media/developer/apps/`, but SAM rejects it as
+`Unsupported Application Type` (`launch` answers `not exist`). Launching
+`/usr/bin/qml-runner --main <preview-app>/main.qml` directly with
+`XDG_RUNTIME_DIR=/tmp/xdg`, `QT_QPA_PLATFORM=wayland`,
+`QT_WAYLAND_SHELL_INTEGRATION=webos`, and
+`QT_WAYLAND_HARDWARE_INTEGRATION=wayland-egl` draws the `_WEBOS_WINDOW_TYPE_OVERLAY`
+window above the active source cleanly, and `SIGTERM` closes it.
+
 ## A web app as the screen saver (OLED65C5PUA, webOS 10.3.1)
 
 Measured on 5 November 2026, with LG's screen saver app's folder bind-mounted
@@ -5005,15 +5042,19 @@ a normative DTS specification.
 
 Reports collected from the Server tab's compatibility prompts:
 
+- **webOS 2.2.3 (49UF850V-ZB, `#2103`):** 60 calls over palmbus with 0 fallbacks; Privacy loaded in 0.02 s (down from 1.2 s) and Apps in 0.3 s (down from 1.8 s). Added to `tried`.
 - **webOS 5.6.2 (OLED65CXPUA, `#1857`):** worked cleanly across remote navigation, volume, screen/TV power, input switching, picture modes, metrics and MQTT entities, with only `com.webos.service.audio/master/getVolume` falling back (`Message status unknown.`).
 - **webOS 6.5.3 (OLED55C17LB, `#1844`):** worked with 14 calls falling back to `luna-send`: `audio/master/getVolume` and `panelcontroller` (`getPanelUsageTime`, `getOledCellInfo`, `getOledTconInfo`) refused; `admanager/getAdid` and `sdx/getHttpHeaderForServiceRequest` answered with differing shapes; `preloadmanager/setPreloadPolicy`, `applicationManager/listApps` and `getAppInfo`, `oledepl` (`getGlobalStressReduction`, `getTemporalPeakControl`), `settings/getSystemSettings`, `settingsservice/getSystemSettings` and `mrcu/getConnectionStatus` got no answer.
 - **webOS 7.3.0 (OLED55A26LA, `#1873`):** worked for app launches with 13 fallbacks (`panelcontroller`, `audio/master/getVolume`, `apiadapter/tv/getChannelCurrentProgramInfo` refused; `bluetooth2/device/getStatus`, `settings/getSystemSettings`, `settings/getSystemSettingDesc`, `applicationManager/getAppInfo` and `launch`, `oledepl/getGlobalStressReduction`, `utp.boot/getLastChannelId`, `mrcu/getConnectionStatus` unanswered).
 - **webOS 7.3.1 (OLED65C2PSC, `#1874`):** worked with no logged fallbacks, though enabling palmbus switched audio output from HDMI ARC to TV Speakers once.
+- **webOS 7.6.0 (55NANO763QA, `#2088`):** enabling palmbus cut audio and froze Glasshouse; `com.webos.service.audio/master/getVolume` got no answer through palmbus.
 - **webOS 10.1.0 (OLED65C54LA, `#1868`):** `audio/master/getVolume` and `panelcontroller/getPanelUsageTime` refused, `settings/getSystemSettingValues` unanswered, and both HDMI ARC and internal speaker audio stopped after ~5 minutes.
 - **webOS 10.2.2 (OLED55CS6LA, `#1871`):** ran 24 hours without issues with 5 fallbacks (`audio/master/getVolume`, `panelcontroller/getPanelUsageTime` and `admanager/getAdid` refused; `tvpower/power/powerOff` and `settings/getSystemSettings` unanswered).
+- **webOS 10.3.0 / 10.3.1 (OLED42C34LA, 65UT81006LA, `#1999`):** worked cleanly on both TVs (`audio/master/getVolume` and `panelcontroller/getPanelUsageTime` refused on both, plus `admanager/getAdid` and `oledepl/getGlobalStressReduction` on C3).
+- **webOS 10.3.1 (OLED55C24LA, `#1874`):** `crashd` logged `audiod__Linux Crash: audiod crashes at location libc.so.6(+0x21ca6)` on the first `com.webos.service.audio/master/getVolume` call over palmbus; `audiod` respawned ~0.5 s later on `tv_speaker`, dropping HDMI ARC.
 - **webOS 11.2.0 (55QNED72B6B, `#1869`):** palmbus binding was unavailable on the TV.
 
-Across webOS 5, 6, 7 and 10, `com.webos.service.audio/master/getVolume` was consistently refused with `Message status unknown.` (and went unanswered on webOS 9), while `panelcontroller/getPanelUsageTime` and `settings/getSystemSettings` fell back across webOS 6, 7 and 10. Audio side-effects on 7.3.1 and 10.1.0 hold webOS 7 and 10 out of `tried` until investigated.
+Across webOS 5, 6, 7 and 10, `com.webos.service.audio/master/getVolume` was consistently refused with `Message status unknown.` (and went unanswered on webOS 7.6 and 9.2), because calling `audiod`'s `master/*` endpoint over palmbus segfaults `audiod`. `lib/luna.js` now routes `com.webos.service.audio/master/*` straight through `luna-send` without touching palmbus. `panelcontroller/getPanelUsageTime` and `settings/getSystemSettings` fall back cleanly across webOS 6, 7 and 10. webOS 7 and 10 stay out of `tried` until `#1868`, `#1874` and `#2088` re-test with the `master/*` bypass.
 
 ## An ARC receiver's volume in the CEC log (OLED65C44LA, webOS 10.3.1)
 
