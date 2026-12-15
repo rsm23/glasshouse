@@ -142,6 +142,7 @@ var haCameraModule = null;
 var updaterModule = null;
 /** @type {typeof import('./logs')} */
 var logsModule = null;
+var debugConfigured = false;
 var tvAppFn = null;
 var restartSelfFn = null;
 /** @type {typeof import('./repo')} */
@@ -1574,9 +1575,26 @@ function lgHomeOptions(glasshouseHome, cb) {
  * but the layout and what is open, so it needs no allowControl; anything from
  * the network does.
  */
+// Only the TV's Home page needs a wheel stream when webOS hides its cursor.
+var wheelStream = null;
+function homeWheel(step) {
+  if (wheelStream && !wheelStream.finished && homeModule.wheelActive()) {
+    wheelStream.write('data: ' + step + '\n\n');
+  }
+}
+
 function handleHomeRoute(req, res, u, pathname) {
   function reply(r) { send(res, r && r.ok === false ? 400 : 200, JSON.stringify(r)); }
   if (req.method === 'GET') {
+    if (pathname === '/api/home/wheel') {
+      if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false }));
+      if (wheelStream) wheelStream.end();
+      wheelStream = res;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      if (req.socket) req.socket.setTimeout(0);
+      res.on('close', function () { if (wheelStream === res) wheelStream = null; });
+      return res.write('retry: 1500\n\n');
+    }
     // ?with=catalogue,channels adds what the TV app's Home section lists, and
     // lghome LG's Home's own options, in one answer.
     if (pathname === '/api/home') {
@@ -2905,6 +2923,15 @@ function handleRequest(req, res) {
     });
   }
 
+  if (pathname === '/api/logs/debug' && req.method === 'POST' && logsModule) {
+    if (!config.allowControl || debugConfigured) return send(res, 403, JSON.stringify({ ok: false }));
+    return readJsonBody(req, res, function (body) {
+      if (!body || !logsModule.setDebugMinutes(body.minutes, Date.now())) return send(res, 400, JSON.stringify({ ok: false }));
+      console.log('logs: temporary debug logging ' + (body.minutes ? 'on for ' + body.minutes + ' min' : 'off'));
+      send(res, 200, JSON.stringify({ ok: true, debugMs: logsModule.debugRemaining(Date.now()) }));
+    });
+  }
+
   if (pathname === '/api/logs') {
     if (!logsModule) return send(res, 503, JSON.stringify({ ok: false, error: 'logs module unavailable' }));
     var sourcesParam = u.query.sources ? String(u.query.sources).split(',') : null;
@@ -2919,6 +2946,9 @@ function handleRequest(req, res) {
       redact: redactParam
     }, function (err, result) {
       if (err) return send(res, 500, JSON.stringify({ ok: false, error: err.message }));
+      result.debugMs = logsModule.debugRemaining(Date.now());
+      result.debugConfigured = debugConfigured;
+      result.debugAllowed = !!config.allowControl;
       send(res, 200, JSON.stringify(result));
     });
   }
@@ -4125,6 +4155,7 @@ function init(opts) {
   if (opts.haCamera) haCameraModule = opts.haCamera;
   if (opts.updater) updaterModule = opts.updater;
   if (opts.logs) logsModule = opts.logs;
+  debugConfigured = !!opts.debugConfigured;
   if (opts.tvApp) tvAppFn = opts.tvApp;
   if (opts.restartSelf) restartSelfFn = opts.restartSelf;
   if (opts.piccapStatus) piccapStatusFn = opts.piccapStatus;
@@ -4182,6 +4213,7 @@ function init(opts) {
 }
 
 module.exports = {
+  homeWheel: homeWheel,
   init: init,
   handleRequest: handleRequest,
   send: send,

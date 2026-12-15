@@ -1767,6 +1767,38 @@ step('with Quick Start+ on, LG\'s Home auto launch is left as the owner had it, 
   });
 });
 
+step('a webOS 3 wake logs a missing input once, even after a screen saver', function (done) {
+  start(null, { webosVersion: '3.5.0', allowExperimental: function () { return true; },
+    readsHomeKey: function () { return true; }, wakeSettleMs: 40 });
+  tv.settings.quickStartMode = 'on';
+  tv.settings.homeAutoLaunch = 'on';
+  home.enable(function (r) {
+    assert.ok(r.ok, r.error);
+    powerState('Active');
+    powerState('Screen Saver');
+    powerState('Active');
+    powerState('Suspend');
+    power(false);
+    foreground('');
+    var log = console.log, prefix = 'home: wake skipped ', lines = [];
+    console.log = function (line) {
+      if (line.indexOf(prefix) === 0) lines.push(JSON.parse(line.slice(prefix.length)));
+    };
+    powerState('Active');
+    power(true);
+    until(function () { return lines.length; }, 500, function () {
+      foreground('com.webos.app.hdmi1');
+      console.log = log;
+      assert.strictEqual(lines.length, 1);
+      assert.strictEqual(lines[0].why, 'no input');
+      assert.strictEqual(typeof lines[0].saverEndedAgoMs, 'number');
+      assert.strictEqual(lines[0].reason, null);
+      assert.strictEqual(tv.launched.indexOf(OLD_APP), -1);
+      home.disable(function () { done(); });
+    });
+  });
+});
+
 step('woken from Active Standby with auto launch held off, Glasshouse Home opens over the input, as LG would have', function (done) {
   start(null);
   tv.settings.homeAutoLaunch = 'on';
@@ -4014,17 +4046,36 @@ step('a heartbeat arriving while overlay focus is checked cancels that recovery 
   });
 });
 
+function captureOpenTimeouts() {
+  var warnings = [], warn = console.warn, prefix = 'home: open timeout ';
+  console.warn = function (line) {
+    if (line.indexOf(prefix) === 0) warnings.push(JSON.parse(line.slice(prefix.length)));
+    else warn(line);
+  };
+  return function () { console.warn = warn; return warnings; };
+}
+
 // With WebAppMgr running the view may only be loading: the wait runs to the
 // first beat's (20 s; 7 s here).
 step('with WebAppMgr running, a short Home press that brings no heartbeat gives LG\'s Home its place after the longer wait', function (done) {
   start({ enabled: true }, { systemctl: '/bin/systemctl', slowOpenMs: 7000 });
   home.start(function () {
     foreground('com.webos.app.hdmi1');
+    var finishCapture = captureOpenTimeouts();
+    tv.windows = [{ appId: LG_HOME, windowType: '_WEBOS_WINDOW_TYPE_CARD', title: 'private' }];
     home.homeKey(true);
     home.homeKey(false);
     wait(5100, function () {
       assert.ok(taken(), 'still waiting at 5 s');
       wait(2000, function () {
+        var warnings = finishCapture();
+        assert.strictEqual(warnings.length, 1);
+        assert.strictEqual(warnings[0].elapsedMs, 7000);
+        assert.strictEqual(warnings[0].lastBeatAgoMs, null);
+        assert.strictEqual(warnings[0].webAppMgrRunning, true);
+        assert.strictEqual(warnings[0].initialForeground, 'com.webos.app.hdmi1');
+        assert.strictEqual(warnings[0].foreground, 'com.webos.app.hdmi1');
+        assert.deepEqual(warnings[0].windows, [HOME_CARD]);
         assert.strictEqual(tv.samType, 'native', 'LG\'s Home has its place');
         assert.ok(tv.events.indexOf('systemctl start webapp-mgr.service') === -1, 'WebAppMgr left alone');
         home.disable(function () { done(); });
@@ -4038,12 +4089,14 @@ step('a short Home press the view answers slowly, with WebAppMgr running, keeps 
   start({ enabled: true }, { systemctl: '/bin/systemctl', slowOpenMs: 7000 });
   home.start(function () {
     foreground('com.webos.app.hdmi1');
+    var finishCapture = captureOpenTimeouts();
     home.homeKey(true);
     home.homeKey(false);
     wait(6000, function () {
       foreground(LG_HOME);
       home.beat();
       wait(1200, function () {
+        assert.deepEqual(finishCapture(), []);
         assert.ok(taken(), 'Glasshouse Home keeps the place');
         assert.ok(tv.events.indexOf('systemctl start webapp-mgr.service') === -1);
         home.disable(function () { done(); });
@@ -4529,11 +4582,14 @@ step('last watched, the app count, CEC addresses and channel logos show until sw
 step('the pointer is on until switched off, takes only true or false, and is saved', function (done) {
   start(null);
   assert.strictEqual(home.layout().showPointer, true, 'on by default');
-  home.setLayout({ showPointer: 'off' }, function (r) {
+  assert.strictEqual(home.layout().wheelDirection, 'horizontal');
+  home.setLayout({ showPointer: 'off', wheelDirection: 'vertical' }, function (r) {
     assert.strictEqual(r.layout.showPointer, true, 'not a boolean, left as it was');
-    home.setLayout({ showPointer: false }, function (r2) {
+    assert.strictEqual(r.layout.wheelDirection, 'vertical');
+    home.setLayout({ showPointer: false, wheelDirection: 'invalid' }, function (r2) {
       assert.strictEqual(r2.layout.showPointer, false);
       var saved = home.normalise(JSON.parse(fs.readFileSync(path.join(dir, 'home.json'), 'utf8')));
+      assert.strictEqual(saved.wheelDirection, 'vertical');
       assert.strictEqual(saved.showPointer, false, 'saved off');
       home.setLayout({ showPointer: true }, function (r3) {
         assert.strictEqual(r3.layout.showPointer, true);

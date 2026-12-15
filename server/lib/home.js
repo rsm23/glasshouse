@@ -703,6 +703,7 @@ function defaults() {
     radioScreen: 'glow',
     // The Magic Remote's pointer on the view (#1212).
     showPointer: true,
+    wheelDirection: 'horizontal',
     // webOS 11's fix for an unresponsive remote control after a wake: off, reopen or focus.
     remoteWakeFix: 'focus',
     // Where the weather comes from, and the place Open-Meteo is asked about.
@@ -882,6 +883,7 @@ function normalise(raw) {
   d.searchHintSeen = raw.searchHintSeen === true;
   d.picture = raw.picture === true;
   d.livePreview = raw.livePreview === true;
+  if (raw.wheelDirection === 'vertical') d.wheelDirection = 'vertical';
   SHOW_KEYS.forEach(function (k) { d[k] = raw[k] !== false; });
   d.widgets = widgets.normalise(raw.widgets);
   // Before the choice, a Weather switch: off, or Home Assistant's.
@@ -1173,6 +1175,7 @@ function setLayout(body, cb) {
     showCec: typeof body.showCec === 'boolean' ? body.showCec : c.showCec,
     showTvLogos: typeof body.showTvLogos === 'boolean' ? body.showTvLogos : c.showTvLogos,
     radioScreen: typeof body.radioScreen === 'string' && RADIO_SCREENS[body.radioScreen] ? body.radioScreen : c.radioScreen,
+    wheelDirection: ['horizontal', 'vertical'].indexOf(body.wheelDirection) !== -1 ? body.wheelDirection : c.wheelDirection,
     showPointer: typeof body.showPointer === 'boolean' ? body.showPointer : c.showPointer,
     remoteWakeFix: WAKE_FIXES.indexOf(body.remoteWakeFix) !== -1 ? body.remoteWakeFix : c.remoteWakeFix,
     remoteWakeFixSettled: true,
@@ -1360,7 +1363,7 @@ function layoutOf(c) {
     haRow: c.haRow === true, haBarInHomeBar: c.haBarInHomeBar === true, homeBarClock: c.homeBarClock !== false,
     fade: c.fade, snow: c.snow, snowSettle: c.snowSettle, wallDrift: c.wallDrift, wallCrossfade: c.wallCrossfade, smoothScroll: c.smoothScroll, slidePanels: c.slidePanels,
     darkening: c.darkening, hideUnused: c.hideUnused, showMediaServers: c.showMediaServers, deviceNames: devNamesNow(c.deviceNames), appNames: c.appNames, appCards: c.appCards, focusPulse: c.focusPulse, navSound: c.navSound, pointerSound: c.pointerSound, ownSound: ownSoundInfo(), cardFade: c.cardFade, appIcons: c.appIcons, inputBarTransparent: c.inputBarTransparent, inputBarSwitchOnOk: c.inputBarSwitchOnOk, showClock: c.showClock, widgets: widgets.forDisplay(c.widgets), widgetPlacement: widgets.placement(c), rowsBottom: c.rowsBottom, centerRows: c.centerRows, clockPosition: c.clockPosition, iconShape: c.iconShape, view: c.view,
-    showLastOn: c.showLastOn, showAppCount: c.showAppCount, showAppLabels: c.showAppLabels, showCec: c.showCec, showTvLogos: c.showTvLogos, radioScreen: c.radioScreen, showPointer: c.showPointer, remoteWakeFix: c.remoteWakeFix, weather: c.weather, weatherPlace: c.weatherPlace, info: c.info, infoLines: c.infoLines, board: c.board, topOrder: c.topOrder, boardStrip: c.boardStrip, news: c.news, newsFeeds: c.newsFeeds, newsSpeed: c.newsSpeed, newsStyle: c.newsStyle, previewAlways: c.previewAlways, previewInTile: c.previewInTile, previewSize: c.previewSize, previewSound: c.previewSound, wallAnim: c.wallAnim,
+    showLastOn: c.showLastOn, showAppCount: c.showAppCount, showAppLabels: c.showAppLabels, showCec: c.showCec, showTvLogos: c.showTvLogos, radioScreen: c.radioScreen, showPointer: c.showPointer, wheelDirection: c.wheelDirection, remoteWakeFix: c.remoteWakeFix, weather: c.weather, weatherPlace: c.weatherPlace, info: c.info, infoLines: c.infoLines, board: c.board, topOrder: c.topOrder, boardStrip: c.boardStrip, news: c.news, newsFeeds: c.newsFeeds, newsSpeed: c.newsSpeed, newsStyle: c.newsStyle, previewAlways: c.previewAlways, previewInTile: c.previewInTile, previewSize: c.previewSize, previewSound: c.previewSound, wallAnim: c.wallAnim,
     remoteBattery: c.remoteBattery,
     animTheme: c.animTheme, animSky: c.animSky, animLight: c.animLight, animThemes: ANIM_THEMES,
     wallShuffleMinutes: c.wallShuffleMinutes, shuffleMinutes: SHUFFLE_MINUTES, colours: c.colours,
@@ -3183,7 +3186,7 @@ function open(body, cb) {
   if (!(body && body.recovery)) {
     viewOpenedAt = nowMs();
     viewOpenedSinceStandby = true;
-    cancelWake();
+    cancelWake('tile opened');
   }
   if (kind === 'lg' || (kind === 'app' && id === LG_HOME_TILE)) {
     /*
@@ -3682,7 +3685,7 @@ function disable(cb) {
   }
   wasEnabled = false;
   escaped = false;
-  cancelWake();
+  cancelWake('Home disabled');
   cancelCompositorReopen();
   stopNothingWatch();
   stopBeatWatch();
@@ -4463,7 +4466,7 @@ function beat(body) {
   checkWallVideoOutput();
   checkSaverTimer();
   return { ok: true, wallVideoOnScreen: onScreen, saverIdleMs: saverIdleMs, enabled: readConfig().enabled, standalone: isStandalone(), covered: viewCovered(saver), saver: saver,
-           build: buildId, wallpapers: wallpapers.status(),
+           build: buildId, wheelDirection: config.wheelDirection, wallpapers: wallpapers.status(),
            layoutVersion: layoutVersion(), sleeps: sleeps, screenOff: !powerActive, trace: fs.existsSync(traceFile()), reload: traceReloadAsked() || undefined,
            // So a push shows within a heartbeat rather than at the next poll.
            weather: currentWeather(), remoteBattery: remoteBatteryBadge(), info: currentInfo(), board: currentBoard(), news: currentNews() };
@@ -4566,7 +4569,7 @@ function wakeSeen(id) {
     }
     return;
   }
-  if (request.input !== id) cancelWake();
+  if (request.input !== id) cancelWake('foreground changed');
 }
 
 function foregroundChanged(id) {
@@ -4583,7 +4586,7 @@ function foregroundChanged(id) {
   // or while its same-input recovery still waits out LG's late handoff).
   if (id !== was) {
     if (was === homeId && !(wakeRequest && lgHomeAtWake(wakeRequest.input)) &&
-        !(wakeReopen && lgHomeOpensOnClose())) cancelWake();
+        !(wakeReopen && lgHomeOpensOnClose())) cancelWake('left Home');
     else wakeSeen(id);
   }
   if (legacyAppPending) tryRemoveLegacyApp();
@@ -4737,6 +4740,7 @@ function reopenAfterWake(was, id) {
  */
 function watchOpen(retried, ms) {
   stopOpenWatch();
+  var initialForeground = foreground;
   var gen = openGen, beatsBefore = beats, since = nowMs(), coveredBy = null;
   var homeId = isStandalone() ? HOME_APP : LG_HOME;
   function stale() {
@@ -4754,7 +4758,7 @@ function watchOpen(retried, ms) {
        * hung: the watch waits while one is up, and gives the view a first
        * beat's wait once it goes.
        */
-      lgCovering(function (app) {
+      lgCovering(function (app, windows) {
         if (stale()) return;
         if (app) {
           if (coveredBy !== app) console.log('home: Glasshouse Home is behind ' + app + '; waiting for it to close');
@@ -4765,7 +4769,22 @@ function watchOpen(retried, ms) {
           console.log('home: ' + coveredBy + ' closed; waiting for Glasshouse Home');
           return watchOpen(retried, firstBeatGraceMs);
         }
-        recoverView('Glasshouse Home did not open', retried);
+        var now = nowMs();
+        var running = webAppMgrRunning();
+        // A window may still be listed after its page stops answering. Keep
+        // only identifiers and types, never titles or launch parameters.
+        console.warn('home: open timeout ' + JSON.stringify({
+          elapsedMs: now - since,
+          retried: retried,
+          initialForeground: initialForeground,
+          foreground: foreground,
+          windows: windows && windows.filter(Boolean).map(function (w) {
+            return { appId: w.appId, windowType: w.windowType };
+          }),
+          lastBeatAgoMs: lastBeatAt ? now - lastBeatAt : null,
+          webAppMgrRunning: running
+        }));
+        recoverView('Glasshouse Home did not open', retried, running);
       });
     }, wait);
   }
@@ -4776,8 +4795,8 @@ function watchOpen(retried, ms) {
 function lgCovering(cb) {
   var homeId = isStandalone() ? HOME_APP : LG_HOME;
   foregroundWindows(function (windows) {
-    if (!windows) return cb(null);
-    lgCover(windows, homeId, cb);
+    if (!windows) return cb(null, null);
+    lgCover(windows, homeId, function (app) { cb(app, windows); });
   });
 }
 
@@ -4787,7 +4806,7 @@ function lgCovering(cb) {
  * started and the view opened once more; otherwise, or after that, LG's Home
  * has the place.
  */
-function recoverView(why, retried) {
+function recoverView(why, retried, running) {
   if (recovering) return;
   if (retried) return toLgHome(why);
   /*
@@ -4812,7 +4831,8 @@ function recoverView(why, retried) {
       });
     });
   }
-  if (webAppMgrRunning() !== false) return toLgHome(why);
+  if (running === undefined) running = webAppMgrRunning();
+  if (running !== false) return toLgHome(why);
   recovering = true;
   console.error('home: ' + why + ': WebAppMgr is not running; starting it');
   startWebAppMgr(function (ok) {
@@ -4856,7 +4876,16 @@ function startWebAppMgr(cb) {
   });
 }
 
-function cancelWake() {
+function logSkippedWake(request, why) {
+  console.log('home: wake skipped ' + JSON.stringify({
+    why: why, elapsedMs: nowMs() - request.start, initialForeground: request.initialForeground,
+    foreground: foreground, input: request.input, state: powerState,
+    saverEndedAgoMs: request.saverEndedAgoMs, autoLaunch: request.autoLaunch, reason: request.reason
+  }));
+}
+
+function cancelWake(why) {
+  if (why && wakeRequest) logSkippedWake(wakeRequest, why);
   if (wakeTimer) clearTimeout(wakeTimer);
   wakeTimer = null;
   wakeRequest = null;
@@ -4874,7 +4903,7 @@ function homeAtPowerOn(cb) {
   readSettings(['homeAutoLaunch'], function (s) {
     var value = s && typeof s.homeAutoLaunch === 'string' ? s.homeAutoLaunch : '';
     if (!value) console.error('home: could not read LG\'s Home auto launch after the wake');
-    cb(value === 'on');
+    cb(value === 'on', !value);
   });
 }
 
@@ -4893,7 +4922,7 @@ function syncWakeHome(cb) {
     cb();
   }
   if (isStandalone() || !readConfig().enabled) return apply(null);
-  homeAtPowerOn(function (wanted) { apply(readConfig().enabled && wanted ? LG_HOME : null); });
+  homeAtPowerOn(function (wanted, unreadable) { apply(readConfig().enabled && wanted ? LG_HOME : null); });
 }
 
 /*
@@ -4920,7 +4949,7 @@ function powerStateChanged(raw) {
      */
     if (viewInFront() && powerActive && beatTimer) watchBeat(firstBeatGraceMs);
   }
-  cancelWake();
+  cancelWake('power state changed');
   if (!names.powerState(powerState).systemOn) viewOpenedSinceStandby = false;
   if (was === null || names.powerState(was).systemOn || !names.powerState(powerState).systemOn) return;
   if (!readConfig().enabled) return;
@@ -4929,14 +4958,26 @@ function powerStateChanged(raw) {
   // its focused heartbeat cancels recovery once it has resumed.
   var homeId = isStandalone() ? HOME_APP : LG_HOME;
   var over = wakeFront();
-  if ((!over && foreground === homeId && !lgHomeOpensOnClose()) || viewOpenedSinceStandby) return;
-  var request = { input: over };
+  var start = nowMs();
+  var request = {
+    input: over, initialForeground: foreground, start: start,
+    saverEndedAgoMs: saverEndedAt ? start - saverEndedAt : null,
+    autoLaunch: null, reason: null
+  };
+  if (viewOpenedSinceStandby) return logSkippedWake(request, 'tile already opened');
+  if (!over && foreground === homeId && !lgHomeOpensOnClose()) return logSkippedWake(request, 'Home already in front');
   wakeRequest = request;
   // sam can report no window, or the resident standalone page, while the CX resumes.
   function canOpen() {
-    return wakeRequest === request && readConfig().enabled &&
-      names.powerState(powerState).systemOn && powerActive && !escaped && isHomeInPlace() &&
-      (!!request.input && wakeFront() === request.input || isStandalone() && (!foreground || foreground === HOME_APP));
+    if (wakeRequest !== request) return false;
+    var standaloneResuming = isStandalone() && (!foreground || foreground === HOME_APP);
+    var why = !readConfig().enabled ? 'Home disabled' :
+      !names.powerState(powerState).systemOn ? 'TV off' :
+      !powerActive ? 'screen off' : escaped ? 'LG Home requested' :
+      !isHomeInPlace() ? 'Home unavailable' : standaloneResuming ? '' : !request.input ? 'no input' :
+      wakeFront() !== request.input ? 'input changed' : '';
+    if (why) cancelWake(why);
+    return !why;
   }
   request.settle = function () {
     wakeTimer = null;
@@ -4947,15 +4988,19 @@ function powerStateChanged(raw) {
       wakeAfter(request, Math.max(wakeSettleMs - lgHomeWakeMs, 0));
       return;
     }
-    if (!canOpen()) return cancelWake();
-    homeAtPowerOn(function (wanted) {
+    if (!canOpen()) return;
+    homeAtPowerOn(function (wanted, unreadable) {
       if (wakeRequest !== request) return;
-      if (!wanted || !canOpen()) return cancelWake();
+      request.autoLaunch = unreadable ? null : wanted;
+      if (!wanted) return cancelWake(unreadable ? 'auto launch unreadable' : 'auto launch off');
+      if (!canOpen()) return;
       luna('com.webos.service.tvpower/power/getPowerOnReason', {}, function (r) {
         if (wakeRequest !== request) return;
         var reason = r && typeof r.reason === 'string' ? r.reason : '';
+        request.reason = reason;
         var warmStart = /^[56]\./.test(String(webosVersion || '')) && reason === 'lastWarm';
-        if ((FULL_HOME_REASONS.indexOf(reason) === -1 && !warmStart) || !canOpen()) return cancelWake();
+        if (FULL_HOME_REASONS.indexOf(reason) === -1 && !warmStart) return cancelWake('power-on reason');
+        if (!canOpen()) return;
         var homeId = isStandalone() ? HOME_APP : LG_HOME;
         var over = request.input;
         cancelWake();
@@ -5215,7 +5260,7 @@ function powerChanged(active) {
     wake11Timer = null;
   }
   if (!was && active && flutterHome() && readConfig().enabled) scheduleRemoteWakeFix();
-  if (!active) cancelWake();
+  if (!active) cancelWake('screen off');
   if (!active) cancelCompositorReopen();
   if (!active) stopNothingWatch();
   else watchNothingInFront();
@@ -5682,7 +5727,7 @@ function stop() {
   if (lgHomeWatch) clearInterval(lgHomeWatch);
   lgHomeWatch = null;
   lgHomeHeld = false;
-  cancelWake();
+  cancelWake('server stopped');
   cancelCompositorReopen();
   stopNothingWatch();
   stopBeatWatch();
@@ -5720,6 +5765,7 @@ module.exports = {
   setNewsFeeds: setNewsFeeds,
 
   viewInFront: viewInFront,
+  wheelActive: function () { return powerActive && viewInFront() && (!config.showPointer || launcherChosenFn()) && !viewCovered(); },
   barOpened: barOpened,
   reopenAfterCompositor: reopenAfterCompositor,
   playChannel: playChannel,

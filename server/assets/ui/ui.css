@@ -2200,6 +2200,14 @@ footer{margin-top:38px;font-size:13px;letter-spacing:.08em;text-transform:upperc
 /* ---------------------------------------------------------------
    Tools tab: System logs and diagnostic terminal.
    --------------------------------------------------------------- */
+#tools-debug{flex-wrap:wrap}
+#tools-debug .prot-main{flex:1 1 300px}
+#tools-debug .prot-desc,#tools-debug-left,#tools-debug select{color:var(--w90);font-size:14px}
+#tools-debug select{width:auto}
+#tools-debug-switch{color:var(--w90)}
+#tools-debug-switch.good::before{background:var(--green)}
+#tools-debug-download{white-space:normal;height:auto;min-height:32px;padding-block:6px;max-width:100%}
+#tools-debug-left{font-variant-numeric:tabular-nums}
 .tools-toolbar{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;margin:20px 0 14px}
 .tools-toolbar-grp{display:flex;align-items:center;gap:10px;min-width:0}
 .tools-toolbar-lbl{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--w60);font-weight:500}
@@ -2720,6 +2728,13 @@ span.pic-tick{cursor:default}
 #home-more.for-launcher .home-row-move{display:none}
 #home-custom.lg-home .home-gh-row:not(.home-bar-row),
 #home-custom.lg-home:not(.for-bar) .home-bar-row{display:none}
+#home-g-navigation .pv-g{color:var(--w80)}
+#home-g-navigation .prot-row{align-content:flex-start;justify-content:flex-start;align-items:center;flex-wrap:wrap;gap:6px 16px}
+#home-g-navigation .prot-main{display:contents}
+#home-g-navigation .prot-status{padding-top:0}
+#home-g-navigation .prot-desc{order:1;flex-basis:100%;margin-top:0;color:var(--w80)}
+#home-g-navigation .prot-title{overflow-wrap:anywhere}
+#homepane[data-home-view="behavior"] #home-g-navigation .pv-g{margin-top:0}
 .home-presets{margin:6px 0 22px}
 .home-presets-head{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:1060px}
 .home-presets-head .pv-g{margin:0}
