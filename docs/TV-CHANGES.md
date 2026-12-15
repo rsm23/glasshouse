@@ -20,6 +20,9 @@ and timer starts keep their existing behaviour. Home keeps the last scores
 while refreshing after the screen saver, and serves usable cached weather
 without waiting for its provider. These caches remain in memory.
 
+On webOS 2 to 4, Glasshouse Home waits for an input at wake. If the TV
+still reports none after the launch wait, Glasshouse logs the skipped wake.
+
 ## Audio capabilities and DTS forwarding
 
 The Audio tabs read LG's capability, settings and ARC services, the current

@@ -4970,7 +4970,7 @@ function powerStateChanged(raw) {
   // sam can report no window, or the resident standalone page, while the CX resumes.
   function canOpen() {
     if (wakeRequest !== request) return false;
-    var standaloneResuming = isStandalone() && (!foreground || foreground === HOME_APP);
+    var standaloneResuming = lgHomeOpensOnClose() && (!foreground || foreground === HOME_APP);
     var why = !readConfig().enabled ? 'Home disabled' :
       !names.powerState(powerState).systemOn ? 'TV off' :
       !powerActive ? 'screen off' : escaped ? 'LG Home requested' :
