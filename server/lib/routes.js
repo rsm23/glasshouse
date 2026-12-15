@@ -1583,6 +1583,7 @@ function handleHomeRoute(req, res, u, pathname) {
       var wants = String((u.query && u.query['with']) || '').split(',');
       return homeModule.status(function (st) {
         st.writable = !!config.allowControl || fromTV(req);
+        st.tvUpdatesBlocked = !!(privacyModule && privacyModule.tvUpdatesBlocked && privacyModule.tvUpdatesBlocked());
         st.launchers = homeLauncherModule ? homeLauncherModule.status() : null;
         if (st.launchers && st.launchers.launchers && catalogModule && catalogModule.entryInfo) {
           for (var li = 0; li < st.launchers.launchers.length; li++) {
@@ -2748,6 +2749,8 @@ function handleRequest(req, res) {
         entities: r.entities || [],
         // Whether this TV plays a camera's video, for the picker's labels.
         tvVideo: !!(haCameraModule && haCameraModule.videoOnTv && haCameraModule.videoOnTv()),
+        tvVideoNativeOnly: !!(haCameraModule && haCameraModule.videoOnTv && haCameraModule.videoOnTv() &&
+          haCameraModule.canvasVideoOnTv && !haCameraModule.canvasVideoOnTv()),
         error: r.error
       }));
     });
@@ -3685,6 +3688,8 @@ function handleRequest(req, res) {
       res.on('finish', function () { clearInterval(camWatch); });
       return haEntityModule.streamCamera(camEntity, req, res, function (err) {
         if (err) { clearInterval(camWatch); console.log('hacamera: ' + camEntity + ': ' + err); }
+      }, function () {
+        haCameraModule.noteMjpegFrame(camToken);
       });
     }
     // Home Assistant's HLS stream of the card's camera, the page's video once
