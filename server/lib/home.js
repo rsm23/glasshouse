@@ -5879,6 +5879,7 @@ module.exports = {
   programme: programme,
   enabled: function () { return readConfig().enabled; },
   isStandalone: isStandalone,
+  replacesLgHome: function () { return !isStandalone() && takeover.mounted(); },
   guideWithoutHome: guideWithoutHome,
   homeViewInUse: homeViewInUse,
   ensureGuideApp: ensureGuideApp,
