@@ -2724,11 +2724,14 @@ span.pic-tick{cursor:default}
 /* With a custom launcher or Glasshouse Bar in Glasshouse Home's place, only its apps stay here. */
 #home-more.for-launcher > :not(.home-arrange), #home-more.for-launcher .home-gh-only,
 #home-more:not(.for-launcher) .home-launcher-only{display:none}
-#home-more:not(.for-bar) .home-bar-only, #home-more.for-bar .home-launcher-only{display:none}
+#home-more.for-bar .home-launcher-only{display:none}
 #home-more.for-launcher .home-row:not([data-kind="app"]),
 #home-more.for-launcher .home-row-move{display:none}
 #home-custom.lg-home .home-gh-row:not(.home-bar-row),
 #home-custom.lg-home:not(.for-bar) .home-bar-row{display:none}
+#home-g-bar .prot-desc{color:var(--w80)}
+#home-g-bar .prot-main{flex:0 1 650px}
+#home-g-bar .prot-row{justify-content:flex-start}
 #home-launcher-wall:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:14px 20px}
 #home-launcher-wall-preview{width:192px;max-width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;border:1px solid var(--edge)}
 #home-launcher-wall .prot-main{flex:1 1 300px;min-width:0}
@@ -2776,6 +2779,9 @@ span.pic-tick{cursor:default}
 .home-comm-head .pv-sec{margin:0;padding:0;border:0}
 .home-comm-head .pv-sub{margin:4px 0 0}
 .home-launcher-grid{margin-top:4px}
+.home-launcher-grid .ss-desc,.home-launcher-grid .ss-meta{font-size:14px;color:var(--w80)}
+.home-launcher-grid .ss-card-body{width:100%;box-sizing:border-box}
+.home-launcher-grid .ss-meta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px}
 .home-launcher-grid .ss-thumb .hm-s{padding:12px 14px}
 .home-launcher-grid .ss-thumb .hm-s-bar,
 .home-launcher-grid .ss-thumb .hm-s-lg-ribbon{padding:0}
@@ -3565,6 +3571,8 @@ h3 .tvm-tags i{font-size:11px}
 .tvm-ch-head h3{font:400 22px/1.2 'Outfit','Onest',sans-serif;color:var(--w100);overflow-wrap:anywhere}
 .tvm-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
 .tvm-actions .pill{padding:7px 12px;font-size:12px}
+.tvm-actions:empty{display:none}
+.tvm-quality{margin:12px 0 0}
 .tvm-state{font-size:13.5px;color:var(--w80)}
 .tvm-state.all::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-inline-end:8px;vertical-align:1px}
 .tvm-check{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;color:var(--w80);cursor:pointer}
@@ -3695,6 +3703,13 @@ h3 .tvm-tags i{font-size:11px}
   box-shadow:0 12px 36px rgba(0,0,0,.5);display:flex;flex-direction:column;padding:4px 0}
 .tvm-menu button{border:0;text-align:start;padding:10px 14px;font-size:14px;color:var(--w80);display:flex;gap:12px;align-items:baseline}
 .tvm-menu button:where(:enabled):hover{background:var(--w06);color:var(--w100)}
+.tvm-bulk .modal-card{width:min(620px,100%);max-width:100%;display:flex;flex-direction:column;gap:14px}
+.tvm-bulk h3{font:400 22px/1.2 'Outfit','Onest',sans-serif;color:var(--w100);margin:0}
+.tvm-bulk-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px}
+.tvm-bulk-fields label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--w80)}
+.tvm-bulk-list{list-style:none;margin:0;padding:0;max-height:min(280px,34vh);overflow:auto;border-top:1px solid var(--w10)}
+.tvm-bulk-list li{display:grid;grid-template-columns:minmax(0,1fr) 20px minmax(0,1fr);gap:8px;padding:8px 2px;border-bottom:1px solid var(--w06);font-size:14px;color:var(--w60);overflow-wrap:anywhere}
+.tvm-bulk-list li.changed > :last-child{color:var(--w100)}
 .tvm-menu .num{font:300 16px 'Outfit','Onest',sans-serif;color:var(--w60);min-width:36px;text-align:end}
 
 /* The grid follows the page's direction; its number ruler must follow too. */
@@ -4098,3 +4113,6 @@ html[lang="vi"] .tvm-tile-logo::before {
 .comm-meta{font-size:14px;color:var(--w60);margin-top:auto}
 .comm-src{color:var(--w80);text-decoration:underline;text-underline-offset:2px}
 .comm-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.home-ls-text{display:block;width:100%;max-width:440px;margin-top:10px;padding:9px 12px;font:inherit;font-size:14px;color:var(--w100);background:var(--bg);border:1px solid var(--edge);border-radius:var(--r-sm)}
+.home-ls-text:disabled{opacity:.35}
+.home-ls-num{width:110px}

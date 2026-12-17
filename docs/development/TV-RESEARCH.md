@@ -4,6 +4,16 @@ Findings about how LG's webOS works, kept so the same ground is not covered
 twice. Each entry names the TV and webOS version it was found on. For how
 Glasshouse itself works, see [IMPLEMENTATION.md](../IMPLEMENTATION.md).
 
+## Native compressed audio on a G3 (webOS 11)
+
+In DLNA tests on 16 December 2026 both six-channel AC-3 and DTS core files
+had eight channels on decoder out0 and two on the encoded out1. The first
+port naming the codec was out0 for dec_ddp and out1 for dec_dtsx. Neither
+in0 nor getAudioInputProperty supplied a channel count. The TV reported
+Pass-Through with eARC on. An Atmos sample retained the Atmos flag at the
+ARC node, and a DTS:X sample showed DTS-HD MA there on repeat. These are
+TV observations. The receiver's active decoding mode remains unknown.
+
 ## AirPlay and the ConnMan probe (OLED65C68LA, webOS 11)
 
 On this TV, ConnMan 1.35 uses `http://lgtvonline.lge.com/` for the IPv4
@@ -2688,7 +2698,14 @@ compositor a new chain destroys the loader, not what it made.
   to 13 s after a press. A C3 (webOS 11.2.0) refused the block outright,
   `errorCode` 1 "exist in listLaunchPoint: amazon.alexa.view": the view has a
   launch point there (`hidden: false`), and sam will not block an app that
-  has one (#1498).
+  has one (#1498). A G5 (OLED65G55LW, webOS 11.2.0, firmware 43.21.96) gave
+  the same answer for a hidden launch point (`hidden: true`); its sam lists
+  `amazon.alexa.view` in `DefaultBlockedAppList` in `/etc/palm/sam-conf-tv.json`.
+  The same block with `forceBlockSystemApp: true` returned true, `getAppInfo`
+  then answered "Invalid appId", and the launch point was gone from
+  `listLaunchPoints`. `releaseBlockSystemApp` brought both back, the launch
+  point with `hidden: false`; `updateLaunchPoint` with `hidden: true` hid it
+  again.
 - **Toasts can be refused, not closed.** `notification/closeToast` with a
   toast's id returned true and the toast stayed its 5 s. After
   `notification/disable` (`exceptions` optional), `createToast` was answered
@@ -4371,6 +4388,10 @@ Read only, from `luna-send`:
   discovered list first.
 - A device that is off reads `connecting` in `getPairedDevices` for over 12 s
   after `connect` before going back to `disconnected` (B8).
+- On an OLED65C9PUA (webOS 4.10.2), the `bt_soundbar` setting corresponds
+  to the `mastervolume_ext_speaker_bt` scenario from `com.webos.audio/getVolume`
+  while headphones play. The scenario names the active route. The settings
+  service takes the setting key.
 - On the C2, connecting switched the sound output to `bt_soundbar`, showed
   LG's toast, and 2 s later `getSystemSettingValues` for `pictureMode` listed
   `game` as `visible: false`; the picture mode changed, to `normal`, with a

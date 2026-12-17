@@ -175,6 +175,8 @@ var powerModule = null;
 var sshKeysModule = null;
 /** @type {typeof import('./screentime')} */
 var screentimeModule = null;
+/** @type {typeof import('./idlepoweroff')} */
+var idlePowerOffModule = null;
 /** @type {typeof import('./backup')} */
 var backupModule = null;
 /** @type {typeof import('./screenshots')} */
@@ -1787,6 +1789,8 @@ function handleHomeRoute(req, res, u, pathname) {
         beatBody.clockHour12 = clockHour12();
         // Which page belongs in Home's place: the page in it reloads when this changes.
         beatBody.launcher = homeLauncherModule ? homeLauncherModule.revision() : '';
+        // Changes when the dashboard saves the launcher's settings, for Glasshouse.storage.onChange.
+        if (homeLauncherModule) beatBody.launcherSettings = homeLauncherModule.settingsRevision();
         reply(beatBody);
       });
     }
@@ -1832,6 +1836,7 @@ function handleHomeRoute(req, res, u, pathname) {
       if (pathname === '/api/home/idle-saver') return homeModule.startIdleSaver(reply);
       if (pathname === '/api/home/launcher' && homeLauncherModule) {
         if (body.accent !== undefined) return homeLauncherModule.setAccent(body.revision, body.accent, reply);
+        if (body.settings !== undefined) return homeLauncherModule.setSettings(body.revision, body.settings, reply);
         if (typeof body.restoreWallpaper === 'string') return homeLauncherModule.setWallpaper(body.restoreWallpaper, null, reply);
         if (typeof body.address === 'string') return homeLauncherModule.setAddress(body.address, reply);
         if (typeof body.remove === 'string') return homeLauncherModule.remove(body.remove, reply);
@@ -1937,7 +1942,7 @@ function handleIptvRoute(req, res, u, pathname) {
     }
     if (pathname === '/api/iptv/groups') return iptvModule.groups(String(qs.pl || ''), reply);
     if (pathname === '/api/iptv/browse') {
-      return iptvModule.browse(String(qs.pl || ''), qs.group === undefined ? null : String(qs.group), +qs.page || 0, reply, +qs.size || 0);
+      return iptvModule.browse(String(qs.pl || ''), qs.group === undefined ? null : String(qs.group), +qs.page || 0, reply, +qs.size || 0, String(qs.quality || ''));
     }
     if (pathname === '/api/iptv/lineup') return reply(iptvModule.lineup());
     if (pathname === '/api/iptv/health') return reply({ ok: true, health: iptvModule.healthStatus() });
@@ -1954,7 +1959,7 @@ function handleIptvRoute(req, res, u, pathname) {
       if (!recFile) return send(res, 404, JSON.stringify({ ok: false, error: 'no recording' }));
       return pipeRange(req, res, recFile, 'video/mp2t');
     }
-    if (pathname === '/api/iptv/search') return iptvModule.search(String(qs.pl || ''), String(qs.q || ''), String(qs.group || ''), reply);
+    if (pathname === '/api/iptv/search') return iptvModule.search(String(qs.pl || ''), String(qs.q || ''), String(qs.group || ''), reply, String(qs.quality || ''));
     if (pathname === '/api/iptv/guide') {
       var nn = iptvModule.nowNext();
       return reply({ ok: true, guide: nn.guide, nextChange: nn.nextChange });
@@ -3252,6 +3257,32 @@ function handleRequest(req, res) {
     });
   }
 
+  // Power off when the remote isn't used (lib/idlepoweroff).
+  if (pathname === '/api/idlepoweroff' && idlePowerOffModule) {
+    if (req.method !== 'POST') {
+      var ipReply = idlePowerOffModule.status();
+      ipReply.ok = true;
+      ipReply.writable = !!config.allowControl;
+      return send(res, 200, JSON.stringify(ipReply));
+    }
+    if (!config.allowControl) {
+      return send(res, 403, JSON.stringify({ ok: false, error: msg('srv.controlsOff', 'controls disabled in config') }));
+    }
+    return readJsonBody(req, res, function (body) {
+      var ip = idlePowerOffModule.validate(body);
+      if (ip.error) return send(res, 400, JSON.stringify({ ok: false, error: ip.error }));
+      writeSettings({ idlePowerOff: ip.value }, function (err) {
+        if (err) return send(res, 500, JSON.stringify({ ok: false, error: 'could not save setting: ' + err.message }));
+        config.idlePowerOff = ip.value;
+        idlePowerOffModule.apply();
+        var ipSaved = idlePowerOffModule.status();
+        ipSaved.ok = true;
+        ipSaved.writable = true;
+        send(res, 200, JSON.stringify(ipSaved));
+      });
+    });
+  }
+
   // The Performance view's charts: the processor, memory, network and
   // temperature over the last 5 minutes, hour or day.
   // The System info view's fixed facts, and how the TV has been powered on.
@@ -4115,6 +4146,8 @@ function handleRequest(req, res) {
       if (!j || typeof j !== 'object') {
         return send(res, 400, JSON.stringify({ ok: false, error: 'malformed JSON' }));
       }
+      // A command from the dashboard is someone using the TV.
+      if (idlePowerOffModule) idlePowerOffModule.used();
       doControl(j.action, j.value, function (r) { send(res, 200, JSON.stringify(r)); });
     });
     return;
@@ -4186,6 +4219,7 @@ function init(opts) {
   if (opts.power) powerModule = opts.power;
   if (opts.sshKeys) sshKeysModule = opts.sshKeys;
   if (opts.screentime) screentimeModule = opts.screentime;
+  if (opts.idlePowerOff) idlePowerOffModule = opts.idlePowerOff;
   if (opts.backup) backupModule = opts.backup;
   if (opts.fromHomebrewChannel) fromHbcFn = opts.fromHomebrewChannel;
   if (opts.tileHidingOff) tileHidingOffMsg = opts.tileHidingOff;
