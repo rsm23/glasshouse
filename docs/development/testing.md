@@ -417,6 +417,9 @@ the remote's buttons from reaching Home Assistant on webOS 2;
 
 `test-installer.js` checks that Glasshouse's own package install holds the
 restart and install guards, then releases both before reporting success or failure.
+`test-hbc-install.js` runs the Homebrew Channel installer in temporary folders.
+It checks concurrent installs, stale locks, incomplete copies and that a leftover
+`config.json` in the package cannot replace saved settings or skip first-time setup.
 
 `test-remote-worker.js` runs the remote-button worker's Python tests
 (`test/test_remote_buttons.py`) under Python 3: a disconnected device and one at
@@ -443,7 +446,7 @@ before its first read.
 
 `test-remote-buttons.js` checks the codes of the buttons reported to Home Assistant, that the Python worker that reads the devices has the same codes as `remotebuttons.js`, and that the Remote Button entity declares every reported button as an event type. `test-remotekeys.js` also checks that Power off requests standby once on release, works with the panel blank, and does not switch off after a press that wakes the TV; `test-remotekeys-webos11.js` checks that native filters neither offer nor accept it. `test-inputbanner.js` checks **Hide the input launch banner** (patching `InputBanner.qml` only where `onVisibleChanged: {` appears once, leaving Live TV and manual OK banners intact, bind-mounting, gracefully closing stale background HDMI inputs via `closeByAppId` while deferring the foreground HDMI input until switched away and never closing shared-PID processes, skipping `Back` while hidden, and unmounting cleanly) and **Close the input banner at once**: Back is sent once, a moment after an HDMI input with a player on SIMPLINK comes to the front, and not for an input with nothing on SIMPLINK or only a sound bar, another app, an input left before it was due, the state at start, or with the switch off.
 
-`test-remotekeys.js` checks that the Home Assistant choice is offered only with MQTT on and for those buttons, and that the filter keeps a key set to it from the TV. `test-remotekeys-webos11.js` also checks active regional streaming buttons (Ivi, Okko, Kinopoisk and LG Shop), app assignment, disabling and restoring each original entry without changing other buttons.
+`test-remotekeys.js` checks that the Home Assistant choice is offered only with MQTT on and for those buttons, and that the filter keeps a key set to it from the TV. It also checks that the signal info choice is offered, and that its key launches LG's `com.webos.app.tvhotkey` with `freesync-info` once, on the press and not on the release or auto-repeat. `test-remotekeys-webos11.js` also checks active regional streaming buttons (Ivi, Okko, Kinopoisk and LG Shop), app assignment, disabling and restoring each original entry without changing other buttons.
 
 `test-screensaver-dropped.js` covers a refused request's fallback, remote dismissal and restart recovery, failed closes, delayed replies, and playback or source changes that must prevent a launch, that a video screen saver the TV ends within 6 s of starting it, with no key since, is launched again directly where LG's screen saver is Flutter, and not after a key, after longer, for one without video or on the QML runner, and that the pointer moving or clicking ends a Glasshouse screen saver the TV started, once for a stream of movement, while LG's own is left to end itself. `test-remote-buttons.js` checks that Home, coloured buttons and ordinary keys reach the dismissal handler through both parsed events and the worker stream, including split lines, and that pointer reports reach their handler.
 
@@ -686,6 +689,8 @@ The dashboard check needs Playwright and its browser. The browser runs with audi
 npm install --no-save playwright && npx playwright install chromium
 node scripts/check-dashboards.js
 ```
+
+The Home Assistant row check verifies a rounded focus ring without a square outline, compares name and reading positions across devices and checks that a second line clears the level indicator in standard and Alternative View.
 
 The Home layout checks verify that four HDMI inputs fit between the row margins, their names and status lines align, and the next programme fits inside a channel tile with room below it.
 
@@ -1066,7 +1071,13 @@ XMLTV guide, and three live HLS test channels from ffmpeg, one without CORS:
 node scripts/fake-iptv.js --port 8090
 node scripts/fake-iptv.js --port 8091 --channels 100000 --guide-channels 16000 --no-video
 node scripts/fake-iptv.js --port 8095 --channels 20000 --groups 120 --no-video
+node scripts/fake-iptv.js --port 8090 --host 127.0.0.1 --groups 120 --copies --no-video
 ```
+
+`--copies` lists each channel at several qualities under every country, to
+search by. `--host` sets the address in its links: `127.0.0.1` for the
+emulator on a computer whose firewall keeps its own network address closed,
+where the logos never arrive and added channels wait for them.
 
 Its last group, `Sport | Events`, is channels named after an event each, in
 the shapes providers write them, two started and three to come, with one from
@@ -1210,7 +1221,9 @@ The widget and calendar dashboard checks open **Appearance & wallpaper** before 
 
 `test-screenshots.js` checks the capture payload, timestamp filename, notices, legacy-service fallback and clearing images after an in-flight capture. Retention checks cover immediate oldest-first deletion after a capture, overlapping writes and scans, budget fallback, keeping the newest capture even above the budget, and preservation of unrelated files.
 
-`test-remotekeys.js` checks stored screenshot assignments, lookup from the existing evdev codes and LG key table, and removal when switched off. The remote-button tests feed the same Blue code from IR, Magic Remote and paired network devices and check that only the physical key-downs reach capture. `test-remotekeys-ui.js` checks the visible and accessible labels.
+`test-remotekeys.js` checks stored screenshot assignments, lookup from the existing evdev codes and LG key table, and removal when switched off. The remote-button tests feed the same Blue code from IR, Magic Remote and paired network devices and check that only the physical key-downs reach capture. `test-remotekeys-ui.js` checks the visible and accessible labels, including an add-on action's label in the page's language.
+
+`test-remotekeys-addons.js` checks the Open add-on choice: each installed add-on and each declared action offered, and the add-on's app not offered on its own; the filter launching the app with the action as its parameters once per press; an add-on not installed, an undeclared action or the bare app refused; and a key set to a revoked or removed add-on left to LG, read back as not set, and acting again once the add-on is back.
 
 `test-screenshots-api.js` exercises the HTTP routes with header authentication, listing order, private PNG reads, refused capture requests, individual deletion, clearing all and read-only access. It checks the JSON and Origin guards, unauthenticated network requests, traversal, symlinks, directories and empty files. Replacing a pathname after opening still serves the original bytes; disconnecting before streaming closes the descriptor. Clear-all checks cover partial failure, retry, an empty gallery and preservation of unrelated files, symlinks and directories. The server boot test confirms that the screenshot module is wired into the running process. The fake TV redirects `/tmp` under its fixture root so cleanup cannot delete host files.
 
