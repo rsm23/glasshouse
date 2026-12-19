@@ -19,7 +19,7 @@
  * first 4096 bytes of a downloaded tvweb.js for this line (up to 0.82.2), and
  * refuses a release where it is further down (#586).
  */
-var TVWEB_VERSION = '0.182.0';
+var TVWEB_VERSION = '0.183.0';
 
 var http = require('http');
 var fs = require('fs');
@@ -733,7 +733,7 @@ function playingChannel(c) {
   return { id: last ? last.id : null, name: last ? last.name : null, logoUrl: last ? last.logoUrl : null,
            programme: null, at: Date.now(), pausable: false };
 }
-servicesModule.init({ stateDir: __dirname,
+servicesModule.init({ stateDir: __dirname, luna: luna,
   // The remote's microphone stays on, with LG's voice assistant off, while a key is set to Home Assistant voice.
   kept: function () { return remoteKeys.haVoiceOn() ? ['voiceinput.service'] : []; } });
 preload.init({ luna: luna, stateDir: __dirname });

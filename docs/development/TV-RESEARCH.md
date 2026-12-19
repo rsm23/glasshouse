@@ -5112,13 +5112,16 @@ Reports collected from the Server tab's compatibility prompts:
 - **webOS 7.3.0 (OLED55A26LA, `#1873`):** worked for app launches with 13 fallbacks (`panelcontroller`, `audio/master/getVolume`, `apiadapter/tv/getChannelCurrentProgramInfo` refused; `bluetooth2/device/getStatus`, `settings/getSystemSettings`, `settings/getSystemSettingDesc`, `applicationManager/getAppInfo` and `launch`, `oledepl/getGlobalStressReduction`, `utp.boot/getLastChannelId`, `mrcu/getConnectionStatus` unanswered).
 - **webOS 7.3.1 (OLED65C2PSC, `#1874`):** worked with no logged fallbacks, though enabling palmbus switched audio output from HDMI ARC to TV Speakers once.
 - **webOS 7.6.0 (55NANO763QA, `#2088`):** enabling palmbus cut audio and froze Glasshouse; `com.webos.service.audio/master/getVolume` got no answer through palmbus.
+- **webOS 7.6.0 (55NANO816QA, `#2187`), with the `master/*` bypass:** 32 methods over palmbus, no unclean ends, audio, app and input switching and Home Assistant normal; `preloadmanager/setPreloadPolicy`, `settingsservice/getSystemSettings`, `config/getConfigs` and `videooutput/getStatus` unanswered and moved to `luna-send`.
 - **webOS 10.1.0 (OLED65C54LA, `#1868`):** `audio/master/getVolume` and `panelcontroller/getPanelUsageTime` refused, `settings/getSystemSettingValues` unanswered, and both HDMI ARC and internal speaker audio stopped after ~5 minutes.
 - **webOS 10.2.2 (OLED55CS6LA, `#1871`):** ran 24 hours without issues with 5 fallbacks (`audio/master/getVolume`, `panelcontroller/getPanelUsageTime` and `admanager/getAdid` refused; `tvpower/power/powerOff` and `settings/getSystemSettings` unanswered).
 - **webOS 10.3.0 / 10.3.1 (OLED42C34LA, 65UT81006LA, `#1999`):** worked cleanly on both TVs (`audio/master/getVolume` and `panelcontroller/getPanelUsageTime` refused on both, plus `admanager/getAdid` and `oledepl/getGlobalStressReduction` on C3).
 - **webOS 10.3.1 (OLED55C24LA, `#1874`):** `crashd` logged `audiod__Linux Crash: audiod crashes at location libc.so.6(+0x21ca6)` on the first `com.webos.service.audio/master/getVolume` call over palmbus; `audiod` respawned ~0.5 s later on `tv_speaker`, dropping HDMI ARC.
 - **webOS 11.2.0 (55QNED72B6B, `#1869`):** palmbus binding was unavailable on the TV.
 
-Across webOS 5, 6, 7 and 10, `com.webos.service.audio/master/getVolume` was consistently refused with `Message status unknown.` (and went unanswered on webOS 7.6 and 9.2), because calling `audiod`'s `master/*` endpoint over palmbus segfaults `audiod`. `lib/luna.js` now routes `com.webos.service.audio/master/*` straight through `luna-send` without touching palmbus. `panelcontroller/getPanelUsageTime` and `settings/getSystemSettings` fall back cleanly across webOS 6, 7 and 10. webOS 7 and 10 stay out of `tried` until `#1868`, `#1874` and `#2088` re-test with the `master/*` bypass.
+Across webOS 5, 6, 7 and 10, `com.webos.service.audio/master/getVolume` was consistently refused with `Message status unknown.` (and went unanswered on webOS 7.6 and 9.2), because calling `audiod`'s `master/*` endpoint over palmbus segfaults `audiod`. `lib/luna.js` now routes `com.webos.service.audio/master/*` straight through `luna-send` without touching palmbus. `panelcontroller/getPanelUsageTime` and `settings/getSystemSettings` fall back cleanly across webOS 6, 7 and 10.
+
+webOS 7 and 10 were added to `tried` once the only failures on either (`#1868`, `#1874`, `#2088`) were all traced to `master/*`, and a webOS 7.6 TV with the bypass ran cleanly (`#2187`). Three changes that went unanswered on a tried version also go straight to `luna-send`, since a change is not sent a second time and the first would be lost: `preloadmanager/setPreloadPolicy` (webOS 6.5, 7.3, 7.6), `applicationManager/launch` (webOS 7.3) and `tvpower/power/powerOff` (webOS 10.2).
 
 ## An ARC receiver's volume in the CEC log (OLED65C44LA, webOS 10.3.1)
 
@@ -5253,6 +5256,30 @@ switch (#1797):
   units stops them cleanly and nothing else on the TV respawns them; unmasking and
   starting the three units restores them cleanly.
 
+### Wake-word listeners (C4, webOS 10.3.1)
+
+On an OLED77C46LA (webOS 10.3.1, firmware 33.31.68) with the three units masked,
+`voiceinput_sound` came back within seconds of each stop. Its parent was `ls-hubd`:
+`trigger_alexa` and `trigger_thinq` (`com.webos.service.trigger.alexa` and
+`.thinq`, `Type=dynamic`, about 4 MB RSS each) were running and call
+`com.webos.service.voiceinput.sound`. None of them had a capture device in
+`/dev/snd` open. The hub starts dynamic services through `/usr/bin/run-service`
+(`LauncherExePath` in `/etc/luna-service2/ls-hubd.conf`), which refuses any name in
+`/var/preferences/servicemanager/blocked-services.json`. With both listeners on
+that list and the three programs stopped, none of the voice programs was started
+again in five minutes. `nlpmanager`, the search back end Glasshouse Home's search
+uses, kept running.
+
+With the three units stopped and started again mid-session, each press of the
+microphone button showed "Audio processing is unstable" until a reboot, with the
+listeners left running or not. `voiceinput` started again did not call its audio
+helpers (`voiceinput_sound`, `voiceinput_preprocessor`, `voiceinput_hidraw`,
+`Type=dynamic`), and none was running. A call to each, even to a method it does
+not have, had the hub start them, and the next press worked. The same was seen
+on a C2 (webOS 9.2.2), where all three answer `getDevices`. Ending LG's voice
+app (`com.webos.app.voice`), which logged `interactor/register` `ServiceDown`
+when `voiceconductor` stopped, did not help on its own.
+
 ## Launching an app while it updates (B4, webOS 10.3.2)
 
 Observed on an OLED65B4AUA (webOS 10.3.2) while the Chromium port updated from
@@ -5262,6 +5289,39 @@ Observed on an OLED65B4AUA (webOS 10.3.2) while the Chromium port updated from
 Three minutes later, with the install done, the same launch opened it. An app
 that is not installed answers -101 "not exist", so -102 says the app is still
 there.
+
+## LG account sign-in and its AM error codes (C6, webOS 11.2.0)
+
+Observed on an OLED65C64LA (webOS 11.2.0, firmware 43.21.63) with LG Account
+switched off in Background services.
+
+- **The sign-in page is LG's, loaded at each open.** `com.webos.app.membership`
+  (in `/mnt/otncabi/usr/palm/applications/`) holds only a loader: it asks
+  `sdx/getHttpHeaderForServiceRequest` for the headers, takes the country from
+  their `HOST` (`<country>.tv.wiselg.com`), and submits them as a form to
+  `https://<country>.membership.lgwebostv.com/account/membership-webapp_2026/membership.html`.
+  The page's script makes the calls to the TV.
+- **Its error codes name the call that failed.** The script labels each luna
+  call with a `displayApiName` and a `displayApiType` of `L`, and an error
+  shows as `L/<name>/999/<name>.<errorCode>`. The `AM` ones are
+  `com.webos.service.accountmanager`: `AM.001` `loginAccount`, `AM.002`
+  `registerAccountSwitching`, `AM.003` `responseAccountSwitchingRequest`,
+  `AM.004` `updateAccountData`, `AM.005` `getLoginHistory`, `AM.006`
+  `getLoginID`, `AM.007` `getLoginUserData`, `AM.008` `getAccountData`,
+  `AM.009` `logoutAccount`, `AM.010` `deleteAccount`.
+- **AM.007.-1 is the account client held down.** With
+  `com.webos.service.accountmanager` in
+  `/var/preferences/servicemanager/blocked-services.json`, `getLoginUserData`
+  with `{"serviceName":"LGE"}` answers `errorCode: -1`, "is not running", and
+  the page shows `L/AM.007/999/AM.007.-1`, "Please try again later", over a
+  QR code and device code that were made without it. The program started by
+  hand (`systemd-run`) answers it with `returnValue: true` and the signed-in
+  `id`, and sign-in and Content Store installs work; taken off the list, the
+  hub starts it on demand again. Its unit, `accountmanager.service`, only
+  pings it (`ExecStart=/usr/bin/luna-send ... /com/palm/luna/private/ping`).
+- **A page left waiting stays.** Opening Apps while it failed could leave
+  the loader's spinner on a black screen in front; it went with
+  `applicationManager/closeByAppId` for `com.webos.app.membership`.
 
 ## Consent flags (49UF850V, webOS 2.2.3)
 
