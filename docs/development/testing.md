@@ -468,6 +468,10 @@ before its first read.
 
 `test-bootwake.js` checks that LG's bootd config is copied with the Wake-on-LAN reasons opening Home, written again when LG's changes, left alone where it already maps them or someone else's file is in place, and removed again only when written here.
 
+`test-homeinput.js` checks delayed input registration and verifies that an input LG never lists is never set as the startup input. It also checks that the saved physical input is restored after a cold start. `test-home.js` checks that Home is set as the startup input before a dashboard restart when enabled, and `test-tvwebctl.js` checks that stopping the server restores the saved physical input when LG reports none.
+
+`test-haentity-areas.js` checks that concurrent entity lists share an area request and that a token refused by Home Assistant is not asked again. `test-signalinfo.js` checks that the LG signal info button follows the overlay's last reported visibility and expiry.
+
 `test-home.js` also checks that apps take card icons from the card icon folder by title, or by a part of their app id only where the title has it, or the one chosen for them, that only names an app title can match are listed or served, that the card and pulse switches are saved only when sent as true or false, that the sound as focus moves is one Home has and that the two it ships with are there, that card transparency keeps to steps of ten from 0 to 90, and that card icons and the own sound uploaded from a dashboard are held to a card icon name, a PNG of at most 1280 × 720, and an OGG, WAV or MP3 file, that a new sound replaces the last whatever its kind, and that removing an icon clears any app's choice of it.
 
 `test-home-save-ui.js` checks that a save on the dashboard's Home tab that ends in an error leaves the tab able to save the next change, and successful saves still call the fork's completion callback when the following reload fails.

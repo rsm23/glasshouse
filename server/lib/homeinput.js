@@ -18,6 +18,14 @@
  * on webOS 7 and later home.js removes com.tvweb.home as left over from older
  * releases, and with it the input.
  *
+ * Its app's title is blank ("title": " "). At a cold start LG's boot cover
+ * shows the title of the app it opens, in large type over "Loading...", for
+ * the 5 s or so the app takes to start: on an OLED65B8SLC (webOS 4.4.3), from
+ * 18.9 s to 24.1 s. With the title blank only "Loading..." shows. The app is
+ * hidden, and the input is named with setDeviceInfo, so the title is shown
+ * nowhere else. noSplashOnLaunch keeps LG's launch window (com.webos.app.splash),
+ * which also draws the title, off the screen at a wake.
+ *
  * The TV's last input is whatever was used last, an HDMI input say, so it is
  * made the Home input again each time the screen goes off (keepLast), with
  * eim's setLastInput, which sets it without switching to it. Taken away, the
@@ -52,10 +60,35 @@ function luna(uri, params, cb) {
   lunaFn(uri, params, function (r) { cb(r || null); });
 }
 
+/*
+ * The last physical input, as eim last reported one: after a cold start on
+ * the Home input eim reports none ("" on an OLED65B8SLC, webOS 4.4.3) until
+ * an HDMI input or the tuner is used, so taking the input away would have
+ * nothing to put back. Kept here and on the marker's second line, as
+ * "<id> <app id>", where tvwebctl reads it too. The B8 itself fell back to its
+ * last HDMI input when the input was taken away; other versions may not.
+ */
+var physical = null;
+function notePhysical(last) {
+  if (!last || typeof last.physicalLastSourceId !== 'string' || typeof last.physicalLastSourceAppId !== 'string') return;
+  var id = last.physicalLastSourceId, app = last.physicalLastSourceAppId;
+  if (!/^[A-Za-z0-9_.-]+$/.test(id) || !/^[A-Za-z0-9_.-]+$/.test(app)) return;
+  if (physical && physical.id === id && physical.app === app) return;
+  physical = { id: id, app: app };
+  if (added()) writeMarker(true);
+}
+function readPhysical() {
+  try {
+    var line = fs.readFileSync(markerFile, 'utf8').split('\n')[1] || '';
+    var m = /^([A-Za-z0-9_.-]+) ([A-Za-z0-9_.-]+)$/.exec(line.trim());
+    return m ? { id: m[1], app: m[2] } : null;
+  } catch (e) { return null; }
+}
+
 function writeMarker(on) {
   if (!markerFile) return;
   try {
-    if (on) fs.writeFileSync(markerFile, DEVICE + '\n');
+    if (on) fs.writeFileSync(markerFile, DEVICE + '\n' + (physical ? physical.id + ' ' + physical.app + '\n' : ''));
     else if (fs.existsSync(markerFile)) fs.unlinkSync(markerFile);
   } catch (e) { console.error('homeinput: could not ' + (on ? 'write ' : 'remove ') + markerFile + ': ' + e.message); }
 }
@@ -108,6 +141,7 @@ function register(cb) {
 function keepLast(cb) {
   cb = cb || function () {};
   luna(EIM + 'getLastInput', {}, function (last) {
+    notePhysical(last);
     if (last && last.lastSourceAppId === APP) return cb(true);
     luna(EIM + 'setLastInput', { type: TYPE, appId: APP }, function (r) { cb(!!(r && r.returnValue)); });
   });
@@ -116,11 +150,12 @@ function keepLast(cb) {
 // The last input back to the last physical one, where it is the Home input.
 function restoreLast(cb) {
   luna(EIM + 'getLastInput', {}, function (last) {
+    notePhysical(last);
     if (!last || last.lastSourceAppId !== APP) return cb(true);
-    var id = last.physicalLastSourceId;
-    var app = last.physicalLastSourceAppId;
-    if (typeof id !== 'string' || !id || typeof app !== 'string' || !app) return cb(false);
-    luna(EIM + 'setLastInput', { type: id, appId: app }, function (r) { cb(!!(r && r.returnValue)); });
+    // None reported, and none seen since this server started: taken away,
+    // the input leaves eim to choose, as the B8's did.
+    if (!physical) return cb(true);
+    luna(EIM + 'setLastInput', { type: physical.id, appId: physical.app }, function (r) { cb(!!(r && r.returnValue)); });
   });
 }
 
@@ -136,6 +171,25 @@ function ensureApp(cb) {
       if (r.ok) return cb(true);
       app('status', function (now) { cb(!!(now && now.installed)); });
     });
+  });
+}
+
+/*
+ * eim answers addDevice before it lists the input, and lists none for an app
+ * whose manifest sam has not read with supportGIP: on an OLED65B8SLC (webOS
+ * 4.4.3) with the app copied in by hand, not until sam restarted. sam is not
+ * restarted for it (the restart is what #366's black pictures had in
+ * common), so the list is read again for a few seconds, and cb(true) only
+ * once it lists the input.
+ */
+var LIST_TRIES = 6;
+var LIST_WAIT_MS = 500;
+var listWaitMs = LIST_WAIT_MS;
+function listedSoon(cb, tries) {
+  tries = tries === undefined ? LIST_TRIES : tries;
+  registered(function (now) {
+    if (now === true || tries <= 1) return cb(now);
+    setTimeout(function () { listedSoon(cb, tries - 1); }, listWaitMs);
   });
 }
 
@@ -155,12 +209,15 @@ function addInput(cb) {
       if (already) return rename(function () { then(true); });
       register(function (ok) {
         if (!ok) return then(false);
-        // eim answers addDevice before it lists the input, and refuses one
-        // whose app manifest sam has not read with supportGIP.
-        registered(function (now) {
-          if (now === false) console.error('homeinput: eim took the input but does not list it');
-          if (!already) console.log('homeinput: Glasshouse Home added as an input');
-          if (now === false) return then(true);
+        listedSoon(function (now) {
+          // Never made the last input unless listed: the TV would start on
+          // an input it does not have. Taken away again, in case eim lists
+          // it later, and the setting is refused.
+          if (now !== true) {
+            console.error('homeinput: eim took the input but does not list it' + (now === null ? ' (no answer)' : ''));
+            return luna(EIM + 'deleteDevice', { appId: APP }, function () { then(false); });
+          }
+          console.log('homeinput: Glasshouse Home added as an input');
           rename(function () { then(true); });
         });
       });
@@ -226,8 +283,10 @@ function init(opts) {
   opts = opts || {};
   lunaFn = opts.luna || null;
   appFn = typeof opts.app === 'function' ? opts.app : null;
+  listWaitMs = typeof opts.listWaitMs === 'number' ? opts.listWaitMs : LIST_WAIT_MS;
   labelFn = typeof opts.label === 'function' ? opts.label : function () { return 'Glasshouse Home'; };
   markerFile = opts.stateDir ? path.join(opts.stateDir, 'home-input-on') : null;
+  physical = markerFile ? readPhysical() : null;
   busy = false;
   queued = null;
 }

@@ -462,9 +462,9 @@ While Glasshouse Home is on with this set, a TV switched on with Wake-on-LAN, fr
 
 Off by default, and offered on webOS 4 to 10 while Glasshouse Home is on. On, the TV starts on Glasshouse Home, or on the launcher chosen in its place, rather than on the last input it was on.
 
-Without it, the TV starts on its last input, and **Open Home at power-on** can only switch to Glasshouse Home once Glasshouse has started, 25 to 35 seconds in. Until then the last input, LG's Home, or a black screen is on screen. With it, Glasshouse Home is one of the TV's inputs and the one the TV starts on, so the TV opens it itself, about 20 seconds after a cold start. The Glasshouse logo shows on black until Glasshouse Home is ready, 35 to 45 seconds after power-on. A wake from Quick Start+ opens it straight away.
+Without it, the TV starts on its last input, and **Open Home at power-on** can only switch to Glasshouse Home once Glasshouse has started, 25 to 35 seconds in. Until then the last input, LG's Home, or a black screen is on screen. With it, the TV opens Glasshouse Home's input about 20 seconds after a cold start. LG's boot screen shows **Loading…** while the input's app starts. The app shows the Glasshouse logo until Home is ready. A wake from Quick Start+ opens it straight away.
 
-Glasshouse makes it the TV's last input again each time the TV is switched off, whatever was on screen. A device on an HDMI input is then no longer switched on with the TV over HDMI-CEC.
+Glasshouse makes it the TV's last input each time the TV is switched off or restarted with **Restart** on the dashboard. A device on an HDMI input is then no longer switched on with the TV over HDMI-CEC. If LG's input list does not show the new input, Glasshouse keeps the current startup input and refuses the setting.
 
 LG's own input list (Home Hub on webOS 9) shows it as an input, named after the launcher it opens: Glasshouse Home, or the launcher chosen in its place. Choosing it there opens that launcher. Glasshouse's own lists of inputs and apps leave it out.
 

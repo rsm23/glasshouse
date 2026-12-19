@@ -79,7 +79,7 @@ Use as much or as little of Glasshouse as you like. It runs directly on your TV,
 
 10. **[Fine-tune the picture](https://rorygallagher2024.github.io/glasshouse/dashboard/picture/), [sound](https://rorygallagher2024.github.io/glasshouse/dashboard/audio/) and [ambient lighting](https://rorygallagher2024.github.io/glasshouse/dashboard/ambient-light/).** Adjust white balance and audio sync, control compatible LG and Sonos soundbars, and switch Hue Sync or PicCap on and off.
 
-11. **[See what the TV is doing](https://rorygallagher2024.github.io/glasshouse/dashboard/metrics/).** Match spikes in CPU or memory use to what was on screen. The process list names individual apps when the TV can identify them. Check temperature, Wi-Fi signal and storage health. On OLED TVs, track [panel hours and compensation cycles](https://rorygallagher2024.github.io/glasshouse/dashboard/oled-care/).
+11. **[See what the TV is doing](https://rorygallagher2024.github.io/glasshouse/dashboard/metrics/).** Match spikes in CPU or memory use to what was on screen. The process list names individual apps when the TV can identify them. Check temperature, Wi-Fi signal, storage health, and [game FPS](https://youtu.be/FdG7ClMMm_8) on supported picture modes. On OLED TVs, track [panel hours and compensation cycles](https://rorygallagher2024.github.io/glasshouse/dashboard/oled-care/).
 
 12. **[Control firmware updates and protect root](https://rorygallagher2024.github.io/glasshouse/dashboard/advanced/#system-updates).** Block firmware updates that could remove root and still get app updates. Open the [service menu](https://rorygallagher2024.github.io/glasshouse/dashboard/service-menu/) without a service remote.
 
@@ -157,7 +157,7 @@ The dashboard has **no authentication by default**, for frictionless control fro
 
 ## Support the project
 
-Glasshouse is free, open-source, and maintained in spare time alongside community contributions. If it provides value to you, donations are much appreciated, helping to offset the personal cost of LLM tokens used for development and webOS research.
+Glasshouse is free, open-source, and maintained in spare time alongside community contributions. If it provides value to you, donations are much appreciated and helps to offset the personal cost of LLM tokens used for development and webOS research.
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Donate-yellow.svg)](https://buymeacoffee.com/rorygallagher2024)
 
