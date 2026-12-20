@@ -12,9 +12,9 @@ keep a shared 200-pixel height in both layouts, including with bottom rows.
 Home removes falling snow while hidden or covered by the screen saver. Turning
 off Snow or its settling option clears settled snow immediately.
 
-On webOS 5 and 6, Open Home at power-on also handles a wake before the TV
-reports an input or when the resident Home page needs bringing forward. Its
-launch wait is 0.75 seconds; a one-time recovery follows the same boot input
+On webOS 5 and 6, and on webOS 7 TV Lite, Open Home at power-on also handles a
+wake before the TV reports an input or when the resident Home page needs
+bringing forward. Its launch wait is 0.75 seconds; a one-time recovery follows the same boot input
 for eight seconds across LG Home's late handoff, and a tile choice cancels it. A
 visible, focused Home heartbeat cancels that launch. The cold-boot fallback
 accepts the CX's `lastWarm` reason when LG provides no reason list; Wake-on-LAN

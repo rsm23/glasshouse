@@ -1976,20 +1976,25 @@ step('woken from Active Standby with auto launch held off, Glasshouse Home opens
   });
 });
 
-step('standalone Home opens after a remote wake with no foreground app', function (done) {
-  start({ enabled: true }, { webosVersion: '5.6.2', wakeSettleMs: 1 });
-  tv.settings.homeAutoLaunch = 'on';
-  tv.settings.quickStartMode = 'on';
-  foreground('');
-  powerState('Active');
-  powerState('Suspend');
-  power(false);
-  power(true);
-  powerState('Active');
-  until(function () { return tv.launched.length > 0; }, 20, function () {
-    assert.deepEqual(tv.launched, [OLD_APP], 'remote wake should open standalone Home even before an input is reported');
-    done();
-  });
+step('webOS 5 and webOS 7 Lite can open standalone Home after a remote wake with no foreground app', function (done) {
+  var builds = [{ version: '5.6.2', lite: false }, { version: '7.6.0', lite: true }];
+  (function next(i) {
+    if (i === builds.length) return done();
+    var build = builds[i];
+    start({ enabled: true }, { webosVersion: build.version, webosLite: build.lite, wakeSettleMs: 1 });
+    tv.settings.homeAutoLaunch = 'on';
+    tv.settings.quickStartMode = 'on';
+    foreground('');
+    powerState('Active');
+    powerState('Suspend');
+    power(false);
+    power(true);
+    powerState('Active');
+    until(function () { return tv.launched.length > 0; }, 20, function () {
+      assert.deepEqual(tv.launched, [OLD_APP], 'remote wake should open standalone Home on ' + build.version);
+      next(i + 1);
+    });
+  })(0);
 });
 
 step('standalone wake handles a resident Home and lastWarm, but keeps app choices and auto launch off', function (done) {

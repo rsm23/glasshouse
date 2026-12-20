@@ -26,8 +26,8 @@ and that the background completion does not reply twice. `test-home-boot.js`
 runs the boot launch function against synthetic settings and Luna replies:
 CX `lastWarm` and remote starts launch Home, while network and timer starts do not.
 The Home suite covers an expired native app list refreshing behind cached tiles,
-standalone wakes with no foreground or a resident page, the 0.75-second CX
-launch, recovery across a late native Home/input handoff, a tile choice
+wakes with no foreground on webOS 5 and 7 Lite, a resident page on the CX, the
+0.75-second CX launch, recovery across a late native Home/input handoff, a tile choice
 cancelling that recovery, a focused heartbeat
 cancelling an unnecessary launch, and cancellation by a new app or auto launch off.
 The expired-list check waits for its simulated refresh reply before resetting the module.

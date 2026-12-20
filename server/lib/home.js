@@ -3688,9 +3688,10 @@ function lgHomeOpensOnClose() {
   return earlyStandaloneWake() || newerStandalone();
 }
 
-// On webOS 5 and 6, wake recovery also handles a late handoff to LG Home or an input.
+// The standalone builds that used early wake recovery before newer TVs were supported.
 function earlyStandaloneWake() {
-  return /^[56]\./.test(String(webosVersion || ''));
+  var version = String(webosVersion || '');
+  return /^[56]\./.test(version) || (webosLite && /^7\./.test(version));
 }
 
 /*
@@ -5269,7 +5270,7 @@ function powerStateChanged(raw) {
         if (wakeRequest !== request) return;
         var reason = r && typeof r.reason === 'string' ? r.reason : '';
         request.reason = reason;
-        var warmStart = earlyStandaloneWake() && reason === 'lastWarm';
+        var warmStart = /^[56]\./.test(String(webosVersion || '')) && reason === 'lastWarm';
         if (FULL_HOME_REASONS.indexOf(reason) === -1 && !warmStart) return cancelWake('power-on reason');
         if (!canOpen()) return;
         var homeId = isStandalone() ? HOME_APP : LG_HOME;
