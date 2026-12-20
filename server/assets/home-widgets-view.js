@@ -146,7 +146,6 @@
     if (!clock.parentNode) { clock.style.display = 'none'; host.appendChild(clock); }
     var placement = nextLayout && nextLayout.widgetPlacement;
     el('now').classList.toggle('widgets-two', list.length >= 2);
-    el('now').classList.toggle('widget-positioned', !!(placement && placement.manual));
     list.forEach(function (w) {
       var pos = placement && placement.manual && placement.positions[w.id] || 'auto';
       w.element.setAttribute('data-position', pos); w.element.setAttribute('role', 'button'); w.element.setAttribute('aria-label', w.title); w.element.tabIndex = 0;

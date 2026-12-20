@@ -59,6 +59,7 @@ var idlesaver = require('./lib/idlesaver');
 var nosignal = require('./lib/nosignal');
 var appsModule = require('./lib/apps');
 var pushedApps = require('./lib/pushedapps');
+var btStandby = require('./lib/btstandby');
 var iconServer = require('./lib/iconserver');
 var samrescan = require('./lib/samrescan');
 var servicesModule = require('./lib/services');
@@ -96,6 +97,8 @@ function compatTv() {
 var homebar = require('./lib/homebar');
 var barPress = require('./lib/barpress');
 var haBar = require('./lib/habar');
+var settingsBar = require('./lib/settingsbar');
+var recommended = require('./lib/recommended');
 var clockFormat = require('./lib/clock');
 var homeScreen = require('./lib/homescreen');
 /*
@@ -814,6 +817,9 @@ remoteKeys.init({ cecLog: cecVolume.hasLog, screenshots: function () { return sc
       !!(glasshouseHome && glasshouseHome.haBarInHomeBar() && (homebar.enabled() || remoteKeys.opensHomeBar()));
   },
   onHaBarKey: function () { haBar.keySet(); },
+  settingsBarAllowed: function () { return settingsBar.allowed(); },
+  settingsBarApp: function (action, cb) { tvApp(action, cb, 'settingsbar-app'); },
+  onSettingsBarKey: function () { settingsBar.poke(); },
   // The receiver's volume bar switched on or off on the Remote tab.
   speakerBarChanged: function () { speakerBar.refresh(); },
   speakerOverlay: function (level, cb) { volumeOverlay.show(level, false, cb); },
@@ -894,6 +900,34 @@ inputBar.init({
   // liveState is set up further on; the bar only asks once started.
   on: function () { return !liveState || (liveState.state.snapshot().power || {}).systemOn !== false; }
 });
+
+settingsBar.init({
+  luna: luna,
+  lgsettings: lgSettings,
+  controls: controls,
+  home: glasshouseHome,
+  webosVersion: telemetry.detectWebosVersion(),
+  wanted: remoteKeys.opensSettingsBar,
+  tvInfo: compatTv,
+  clockHour12: clockFormat.hour12,
+  inputNames: telemetry.inputNameMap,
+  on: function () { return !liveState || (liveState.state.snapshot().power || {}).systemOn !== false; }
+});
+
+recommended.init({
+  stateDir: __dirname,
+  home: glasshouseHome,
+  homebar: homebar,
+  inputBar: inputBar,
+  settingsBar: settingsBar,
+  remoteKeys: remoteKeys,
+  privacy: privacy,
+  screensavers: screensavers,
+  controls: controls,
+  onDone: function () {
+    try { fs.unlinkSync(path.join(__dirname, '.setup-pending')); } catch (e) {}
+  }
+});
 homebar.init({
   luna: luna,
   stateDir: __dirname,
@@ -923,7 +957,7 @@ homeScreen.reapply();
 clockFormat.init({ luna: luna, onChange: function () { screensavers.restageScreensaver(); } });
 // The reads a screen saver's own values come from: the token stays here, in
 // config.json, and the saver only ever sees this server's address.
-haEntity.init({ config: CONFIG });
+haEntity.init({ config: CONFIG, stateDir: __dirname });
 haVoice.init({ luna: luna, subscription: lunaTransport.Subscription, ha: haEntity, remoteKeys: remoteKeys, stateDir: __dirname });
 // Once at the start: the boot may have started the microphone without what it needs beside it.
 servicesModule.applyKept(null, true);
@@ -974,7 +1008,9 @@ nosignal.init({ luna: luna, config: CONFIG, inputNames: telemetry.inputNameMap,
   // A folder an update left behind under an old name is not offered, as the Screensaver tab leaves it out.
   skipSavers: Object.keys(screensavers.RENAMED).concat(screensavers.RETIRED_BUILTINS) });
 nosignal.apply();
+btStandby.init({ stateDir: __dirname, webosVersion: telemetry.detectWebosVersion() });
 telemetry.init({
+  btStandby: btStandby,
   // The sound system's own level in place of the TV's count, while it is followed.
   soundSystemLevel: function () { return speakerBar.level(); },
   luna: luna,
@@ -1109,6 +1145,7 @@ if (!CLI_MODE) remoteKeys.startChannelButtons();
 
 controls.init({
   luna: luna,
+  btStandby: btStandby,
   relayHolds: function () { return homerelay.running(); },
   inputBar: inputBar,
   homeBar: homebar,
@@ -1489,6 +1526,8 @@ routes.init({
   audioLevels: audioLevels,
   pointer: pointer,
   inputBar: inputBar,
+  settingsBar: settingsBar,
+  recommended: recommended,
   inputBanner: inputBanner,
   ask: askQuestion,
   haCamera: haCamera,
@@ -1738,6 +1777,10 @@ if (CLI_MODE) {
                 if (r6 && r6.refreshed && r6.ok) console.log('home: blank window app refreshed to current release');
                 tvApp('refresh', function (r7) {
                   if (r7 && r7.refreshed && r7.ok) console.log('iptv: standalone app refreshed to current release');
+                  tvApp('refresh', function (r8) {
+                    if (r8 && r8.refreshed && r8.ok) console.log('settingsbar: app refreshed to current release');
+                    settingsBar.poke();
+                  }, 'settingsbar-app');
                 }, 'iptv-app');
               }, 'wakefocus-app');
             }, 'hacamera-app');
@@ -2964,6 +3007,7 @@ if (!CLI_MODE) {
     if (homePicture && ev.group === 'power' && ev.key === 'systemOn') homePicture.want('tv', ev.value !== false);
     // LG puts its own streaming buttons back around each change, not always announced.
     if (ev.group === 'power' && ev.key === 'state') remoteKeys.powerChanged(ev.value);
+    if (ev.group === 'power' && ev.key === 'state') btStandby.powerChanged(ev.value);
     if (ev.group === 'surface' && ev.key === 'control_app_id' && ev.value === 'com.webos.app.home') refreshHomeTitles();
   });
 
@@ -3053,8 +3097,9 @@ if (!CLI_MODE) {
   inputBar.start();
   homebar.start();
   haBar.start();
+  settingsBar.start();
   liveState.state.onChange(function (ev) {
-    if (ev.group === 'power' && ev.key === 'systemOn' && ev.value === true) { inputBar.poke(); homebar.poke(); haBar.poke(); }
+    if (ev.group === 'power' && ev.key === 'systemOn' && ev.value === true) { inputBar.poke(); homebar.poke(); haBar.poke(); settingsBar.poke(); }
   });
 
   telemetry.detectDeviceInfo(function() {

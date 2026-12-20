@@ -254,7 +254,7 @@ else:
                 assets / 'home-kit.js', assets / 'widget-kit.js', assets / 'widget-layout.js', assets / 'home-widget-panel.js', assets / 'home-widgets-view.js', assets / 'home-football-view.js', assets / 'home-web.html', assets / 'home-minimal.html',
                 assets / 'home-calendar-view.js', assets / 'devicons.js', assets / 'inputbar-app' / 'index.html', assets / 'homebar-app' / 'index.html', assets / 'ask-app' / 'index.html', assets / 'ask.html',
                 assets / 'hacamera-app' / 'index.html', assets / 'hacamera.html', assets / 'hacamera-live.js', assets / 'hacamera-webrtc.js',
-                assets / 'habar-app' / 'index.html', assets / 'habar.html', assets / 'ha-card.js', assets / 'ha-card.css', assets / 'iptv-app' / 'index.html',
+                assets / 'habar-app' / 'index.html', assets / 'habar.html', assets / 'settingsbar-app' / 'index.html', assets / 'settingsbar.html', assets / 'ha-card.js', assets / 'ha-card.css', assets / 'iptv-app' / 'index.html',
                 assets / 'wakefocus-app' / 'index.html',
                 root / 'docs' / 'development' / 'example-launcher.html']
 
