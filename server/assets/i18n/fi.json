@@ -1170,7 +1170,7 @@
  "home.launcher.uploading": {"from": "Uploading {name}…", "text": "Lähetetään {name}…"},
  "home.layout": {"from": "Rows and tiles", "text": "Rivit ja ruudut"},
  "home.layoutDesc": {"from": "Apps and inputs come from the TV: hide the ones not wanted. Channels are only the ones added here. Holding OK on Glasshouse Home arranges the same layout on the TV.", "text": "Sovellukset ja tulot tulevat TV:stä: piilota ne, joita et halua. Kanavia ovat vain täällä lisätyt. OK-painikkeen pitkä painallus Glasshouse Homessa järjestää saman asettelun TV:ssä."},
- "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps are left out of it.", "text": "Mitkä TV:n sovelluksista ja tuloista Glasshouse Bar näyttää ja missä järjestyksessä. Lisää sovelluksia -kansiossa olevat sovellukset jätetään siitä pois."},
+ "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps open from a More apps tile at the end of the apps.", "text": "Mitkä TV:n sovelluksista ja tuloista Glasshouse Bar näyttää ja missä järjestyksessä. Lisää sovelluksia -kansion sovellukset avautuvat sovellusten lopussa olevasta Lisää sovelluksia -ruudusta."},
  "home.layoutDescLaunchers": {"from": "Which of the TV’s apps and inputs Minimal shows, and in what order. A launcher of your own follows this where it was written to.", "text": "Mitkä TV:n sovelluksista ja tuloista Minimal näyttää ja missä järjestyksessä. Oma käynnistimesi noudattaa tätä, jos se on tehty niin."},
  "home.leftOut": {"from": "Left out", "text": "Jätetty pois"},
  "home.lgHome": {"from": "LG Home", "text": "LG Home"},
@@ -2431,7 +2431,7 @@
  "pv.connectivity.dns": {"text": "DNS-palvelimet", "from": "DNS servers"},
  "pv.connectivity.dnsError": {"text": "LG:n testipalvelimen osoitetta ei saatu selville.", "from": "Unable to resolve the LG test address."},
  "pv.connectivity.dnsWarning": {"text": "Jos Pi-hole tai muu DNS-suodatin estää verkkotunnuksen lgtvonline.lge.com, salli sen DNS-kyselyt, jotta simulointi toimii. Voit pitää internetyhteyden estettynä reitittimessä.", "from": "If Pi-hole or another DNS filter blocks lgtvonline.lge.com, allow DNS lookups for this domain so simulation can work. You can keep internet access blocked on your router."},
- "pv.connectivity.dnsOnly": {"text": "Tämä televisio katsoo olevansa verkossa heti, kun se voi hakea LG:n testiosoitteen lataamatta sitä, joten se ei tarvitse toista tarkistusta. Jos AirPlay ei yhdistä, varmista, että reititin vastaa yhä television DNS-kyselyihin.", "from": "This TV counts itself online as soon as it can look up LG's test address, without loading it, so it doesn't need a different check. If AirPlay won't connect, make sure your router still answers the TV's DNS lookups."},
+ "pv.connectivity.dnsOnly": {"from": "This TV’s config lists DNS-only checks, though some firmware still sends an HTTP check. If AirPlay won’t connect, make sure your router answers DNS lookups or use Simulate internet access.", "text": "Tämän TV:n asetuksissa mainitaan pelkkä DNS-tarkistus, mutta osa laiteohjelmistoista lähettää silti HTTP-tarkistuksen. Jos AirPlay ei yhdistä, varmista että reititin vastaa DNS-kyselyihin tai käytä Simuloi verkkoyhteyttä."},
  "pv.connectivity.error": {"text": "Simulointi ei ole käytettävissä. Tarkista verkkoyhteys.", "from": "Simulation unavailable. Check your network connection."},
  "pv.connectivity.failed": {"text": "Epäonnistui", "from": "Failed"},
  "pv.connectivity.failure": {"text": "Yhteysvirhe", "from": "Connection error"},
@@ -5006,8 +5006,6 @@
   "ha.voice.briefDesc": {"text": "Piilottaa kortin näytöltä muutaman sekunnin kuluttua, kun kaiutin lukee vastauksen loppuun.", "from": "Hide the on-screen card after a few seconds while the speaker finishes reading the reply."},
   "srv.haVoice.badMediaPlayer": {"text": "Mediasoitin ei kelpaa", "from": "That media player is not valid"},
   "home.tv.radioScreen": {"text": "Radion näyttö", "from": "Radio screen"},
-  "home.tv.radioScreenDesc": {"text": "Mitä televisio näyttää radiota kuunneltaessa. Logo liikkuu näytöllä OLED-paneelin suojaamiseksi; Musta näyttö pitää ruudun pimeänä.", "from": "What the TV shows while listening to a radio station. The logo roams the screen to protect OLED panels; Black screen keeps the display dark."},
-  "home.tv.radioScreenGlow": {"text": "Hehku ja logo", "from": "Glow and logo"},
   "home.tv.radioScreenLogo": {"text": "Vain logo", "from": "Logo only"},
   "home.tv.radioScreenBlack": {"text": "Musta näyttö", "from": "Black screen"},
   "srv.iptv.unplayableChannel": {"text": "Tätä kanavaa ei voi toistaa televisiossa", "from": "This channel cannot be played on the TV"},
@@ -5247,5 +5245,7 @@
  "setup.summary.qrSub": {"from": "Scan to fine-tune launchers, IPTV, picture, audio and privacy from a phone or computer.", "text": "Skannaa säätääksesi käynnistimiä, IPTV:tä, kuvaa, ääntä ja yksityisyyttä puhelimella tai tietokoneella."},
  "setup.summary.recommended": {"from": "Recommended", "text": "Suositeltu"},
  "setup.summary.stock": {"from": "LG defaults", "text": "LG:n oletukset"},
- "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Selkeät peitepalkit, yksityisyysasetukset, omat näytönsäästäjät, IPTV ja Home Assistant televisioosi."}
+ "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Selkeät peitepalkit, yksityisyysasetukset, omat näytönsäästäjät, IPTV ja Home Assistant televisioosi."},
+ "home.tv.radioScreenDesc": {"from": "What the TV shows while listening to a radio station. Drifts across true black to protect OLED panels, with live track info where the station sends it; Black screen keeps the display dark.", "text": "Mitä televisio näyttää radiota kuunneltaessa. Liikkuu aidolla mustalla OLED-paneelin suojaamiseksi ja näyttää kappaletiedot aseman lähettäessä ne; Musta ruutu pitää näytön pimeänä."},
+ "home.tv.radioScreenNowPlaying": {"from": "Now playing (clock and radio)", "text": "Nyt soi (kello ja radio)"}
 }

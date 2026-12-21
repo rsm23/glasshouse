@@ -999,7 +999,7 @@
  "pv.connectivity.dns": {"text": "Server DNS", "from": "DNS servers"},
  "pv.connectivity.dnsError": {"text": "Impossibile ottenere l’indirizzo del server di verifica di LG.", "from": "Unable to resolve the LG test address."},
  "pv.connectivity.dnsWarning": {"text": "Se Pi-hole o un altro filtro DNS blocca lgtvonline.lge.com, consenti la risoluzione DNS di questo dominio per far funzionare la simulazione. Puoi lasciare bloccato l’accesso a Internet sul router.", "from": "If Pi-hole or another DNS filter blocks lgtvonline.lge.com, allow DNS lookups for this domain so simulation can work. You can keep internet access blocked on your router."},
- "pv.connectivity.dnsOnly": {"text": "Questo televisore si considera online non appena riesce a risolvere l'indirizzo di prova di LG, senza caricarlo, quindi non ha bisogno di un controllo diverso. Se AirPlay non si connette, verifica che il router risponda ancora alle richieste DNS del televisore.", "from": "This TV counts itself online as soon as it can look up LG's test address, without loading it, so it doesn't need a different check. If AirPlay won't connect, make sure your router still answers the TV's DNS lookups."},
+ "pv.connectivity.dnsOnly": {"from": "This TV’s config lists DNS-only checks, though some firmware still sends an HTTP check. If AirPlay won’t connect, make sure your router answers DNS lookups or use Simulate internet access.", "text": "La configurazione di questo televisore indica controlli solo DNS, ma alcuni firmware inviano comunque un controllo HTTP. Se AirPlay non si connette, verifica che il router risponda al DNS o usa Simula accesso a internet."},
  "pv.connectivity.error": {"text": "Simulazione non disponibile. Controlla la connessione di rete.", "from": "Simulation unavailable. Check your network connection."},
  "pv.connectivity.failed": {"text": "Non riuscita", "from": "Failed"},
  "pv.connectivity.failure": {"text": "Errore di connessione", "from": "Connection error"},
@@ -3842,7 +3842,7 @@
  "srv.homebar.install": {"text": "Impossibile installare l’app di Glasshouse Bar.", "from": "Could not install Glasshouse Bar's app."},
  "srv.homebar.key": {"text": "Impossibile assegnare il tasto Home a Glasshouse Bar.", "from": "Could not give the Home key to Glasshouse Bar."},
  "srv.homebar.keyBack": {"text": "Impossibile restituire il tasto Home a LG.", "from": "Could not give the Home key back to LG."},
- "home.layoutDescBar": {"text": "Quali app e ingressi del TV mostra Glasshouse Bar, e in che ordine. Le app in Altre app ne restano fuori.", "from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps are left out of it."},
+ "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps open from a More apps tile at the end of the apps.", "text": "Quali app e ingressi del TV mostra Glasshouse Bar, e in che ordine. Le app in Altre app si aprono dal riquadro Altre app alla fine delle app."},
  "inputs.noSignal.lg": {"text": "La schermata di LG", "from": "LG’s screen"},
  "inputs.noSignal.lgDesc": {"text": "Immagine e consiglio con «Nessun segnale».", "from": "Picture and advice with “No Signal”."},
  "inputs.noSignal.icon": {"text": "Cavo scollegato", "from": "Disconnected cable"},
@@ -5085,8 +5085,6 @@
   "ha.voice.briefDesc": {"text": "Nasconde la scheda sullo schermo dopo pochi secondi mentre l'altoparlante termina di leggere la risposta.", "from": "Hide the on-screen card after a few seconds while the speaker finishes reading the reply."},
   "srv.haVoice.badMediaPlayer": {"text": "Questo lettore multimediale non è valido", "from": "That media player is not valid"},
   "home.tv.radioScreen": {"text": "Schermo radio", "from": "Radio screen"},
-  "home.tv.radioScreenDesc": {"text": "Cosa mostra la TV durante l'ascolto della radio. Il logo si muove sullo schermo per proteggere i pannelli OLED; Schermo nero mantiene il display spento.", "from": "What the TV shows while listening to a radio station. The logo roams the screen to protect OLED panels; Black screen keeps the display dark."},
-  "home.tv.radioScreenGlow": {"text": "Bagliore e logo", "from": "Glow and logo"},
   "home.tv.radioScreenLogo": {"text": "Solo logo", "from": "Logo only"},
   "home.tv.radioScreenBlack": {"text": "Schermo nero", "from": "Black screen"},
   "srv.iptv.unplayableChannel": {"text": "Questo canale non può essere riprodotto sulla TV", "from": "This channel cannot be played on the TV"},
@@ -5326,5 +5324,7 @@
  "setup.summary.qrSub": {"from": "Scan to fine-tune launchers, IPTV, picture, audio and privacy from a phone or computer.", "text": "Scansiona per regolare launcher, IPTV, immagine, audio e privacy da telefono o computer."},
  "setup.summary.recommended": {"from": "Recommended", "text": "Consigliato"},
  "setup.summary.stock": {"from": "LG defaults", "text": "Predefiniti LG"},
- "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Overlay puliti, controlli privacy, salvaschermo personalizzati, IPTV e Home Assistant per la tua TV."}
+ "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Overlay puliti, controlli privacy, salvaschermo personalizzati, IPTV e Home Assistant per la tua TV."},
+ "home.tv.radioScreenDesc": {"from": "What the TV shows while listening to a radio station. Drifts across true black to protect OLED panels, with live track info where the station sends it; Black screen keeps the display dark.", "text": "Cosa mostra la TV durante l’ascolto di una stazione radio. Si sposta su nero puro per proteggere i pannelli OLED, con il brano in onda quando la stazione lo invia; Schermo nero mantiene il display spento."},
+ "home.tv.radioScreenNowPlaying": {"from": "Now playing (clock and radio)", "text": "In riproduzione (orologio e radio)"}
 }

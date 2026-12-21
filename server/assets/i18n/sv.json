@@ -861,7 +861,7 @@
  "home.launcher.uploading": {"from": "Uploading {name}…", "text": "Laddar upp {name}…"},
  "home.layout": {"from": "Rows and tiles", "text": "Rader och rutor"},
  "home.layoutDesc": {"from": "Apps and inputs come from the TV: hide the ones not wanted. Channels are only the ones added here. Holding OK on Glasshouse Home arranges the same layout on the TV.", "text": "Appar och ingångar kommer från TV:n: dölj de du inte vill ha. Kanaler är bara de som läggs till här. Att hålla in OK på Glasshouse Home arrangerar samma layout på TV:n."},
- "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps are left out of it.", "text": "Vilka av TV:ns appar och ingångar Glasshouse Bar visar, och i vilken ordning. Appar i Fler appar utelämnas."},
+ "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps open from a More apps tile at the end of the apps.", "text": "Vilka av TV:ns appar och ingångar Glasshouse Bar visar, och i vilken ordning. Appar i Fler appar öppnas från rutan Fler appar i slutet av apparna."},
  "home.layoutDescLaunchers": {"from": "Which of the TV’s apps and inputs Minimal shows, and in what order. A launcher of your own follows this where it was written to.", "text": "Vilka av TV:ns appar och ingångar Minimal visar, och i vilken ordning. En egen startskärm följer detta där den är skriven för det."},
  "home.leftOut": {"from": "Left out", "text": "Utelämnad"},
  "home.lgHome": {"from": "LG Home", "text": "LG Home"},
@@ -2072,7 +2072,7 @@
  "pv.connectivity.dns": {"text": "DNS-servrar", "from": "DNS servers"},
  "pv.connectivity.dnsError": {"text": "Det gick inte att hitta adressen till LG:s testserver.", "from": "Unable to resolve the LG test address."},
  "pv.connectivity.dnsWarning": {"text": "Om Pi-hole eller ett annat DNS-filter blockerar lgtvonline.lge.com behöver du tillåta DNS-uppslag för domänen för att simuleringen ska fungera. Du kan fortsätta blockera internetåtkomst i routern.", "from": "If Pi-hole or another DNS filter blocks lgtvonline.lge.com, allow DNS lookups for this domain so simulation can work. You can keep internet access blocked on your router."},
- "pv.connectivity.dnsOnly": {"text": "Den här tv:n räknar sig som ansluten så snart den kan slå upp LG:s testadress, utan att läsa in den, så den behöver ingen annan kontroll. Om AirPlay inte ansluter, kontrollera att routern fortfarande svarar på tv:ns DNS-uppslag.", "from": "This TV counts itself online as soon as it can look up LG's test address, without loading it, so it doesn't need a different check. If AirPlay won't connect, make sure your router still answers the TV's DNS lookups."},
+ "pv.connectivity.dnsOnly": {"from": "This TV’s config lists DNS-only checks, though some firmware still sends an HTTP check. If AirPlay won’t connect, make sure your router answers DNS lookups or use Simulate internet access.", "text": "Den här tv:ns inställning anger enbart DNS-kontroller, men viss inbyggd programvara skickar ändå en HTTP-kontroll. Om AirPlay inte ansluter, kontrollera att routern svarar på DNS-uppslag eller använd Simulera internetåtkomst."},
  "pv.connectivity.error": {"text": "Simuleringen är inte tillgänglig. Kontrollera nätverksanslutningen.", "from": "Simulation unavailable. Check your network connection."},
  "pv.connectivity.failed": {"text": "Misslyckades", "from": "Failed"},
  "pv.connectivity.failure": {"text": "Anslutningsfel", "from": "Connection error"},
@@ -4996,8 +4996,6 @@
   "ha.voice.briefDesc": {"text": "Döljer kortet på skärmen efter några sekunder medan högtalaren läser klart svaret.", "from": "Hide the on-screen card after a few seconds while the speaker finishes reading the reply."},
   "srv.haVoice.badMediaPlayer": {"text": "Den mediespelaren är inte giltig", "from": "That media player is not valid"},
   "home.tv.radioScreen": {"text": "Radioskärm", "from": "Radio screen"},
-  "home.tv.radioScreenDesc": {"text": "Vad TV:n visar när du lyssnar på radio. Logotypen rör sig över skärmen för att skydda OLED-paneler; Svart skärm håller skärmen mörk.", "from": "What the TV shows while listening to a radio station. The logo roams the screen to protect OLED panels; Black screen keeps the display dark."},
-  "home.tv.radioScreenGlow": {"text": "Sken och logotyp", "from": "Glow and logo"},
   "home.tv.radioScreenLogo": {"text": "Endast logotyp", "from": "Logo only"},
   "home.tv.radioScreenBlack": {"text": "Svart skärm", "from": "Black screen"},
   "srv.iptv.unplayableChannel": {"text": "Den här kanalen kan inte spelas upp på TV:n", "from": "This channel cannot be played on the TV"},
@@ -5281,5 +5279,7 @@
  "setup.summary.qrSub": {"from": "Scan to fine-tune launchers, IPTV, picture, audio and privacy from a phone or computer.", "text": "Skanna för att finjustera hemskärmar, IPTV, bild, ljud och integritet från en mobil eller dator."},
  "setup.summary.recommended": {"from": "Recommended", "text": "Rekommenderad"},
  "setup.summary.stock": {"from": "LG defaults", "text": "LG:s standard"},
- "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Rena överlägg, integritetskontroller, egna skärmsläckare, IPTV och Home Assistant för din TV."}
+ "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Rena överlägg, integritetskontroller, egna skärmsläckare, IPTV och Home Assistant för din TV."},
+ "home.tv.radioScreenDesc": {"from": "What the TV shows while listening to a radio station. Drifts across true black to protect OLED panels, with live track info where the station sends it; Black screen keeps the display dark.", "text": "Vad TV:n visar medan du lyssnar på radio. Rör sig över äkta svart för att skydda OLED-paneler, med låtinformation när stationen skickar den; Svart skärm håller skärmen mörk."},
+ "home.tv.radioScreenNowPlaying": {"from": "Now playing (clock and radio)", "text": "Spelas nu (klocka och radio)"}
 }

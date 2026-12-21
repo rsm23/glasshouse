@@ -1263,7 +1263,7 @@
  "home.launcher.uploading": {"from": "Uploading {name}…", "text": "Įkeliama: {name}…"},
  "home.layout": {"from": "Rows and tiles", "text": "Eilės ir plytelės"},
  "home.layoutDesc": {"from": "Apps and inputs come from the TV: hide the ones not wanted. Channels are only the ones added here. Holding OK on Glasshouse Home arranges the same layout on the TV.", "text": "Programos ir įvestys gaunamos iš televizoriaus: paslėpkite nereikalingas. Kanalai – tik tie, kurie pridėti čia. Palaikius OK Glasshouse Home ekrane, tas pats išdėstymas tvarkomas televizoriuje."},
- "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps are left out of it.", "text": "Kurias televizoriaus programas ir įvestis rodo Glasshouse Bar ir kokia tvarka. Programos iš „Daugiau programų“ į ją neįtraukiamos."},
+ "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps open from a More apps tile at the end of the apps.", "text": "Kurias televizoriaus programas ir įvestis rodo Glasshouse Bar ir kokia tvarka. Programos iš „Daugiau programų“ atveriamos per „Daugiau programų“ plytelę programų pabaigoje."},
  "home.layoutDescLaunchers": {"from": "Which of the TV’s apps and inputs Minimal shows, and in what order. A launcher of your own follows this where it was written to.", "text": "Kurias televizoriaus programas ir įvestis rodo Minimal ir kokia tvarka. Jūsų pačių paleidyklė to laikosi, jei taip parašyta."},
  "home.leftOut": {"from": "Left out", "text": "Neįtraukta"},
  "home.letLgHome": {"from": "Let LG’s Home open at power-on", "text": "Leisti LG pradžios ekranui atsidaryti įjungus"},
@@ -1755,8 +1755,6 @@
  "home.tv.radioCountry": {"from": "Country", "text": "Šalis"},
  "home.tv.radioScreen": {"from": "Radio screen", "text": "Radijo ekranas"},
  "home.tv.radioScreenBlack": {"from": "Black screen", "text": "Juodas ekranas"},
- "home.tv.radioScreenDesc": {"from": "What the TV shows while listening to a radio station. The logo roams the screen to protect OLED panels; Black screen keeps the display dark.", "text": "Ką televizorius rodo klausantis radijo stoties. Logotipas keliauja ekranu, kad apsaugotų OLED ekranus; „Juodas ekranas“ palieka ekraną tamsų."},
- "home.tv.radioScreenGlow": {"from": "Glow and logo", "text": "Švytėjimas ir logotipas"},
  "home.tv.radioScreenLogo": {"from": "Logo only", "text": "Tik logotipas"},
  "home.tv.radioScreenText": {"from": "Station name", "text": "Stoties pavadinimas"},
  "home.tv.radioSearch": {"from": "Search radio stations…", "text": "Ieškoti radijo stočių…"},
@@ -2795,7 +2793,7 @@
  "pv.connectivity.dns": {"from": "DNS servers", "text": "DNS serveriai"},
  "pv.connectivity.dnsError": {"from": "Unable to resolve the LG test address.", "text": "Nepavyko išspręsti LG bandomojo adreso."},
  "pv.connectivity.dnsWarning": {"from": "If Pi-hole or another DNS filter blocks lgtvonline.lge.com, allow DNS lookups for this domain so simulation can work. You can keep internet access blocked on your router.", "text": "Jei Pi-hole ar kitas DNS filtras blokuoja lgtvonline.lge.com, leiskite DNS užklausas šiam domenui, kad imitacija veiktų. Interneto prieigą maršrutizatoriuje galite palikti užblokuotą."},
- "pv.connectivity.dnsOnly": {"text": "Šis televizorius laiko save prisijungusiu, kai tik gali surasti LG bandomąjį adresą, jo neįkeldamas, todėl kitokio tikrinimo jam nereikia. Jei AirPlay neprisijungia, įsitikinkite, kad maršruto parinktuvas vis dar atsako į televizoriaus DNS užklausas.", "from": "This TV counts itself online as soon as it can look up LG's test address, without loading it, so it doesn't need a different check. If AirPlay won't connect, make sure your router still answers the TV's DNS lookups."},
+ "pv.connectivity.dnsOnly": {"from": "This TV’s config lists DNS-only checks, though some firmware still sends an HTTP check. If AirPlay won’t connect, make sure your router answers DNS lookups or use Simulate internet access.", "text": "Šio televizoriaus konfigūracijoje nurodyti tik DNS patikrinimai, tačiau kai kuri programinė įranga vis tiek siunčia HTTP užklausą. Jei AirPlay neprisijungia, patikrinkite maršruto parinktuvo DNS arba naudokite Imituoti interneto prieigą."},
  "pv.connectivity.error": {"from": "Simulation unavailable. Check your network connection.", "text": "Imitacija negalima. Patikrinkite tinklo ryšį."},
  "pv.connectivity.failed": {"from": "Failed", "text": "Nepavyko"},
  "pv.connectivity.failure": {"from": "Connection error", "text": "Ryšio klaida"},
@@ -5272,5 +5270,7 @@
  "setup.summary.qrSub": {"from": "Scan to fine-tune launchers, IPTV, picture, audio and privacy from a phone or computer.", "text": "Nuskaitykite, kad suderintumėte paleidiklius, IPTV, vaizdą, garsą ir privatumą iš telefono ar kompiuterio."},
  "setup.summary.recommended": {"from": "Recommended", "text": "Rekomenduojama"},
  "setup.summary.stock": {"from": "LG defaults", "text": "LG numatytieji"},
- "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Tvarkingos perdangos, privatumo valdymas, tinkintos ekrano užsklandos, IPTV ir Home Assistant jūsų televizoriui."}
+ "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Tvarkingos perdangos, privatumo valdymas, tinkintos ekrano užsklandos, IPTV ir Home Assistant jūsų televizoriui."},
+ "home.tv.radioScreenDesc": {"from": "What the TV shows while listening to a radio station. Drifts across true black to protect OLED panels, with live track info where the station sends it; Black screen keeps the display dark.", "text": "Ką televizorius rodo klausantis radijo stoties. Lėtai juda grynai juodame fone OLED ekranui apsaugoti, rodant kūrinio pavadinimą, jei stotis jį siunčia; Juodas ekranas palieka ekraną tamsų."},
+ "home.tv.radioScreenNowPlaying": {"from": "Now playing (clock and radio)", "text": "Dabar groja (laikrodis ir radijas)"}
 }

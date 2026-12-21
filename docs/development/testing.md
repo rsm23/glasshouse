@@ -490,6 +490,8 @@ With Apps as cards off, upload, replace and remove an app icon in Home → Rows 
 
 `test-home.js` also checks that an input keeps its hiding, place and custom name whether the TV lists the device on its port or not, and that with two devices on a port neither takes a setting kept for the port.
 
+`test-screensavers.js` and `test-nosignal.js` check that Pelagia appears in both the built-in screen saver gallery and the No Signal picker.
+
 `test-nosignal.js` checks that the No Signal screen is patched with the dynamic `glasshouseNoSignal` controller for plain, disconnected cable icon, Picture frame, and installed community `user-<id>` QML modes only where the expected QML lines are there exactly once (and gates LG's `PhotoSlide` gallery mode on `lg` mode when present on webOS 9+), that `validateFolder` / `listCustom` / `resolve` validate QML and prevent directory traversal, that switching modes (including back to LG's screen) while dynamically mounted updates `Screensaver.qml` and `/api/nosignal/live` in place without restarting `com.webos.app.inputcommon`, that an initial mount restarts the input app only once no input is in front or the one in front has nothing coming in (while an older input behind an app still holds restarts back, `#1755`), that a server start leaves a mounted copy alone, and that missing/removed custom screens fall back cleanly to LG's screen.
 
 `test-idlesaver.js` checks that an idle screen saver refused by panel care is asked for again without its hold, and that the hold is put back when it closes or is still refused, but not over an app that has come to the front since. An app that still refuses it is not lifted again until another app is in front, the TV leaves On or 30 minutes have passed. Failed restores are retried, a lost policy reply remains tracked, and a server restart recovers an outstanding lift. Delayed idle callbacks respect later power changes, and a dashboard lift expires if no screen saver starts. Its own request's refusal, playback (non-preview app video on the main screen included while the media state reads idle, while Home, broadcast and inset tile previews still lift it) and a TV without `setEplAppInfo` are left alone. The assertions run on Node 0.10 and 0.12 as well as newer versions.
@@ -552,7 +554,7 @@ once, the Apps and Inputs rows stay to arrange while it is in use without
 Glasshouse Home's other settings, the four choices read LG Home, Glasshouse
 Home, Glasshouse Minimal and Custom, Custom's settings show only while it is
 chosen or being set up, and all five launcher choices (LG Home, Glasshouse
-Home, Glasshouse Minimal, Glasshouse Bar and Custom) switch on a single
+Bar, Glasshouse Home, Glasshouse Minimal and Custom) switch on a single
 click, the upload is offered only where installing from a file is,
 and Remove takes it away. It
 then uploads a page to the real server and checks that `window.Glasshouse`
@@ -1085,6 +1087,12 @@ edit leaving the selection as it was. The owner's lists hold a channel in
 several, only from the lineup, through a restart, a moved key and a removed
 playlist, with an empty list going and no number moving. A lock follows its
 channel through a restart and a moved key, and goes with its playlist.
+
+`test-iptv-icy.js` checks ICY Now Playing metadata extraction (`lib/iptv-icy.js`):
+`parseIcyMeta` parsing `Artist - Track`, apostrophes, HTML entities and blank
+values, and `probe` sending `Icy-MetaData: 1`, following redirects, reading a
+single `icy-metaint` block, caching supported and unsupported stations, and
+skipping HLS streams.
 
 `scripts/fake-iptv.js` is a provider to drive IPTV by hand or in the
 emulator (it is not deployed). It serves an M3U and an Xtream panel with

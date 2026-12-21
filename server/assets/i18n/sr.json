@@ -4971,10 +4971,7 @@
     "text": "Aplikacije i ulazi dolaze sa TV-a: sakrijte one koje ne želite. Kanali su samo oni koji su ovde dodati. Držanje tastera OK na početnom ekranu Glasshouse-a uređuje isti raspored na TV-u.",
     "from": "Apps and inputs come from the TV: hide the ones not wanted. Channels are only the ones added here. Holding OK on Glasshouse Home arranges the same layout on the TV."
   },
-  "home.layoutDescBar": {
-    "text": "Koje aplikacije i ulaze sa TV-a prikazuje Glasshouse traka i kojim redosledom. Aplikacije u Više aplikacija su izostavljene iz nje.",
-    "from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps are left out of it."
-  },
+  "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps open from a More apps tile at the end of the apps.", "text": "Које апликације и улазе телевизора Glasshouse Bar приказује и којим редоследом. Апликације у „Још апликација“ отварају се из плочице „Још апликација“ на крају апликација."},
   "home.layoutDescLaunchers": {
     "text": "Koje aplikacije i ulaze sa TV-a prikazuje Minimal i kojim redosledom. Vaš sopstveni pokretač poštuje ovaj raspored ako je tako napisan.",
     "from": "Which of the TV’s apps and inputs Minimal shows, and in what order. A launcher of your own follows this where it was written to."
@@ -6932,14 +6929,6 @@
   "home.tv.radioScreenBlack": {
     "text": "Crni ekran",
     "from": "Black screen"
-  },
-  "home.tv.radioScreenDesc": {
-    "text": "Šta TV prikazuje tokom slušanja radio-stanice. Logotip se pomera po ekranu radi zaštite OLED panela; Crni ekran drži ekran tamnim.",
-    "from": "What the TV shows while listening to a radio station. The logo roams the screen to protect OLED panels; Black screen keeps the display dark."
-  },
-  "home.tv.radioScreenGlow": {
-    "text": "Sjaj i logotip",
-    "from": "Glow and logo"
   },
   "home.tv.radioScreenLogo": {
     "text": "Samo logotip",
@@ -11050,10 +11039,7 @@
     "text": "Ako Pi-hole ili drugi DNS filter blokira lgtvonline.lge.com, dozvolite DNS upite za ovaj domen kako bi simulacija mogla da radi. Pristup internetu možete i dalje držati blokiranim na ruteru.",
     "from": "If Pi-hole or another DNS filter blocks lgtvonline.lge.com, allow DNS lookups for this domain so simulation can work. You can keep internet access blocked on your router."
   },
-  "pv.connectivity.dnsOnly": {
-    "text": "Ovaj televizor smatra da je na mreži čim može da pronađe LG-ovu probnu adresu, bez učitavanja, pa mu nije potrebna druga provera. Ako se AirPlay ne povezuje, proverite da ruter i dalje odgovara na DNS upite televizora.",
-    "from": "This TV counts itself online as soon as it can look up LG's test address, without loading it, so it doesn't need a different check. If AirPlay won't connect, make sure your router still answers the TV's DNS lookups."
-  },
+  "pv.connectivity.dnsOnly": {"from": "This TV’s config lists DNS-only checks, though some firmware still sends an HTTP check. If AirPlay won’t connect, make sure your router answers DNS lookups or use Simulate internet access.", "text": "Подешавања овог телевизора наводе само DNS проверу, али неки фирмвери и даље шаљу HTTP проверу. Ако се AirPlay не повезује, проверите да ли рутер одговара на DNS упите или користите Симулирај приступ интернету."},
   "pv.connectivity.error": {
     "text": "Simulacija nije dostupna. Proverite mrežnu vezu.",
     "from": "Simulation unavailable. Check your network connection."
@@ -20344,5 +20330,7 @@
  "setup.summary.qrSub": {"from": "Scan to fine-tune launchers, IPTV, picture, audio and privacy from a phone or computer.", "text": "Skenirajte da podesite pokretače, IPTV, sliku, zvuk i privatnost sa telefona ili računara."},
  "setup.summary.recommended": {"from": "Recommended", "text": "Preporučeno"},
  "setup.summary.stock": {"from": "LG defaults", "text": "LG podrazumevano"},
- "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Čiste trake, kontrola privatnosti, prilagođeni čuvari ekrana, IPTV i Home Assistant za vaš TV."}
+ "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Čiste trake, kontrola privatnosti, prilagođeni čuvari ekrana, IPTV i Home Assistant za vaš TV."},
+ "home.tv.radioScreenDesc": {"from": "What the TV shows while listening to a radio station. Drifts across true black to protect OLED panels, with live track info where the station sends it; Black screen keeps the display dark.", "text": "Šta televizor prikazuje tokom slušanja radija. Lagano se pomera po potpuno crnoj pozadini radi zaštite OLED ekrana, uz naziv pesme kada ga stanica šalje; Crni ekran drži ekran tamnim."},
+ "home.tv.radioScreenNowPlaying": {"from": "Now playing (clock and radio)", "text": "Sada svira (sat i radio)"}
 }

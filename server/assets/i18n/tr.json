@@ -1185,7 +1185,7 @@
  "home.launcher.uploading": {"from": "Uploading {name}…", "text": "Yükleniyor: {name}…"},
  "home.layout": {"from": "Rows and tiles", "text": "Satırlar ve kutucuklar"},
  "home.layoutDesc": {"from": "Apps and inputs come from the TV: hide the ones not wanted. Channels are only the ones added here. Holding OK on Glasshouse Home arranges the same layout on the TV.", "text": "Uygulamalar ve girişler TV'den gelir: istenmeyenleri gizleyin. Kanallar yalnızca burada eklenenlerdir. Glasshouse Home'da OK'u basılı tutmak aynı düzeni TV'de düzenler."},
- "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps are left out of it.", "text": "Glasshouse Bar'ın TV’nin hangi uygulamalarını ve girişlerini hangi sırayla gösterdiği. Diğer uygulamalardaki uygulamalar dışarıda bırakılır."},
+ "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps open from a More apps tile at the end of the apps.", "text": "Glasshouse Bar’ın TV’nin hangi uygulamalarını ve girişlerini hangi sırayla gösterdiği. Diğer uygulamalardaki uygulamalar, uygulamaların sonundaki Diğer uygulamalar kutucuğundan açılır."},
  "home.layoutDescLaunchers": {"from": "Which of the TV’s apps and inputs Minimal shows, and in what order. A launcher of your own follows this where it was written to.", "text": "Minimal'in TV’nin hangi uygulamalarını ve girişlerini hangi sırayla gösterdiği. Size ait bir başlatıcı, buna uyacak şekilde yazıldıysa bunu izler."},
  "home.leftOut": {"from": "Left out", "text": "Dışarıda bırakılanlar"},
  "home.lgHome": {"from": "LG Home", "text": "LG Home"},
@@ -2509,7 +2509,7 @@
  "pv.connectivity.dns": {"text": "DNS sunucuları", "from": "DNS servers"},
  "pv.connectivity.dnsError": {"text": "LG test sunucusunun adresi çözümlenemedi.", "from": "Unable to resolve the LG test address."},
  "pv.connectivity.dnsWarning": {"text": "Pi-hole veya başka bir DNS filtresi lgtvonline.lge.com alan adını engelliyorsa simülasyonun çalışması için bu alan adının DNS üzerinden çözümlenmesine izin verin. Yönlendiricide internet erişimini engellemeye devam edebilirsiniz.", "from": "If Pi-hole or another DNS filter blocks lgtvonline.lge.com, allow DNS lookups for this domain so simulation can work. You can keep internet access blocked on your router."},
- "pv.connectivity.dnsOnly": {"text": "Bu TV, LG'nin test adresini yüklemeden çözümleyebildiği anda kendini çevrimiçi sayar, bu yüzden farklı bir kontrole ihtiyaç duymaz. AirPlay bağlanmıyorsa, yönlendiricinizin TV'nin DNS sorgularını hâlâ yanıtladığından emin olun.", "from": "This TV counts itself online as soon as it can look up LG's test address, without loading it, so it doesn't need a different check. If AirPlay won't connect, make sure your router still answers the TV's DNS lookups."},
+ "pv.connectivity.dnsOnly": {"from": "This TV’s config lists DNS-only checks, though some firmware still sends an HTTP check. If AirPlay won’t connect, make sure your router answers DNS lookups or use Simulate internet access.", "text": "Bu TV’nin yapılandırması yalnızca DNS kontrolü belirtir ancak bazı yazılımlar yine de HTTP kontrolü gönderir. AirPlay bağlanmıyorsa yönlendiricinizin DNS sorgularını yanıtladığından emin olun veya İnternet erişimini simüle et seçeneğini kullanın."},
  "pv.connectivity.error": {"text": "Simülasyon kullanılamıyor. Ağ bağlantınızı kontrol edin.", "from": "Simulation unavailable. Check your network connection."},
  "pv.connectivity.failed": {"text": "Başarısız", "from": "Failed"},
  "pv.connectivity.failure": {"text": "Bağlantı hatası", "from": "Connection error"},
@@ -4983,8 +4983,6 @@
   "ha.voice.briefDesc": {"text": "Hoparlör yanıtı okumayı sürdürürken ekrandaki kartı birkaç saniye sonra gizler.", "from": "Hide the on-screen card after a few seconds while the speaker finishes reading the reply."},
   "srv.haVoice.badMediaPlayer": {"text": "Bu medya oynatıcı geçerli değil", "from": "That media player is not valid"},
   "home.tv.radioScreen": {"text": "Radyo ekranı", "from": "Radio screen"},
-  "home.tv.radioScreenDesc": {"text": "Radyo dinlerken TV'nin ne göstereceği. Logo OLED panelleri korumak için ekranda dolaşır; Siyah ekran görüntüyü karanlık tutar.", "from": "What the TV shows while listening to a radio station. The logo roams the screen to protect OLED panels; Black screen keeps the display dark."},
-  "home.tv.radioScreenGlow": {"text": "Işık ve logo", "from": "Glow and logo"},
   "home.tv.radioScreenLogo": {"text": "Yalnızca logo", "from": "Logo only"},
   "home.tv.radioScreenBlack": {"text": "Siyah ekran", "from": "Black screen"},
   "srv.iptv.unplayableChannel": {"text": "Bu kanal TV'de oynatılamaz", "from": "This channel cannot be played on the TV"},
@@ -5224,5 +5222,7 @@
  "setup.summary.qrSub": {"from": "Scan to fine-tune launchers, IPTV, picture, audio and privacy from a phone or computer.", "text": "Başlatıcıları, IPTV’yi, görüntüyü, sesi ve gizliliği telefon veya bilgisayardan ince ayarlamak için tarayın."},
  "setup.summary.recommended": {"from": "Recommended", "text": "Önerilen"},
  "setup.summary.stock": {"from": "LG defaults", "text": "LG varsayılanları"},
- "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "TV’niz için sade katmanlar, gizlilik kontrolleri, özel ekran koruyucular, IPTV ve Home Assistant."}
+ "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "TV’niz için sade katmanlar, gizlilik kontrolleri, özel ekran koruyucular, IPTV ve Home Assistant."},
+ "home.tv.radioScreenDesc": {"from": "What the TV shows while listening to a radio station. Drifts across true black to protect OLED panels, with live track info where the station sends it; Black screen keeps the display dark.", "text": "Radyo istasyonu dinlerken TV’nin ne göstereceği. OLED panelleri korumak için tam siyah üzerinde yavaşça kayar ve istasyon gönderiyorsa çalan parçayı gösterir; Siyah ekran görüntüyü karanlık tutar."},
+ "home.tv.radioScreenNowPlaying": {"from": "Now playing (clock and radio)", "text": "Şimdi çalıyor (saat ve radyo)"}
 }

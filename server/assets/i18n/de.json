@@ -34,7 +34,7 @@
  "srv.calendar.selection": {"from": "Choose at least one calendar before switching Google Calendar on.", "text": "Vor dem Einschalten von Google Kalender mindestens einen Kalender auswählen."},
  "home.football.nextMatch": {"from": "Next match", "text": "Nächstes Spiel"},
  "home.football.nextHelp": {"from": "Selected teams also show their next match, with its date and kickoff time when available.", "text": "Ausgewählte Teams zeigen auch ihr nächstes Spiel mit Datum und, falls verfügbar, Anstoßzeit."},
- "pv.connectivity.dnsOnly": {"text": "Dieser Fernseher gilt als online, sobald er die Testadresse von LG nachschlagen kann, ohne sie zu laden, und braucht daher keine andere Prüfung. Wenn AirPlay keine Verbindung herstellt, prüfe, ob dein Router die DNS-Anfragen des Fernsehers weiterhin beantwortet.", "from": "This TV counts itself online as soon as it can look up LG's test address, without loading it, so it doesn't need a different check. If AirPlay won't connect, make sure your router still answers the TV's DNS lookups."},
+ "pv.connectivity.dnsOnly": {"from": "This TV’s config lists DNS-only checks, though some firmware still sends an HTTP check. If AirPlay won’t connect, make sure your router answers DNS lookups or use Simulate internet access.", "text": "Die Konfiguration dieses Fernsehers nennt reine DNS-Prüfungen, doch manche Firmware sendet weiterhin eine HTTP-Prüfung. Wenn AirPlay nicht verbindet, prüfe die DNS-Antworten deines Routers oder nutze Internetzugang simulieren."},
  "adv.btStandby": {"text": "Bluetooth aus, während der Fernseher aus ist (experimentell)", "from": "Bluetooth off while the TV is off (experimental)"},
  "adv.btStandby.desc": {"text": "Für Fernseher, die bei eingeschaltetem Schnellstart neu starten, statt zu ruhen. Beendet LGs Bluetooth, während der Fernseher aus ist, und startet es beim Einschalten wieder. Bluetooth-Kopfhörer, Soundbars und Gamepads werden getrennt, solange der Fernseher aus ist, und können ihn nicht einschalten.", "from": "For TVs that restart instead of sleeping with Quick Boot on. Stops LG's Bluetooth while the TV is off, and starts it again when the TV comes on. Bluetooth headphones, soundbars and gamepads disconnect while the TV is off, and can't switch it on."},
  "home.tvm.rowEmptyLine": {"from": "The star beside a channel puts it on Glasshouse Home’s IPTV row.", "text": "Der Stern neben einem Sender setzt ihn in die IPTV-Reihe von Glasshouse Home."},
@@ -847,7 +847,7 @@
  "srv.homebar.install": {"text": "Die App von Glasshouse Bar konnte nicht installiert werden.", "from": "Could not install Glasshouse Bar's app."},
  "srv.homebar.key": {"text": "Die Home-Taste konnte nicht an Glasshouse Bar gegeben werden.", "from": "Could not give the Home key to Glasshouse Bar."},
  "srv.homebar.keyBack": {"text": "Die Home-Taste konnte nicht an LG zurückgegeben werden.", "from": "Could not give the Home key back to LG."},
- "home.layoutDescBar": {"text": "Welche Apps und Eingänge des TVs Glasshouse Bar zeigt, und in welcher Reihenfolge. Apps in „Weitere Apps“ fehlen darin.", "from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps are left out of it."},
+ "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps open from a More apps tile at the end of the apps.", "text": "Welche Apps und Eingänge des TVs Glasshouse Bar zeigt, und in welcher Reihenfolge. Apps in „Weitere Apps“ öffnen sich über die Kachel „Weitere Apps“ am Ende der Apps."},
  "inputs.noSignal.lg": {"text": "LGs Bildschirm", "from": "LG’s screen"},
  "inputs.noSignal.lgDesc": {"text": "Bild und Hinweis mit „Kein Signal“.", "from": "Picture and advice with “No Signal”."},
  "inputs.noSignal.icon": {"text": "Getrenntes Kabel", "from": "Disconnected cable"},
@@ -1864,8 +1864,6 @@
   "ha.voice.briefDesc": {"text": "Blendet die Karte nach wenigen Sekunden aus, während der Lautsprecher die Antwort weiter vorliest.", "from": "Hide the on-screen card after a few seconds while the speaker finishes reading the reply."},
   "srv.haVoice.badMediaPlayer": {"text": "Dieser Mediaplayer ist ungültig", "from": "That media player is not valid"},
   "home.tv.radioScreen": {"text": "Radio-Bildschirm", "from": "Radio screen"},
-  "home.tv.radioScreenDesc": {"text": "Was der Fernseher beim Radiohören zeigt. Das Logo wandert zum Schutz von OLED-Panels über den Bildschirm; Schwarzer Bildschirm lässt das Display dunkel.", "from": "What the TV shows while listening to a radio station. The logo roams the screen to protect OLED panels; Black screen keeps the display dark."},
-  "home.tv.radioScreenGlow": {"text": "Leuchten und Logo", "from": "Glow and logo"},
   "home.tv.radioScreenLogo": {"text": "Nur Logo", "from": "Logo only"},
   "home.tv.radioScreenBlack": {"text": "Schwarzer Bildschirm", "from": "Black screen"},
   "srv.iptv.unplayableChannel": {"text": "Dieser Sender kann auf dem Fernseher nicht abgespielt werden", "from": "This channel cannot be played on the TV"},
@@ -2116,5 +2114,7 @@
  "setup.summary.qrSub": {"from": "Scan to fine-tune launchers, IPTV, picture, audio and privacy from a phone or computer.", "text": "Scannen, um Launcher, IPTV, Bild, Ton und Datenschutz vom Smartphone oder Computer aus anzupassen."},
  "setup.summary.recommended": {"from": "Recommended", "text": "Empfohlen"},
  "setup.summary.stock": {"from": "LG defaults", "text": "LG-Standard"},
- "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Aufgeräumte Overlays, Datenschutz, eigene Bildschirmschoner, IPTV und Home Assistant für Ihren Fernseher."}
+ "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "Aufgeräumte Overlays, Datenschutz, eigene Bildschirmschoner, IPTV und Home Assistant für Ihren Fernseher."},
+ "home.tv.radioScreenDesc": {"from": "What the TV shows while listening to a radio station. Drifts across true black to protect OLED panels, with live track info where the station sends it; Black screen keeps the display dark.", "text": "Was der Fernseher beim Radiohören anzeigt. Wandert über echtes Schwarz zum Schutz von OLED-Panels, mit Live-Titelinfos sofern der Sender sie liefert; Schwarzer Bildschirm hält das Display dunkel."},
+ "home.tv.radioScreenNowPlaying": {"from": "Now playing (clock and radio)", "text": "Aktuelle Wiedergabe (Uhr und Radio)"}
 }

@@ -946,7 +946,7 @@
  "pv.connectivity.dns": {"text": "خوادم DNS", "from": "DNS servers"},
  "pv.connectivity.dnsError": {"text": "تعذّر تحديد عنوان خادم الفحص الخاص بشركة LG.", "from": "Unable to resolve the LG test address."},
  "pv.connectivity.dnsWarning": {"text": "إذا كان Pi-hole أو مرشح DNS آخر يحظر النطاق lgtvonline.lge.com، فاسمح بطلبات DNS لهذا النطاق كي تعمل المحاكاة. يمكنك إبقاء الوصول إلى الإنترنت محظورًا على جهاز التوجيه.", "from": "If Pi-hole or another DNS filter blocks lgtvonline.lge.com, allow DNS lookups for this domain so simulation can work. You can keep internet access blocked on your router."},
- "pv.connectivity.dnsOnly": {"text": "يعتبر هذا التلفاز نفسه متصلاً بالإنترنت بمجرد أن يتمكن من البحث عن عنوان الاختبار الخاص بـ LG، دون تحميله، لذا لا يحتاج إلى فحص مختلف. إذا لم يتصل AirPlay، فتأكد من أن جهاز التوجيه لا يزال يجيب على عمليات بحث DNS الخاصة بالتلفاز.", "from": "This TV counts itself online as soon as it can look up LG's test address, without loading it, so it doesn't need a different check. If AirPlay won't connect, make sure your router still answers the TV's DNS lookups."},
+ "pv.connectivity.dnsOnly": {"from": "This TV’s config lists DNS-only checks, though some firmware still sends an HTTP check. If AirPlay won’t connect, make sure your router answers DNS lookups or use Simulate internet access.", "text": "تدرج إعدادات هذا التلفاز فحوصات DNS فقط، لكن بعض الإصدارات لا تزال ترسل فحص HTTP. إذا لم يتصل AirPlay، فتأكد من أن جهاز التوجيه يجيب على استعلامات DNS أو استخدم محاكاة الاتصال بالإنترنت."},
  "pv.connectivity.error": {"text": "المحاكاة غير متاحة. تحقق من اتصال الشبكة.", "from": "Simulation unavailable. Check your network connection."},
  "pv.connectivity.failed": {"text": "فشل", "from": "Failed"},
  "pv.connectivity.failure": {"text": "خطأ في الاتصال", "from": "Connection error"},
@@ -3829,7 +3829,7 @@
  "srv.homebar.install": {"text": "تعذّر تثبيت تطبيق Glasshouse Bar.", "from": "Could not install Glasshouse Bar's app."},
  "srv.homebar.key": {"text": "تعذّر إسناد زر Home إلى Glasshouse Bar.", "from": "Could not give the Home key to Glasshouse Bar."},
  "srv.homebar.keyBack": {"text": "تعذّر إعادة زر Home إلى LG.", "from": "Could not give the Home key back to LG."},
- "home.layoutDescBar": {"text": "أي تطبيقات التلفزيون ومداخله يعرضها Glasshouse Bar وبأي ترتيب. تُستثنى التطبيقات الموجودة في «المزيد من التطبيقات».", "from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps are left out of it."},
+ "home.layoutDescBar": {"from": "Which of the TV’s apps and inputs Glasshouse Bar shows, and in what order. Apps in More apps open from a More apps tile at the end of the apps.", "text": "أي تطبيقات التلفزيون ومداخله يعرضها Glasshouse Bar وبأي ترتيب. تفتح التطبيقات الموجودة في «المزيد من التطبيقات» من بطاقة «المزيد من التطبيقات» في نهاية التطبيقات."},
  "inputs.noSignal.lg": {"text": "شاشة LG", "from": "LG’s screen"},
  "inputs.noSignal.lgDesc": {"text": "صورة ونصيحة مع «لا توجد إشارة».", "from": "Picture and advice with “No Signal”."},
  "inputs.noSignal.icon": {"text": "كابل غير متصل", "from": "Disconnected cable"},
@@ -5071,8 +5071,6 @@
   "ha.voice.briefDesc": {"text": "إخفاء البطاقة على الشاشة بعد بضع ثوانٍ بينما يكمل مكبر الصوت قراءة الرد.", "from": "Hide the on-screen card after a few seconds while the speaker finishes reading the reply."},
   "srv.haVoice.badMediaPlayer": {"text": "مشغل الوسائط هذا غير صالح", "from": "That media player is not valid"},
   "home.tv.radioScreen": {"text": "شاشة الراديو", "from": "Radio screen"},
-  "home.tv.radioScreenDesc": {"text": "ما يعرضه التلفزيون أثناء الاستماع إلى محطة راديو. يتحرك الشعار عبر الشاشة لحماية شاشات OLED؛ وتبقي الشاشة السوداء العرض مظلمًا.", "from": "What the TV shows while listening to a radio station. The logo roams the screen to protect OLED panels; Black screen keeps the display dark."},
-  "home.tv.radioScreenGlow": {"text": "توهج وشعار", "from": "Glow and logo"},
   "home.tv.radioScreenLogo": {"text": "الشعار فقط", "from": "Logo only"},
   "home.tv.radioScreenBlack": {"text": "شاشة سوداء", "from": "Black screen"},
   "srv.iptv.unplayableChannel": {"text": "لا يمكن تشغيل هذه القناة على التلفزيون", "from": "This channel cannot be played on the TV"},
@@ -5312,5 +5310,7 @@
  "setup.summary.qrSub": {"from": "Scan to fine-tune launchers, IPTV, picture, audio and privacy from a phone or computer.", "text": "امسح الرمز لضبط الواجهات وIPTV والصورة والصوت والخصوصية من هاتف أو حاسوب."},
  "setup.summary.recommended": {"from": "Recommended", "text": "موصى به"},
  "setup.summary.stock": {"from": "LG defaults", "text": "إعدادات LG"},
- "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "أشرطة أنيقة وتحكم بالخصوصية وشاشات توقف مخصصة وIPTV وHome Assistant لتلفازك."}
+ "setup.welcome.modern": {"from": "Clean overlays, privacy controls, custom screen savers, IPTV and Home Assistant for your TV.", "text": "أشرطة أنيقة وتحكم بالخصوصية وشاشات توقف مخصصة وIPTV وHome Assistant لتلفازك."},
+ "home.tv.radioScreenDesc": {"from": "What the TV shows while listening to a radio station. Drifts across true black to protect OLED panels, with live track info where the station sends it; Black screen keeps the display dark.", "text": "ما يعرضه التلفاز أثناء الاستماع إلى محطة راديو. يتحرك ببطء على خلفية سوداء لحماية شاشات OLED مع عرض الأغنية الحالية عند توفرها؛ وتبقي الشاشة السوداء العرض مظلماً."},
+ "home.tv.radioScreenNowPlaying": {"from": "Now playing (clock and radio)", "text": "قيد التشغيل (الساعة والراديو)"}
 }
