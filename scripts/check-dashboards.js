@@ -262,7 +262,7 @@ async function visitHomePicture(browser, base, problems) {
     Object.assign(hdmi4.signal, { vrr: true, allm: true });
     await returned();
     await page.waitForFunction(() => document.getElementById('plMode').textContent === 'HDR Filmmaker');
-    // The top line filling up: the signal gives way, then all the picture details.
+    // The 360px clock leaves room for the picture mode when the signal line gives way.
     const fit = async lines => {
       topLine.weather = lines === null ? null : { ok: true, temp: 9, condition: 'rainy', city: 'London', source: 'internet', unit: 'C' };
       topLine.info = Array.from({ length: lines || 0 }, (_, i) => ({ icon: 'thermometer', label: 'Room ' + i, value: '21 °C' }));
@@ -276,7 +276,7 @@ async function visitHomePicture(browser, base, problems) {
         return 'mode ' + seen('plMode') + ', signal ' + seen('plSig') + ', fits ' + (now.scrollWidth <= now.clientWidth);
       });
     };
-    for (const [lines, want] of [[4, 'mode false, signal false, fits true'], [0, 'mode true, signal false, fits true'], [null, 'mode true, signal true, fits true']]) {
+    for (const [lines, want] of [[4, 'mode true, signal false, fits true'], [0, 'mode true, signal true, fits true'], [null, 'mode true, signal true, fits true']]) {
       const got = await fit(lines);
       if (got !== want) problems.push('Home picture: beside ' + lines + ' lines: ' + got);
     }
@@ -3566,21 +3566,34 @@ async function visitWidgetLayout(browser, base, problems) {
   const board = page.locator('#home-widget-layout');
   const card = id => board.locator('.hwl-order [data-widget-id="' + id + '"]');
   const zone = position => board.locator('[data-widget-zone="' + position + '"]');
+  async function drag(from, to, targetPosition) {
+    await to.scrollIntoViewIfNeeded();
+    await from.hover();
+    const box = await to.boundingBox();
+    const point = targetPosition || { x: box.width / 2, y: box.height / 2 };
+    const x = box.x + point.x, y = box.y + point.y;
+    await page.mouse.down();
+    try {
+      await page.mouse.move(x, y, { steps: 8 });
+      // Chromium needs another move over the drop target to dispatch dragover.
+      await page.mouse.move(x + 1, y);
+    } finally { await page.mouse.up(); }
+  }
   try {
     await page.goto(base + '/?tab=home');
     await widgetManager(page, 'layout');
     await card('clock').waitFor();
     await zone('center').getByText('Switch off Last watched in Shown on Home.', { exact: false }).waitFor();
-    await card('clock').dragTo(zone('center'));
+    await drag(card('clock'), zone('center').locator('h4'));
     if (writes) problems.push('Widget layout: dropping into reserved centre sent a save');
     await zone('center').getByRole('button', { name: 'Review settings', exact: true }).click();
     if (await page.evaluate(() => document.activeElement.id) !== 'home-show-last') problems.push('Widget layout: requirement shortcut did not focus Last watched');
     if (await page.locator('#home-widget-manager').isVisible()) problems.push('Widget manager: external requirement left the dashboard control behind a modal');
     await widgetManager(page, 'layout');
-    await card('clock').dragTo(zone('right'));
+    await drag(card('clock'), zone('right').locator('h4'));
     await page.waitForFunction(() => !homeSaving && homeLayout.widgets.positions.clock === 'right');
     if (planner.placement(layout).positions.weather !== 'left') problems.push('Widget layout: automatic companion was not assigned a free zone');
-    await zone('right').locator('[data-widget-id="clock"]').dragTo(zone('left'));
+    await drag(zone('right').locator('[data-widget-id="clock"]'), zone('left').locator('h4'));
     await page.waitForFunction(() => !homeSaving && homeLayout.widgets.positions.weather === 'right');
     if (layout.widgets.positions.clock !== 'left') problems.push('Widget layout: occupied-zone drop did not swap widgets');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -3601,16 +3614,16 @@ async function visitWidgetLayout(browser, base, problems) {
     await zone('center').getByText('Picture details beside a top live preview also reserve the centre. Switch either one off to free it.', { exact: false }).waitFor();
     await zone('left').getByText('Free another zone or switch another widget off. Every enabled widget needs a free position.', { exact: true }).waitFor();
     const blockedWrites = writes;
-    await card('clock').dragTo(zone('right'));
+    await drag(card('clock'), zone('right').locator('h4'));
     if (writes !== blockedWrites) problems.push('Widget layout: reserved preview zone accepted a drop');
     await page.evaluate(() => homeSaveLayout({ picture: false, previewInTile: true }));
-    await card('clock').dragTo(zone('right'));
+    await drag(card('clock'), zone('right').locator('h4'));
     await page.waitForFunction(() => !homeSaving && homeLayout.widgets.positions.clock === 'right');
     await widgetManager(page);
     await page.locator('#home-widget-list [data-widget-toggle="notice"]').click();
     await page.waitForFunction(() => !homeSaving && homeLayout.widgets.custom[0].enabled);
     await widgetManager(page, 'layout');
-    await card('notice').dragTo(zone('left'));
+    await drag(card('notice'), zone('left').locator('h4'));
     await page.waitForFunction(() => !homeSaving && homeLayout.widgets.positions.notice === 'left');
     if (await board.locator('.hwl-occupant .hwl-card').count() !== 3 || planner.placement(layout).positions.weather !== 'center') problems.push('Widget layout: three occupied zones did not remain distinct after a swap');
     await widgetManager(page);
@@ -3625,9 +3638,9 @@ async function visitWidgetLayout(browser, base, problems) {
     await zone('center').getByText('Turn this widget on before placing it.', { exact: false }).waitFor();
     await zone('center').getByText('Choose a city before switching weather on.', { exact: false }).waitFor();
     const offWrites = writes;
-    await card('weather').dragTo(zone('center'));
+    await drag(card('weather'), zone('center').locator('h4'));
     if (writes !== offWrites || layout.widgets.weather.enabled) problems.push('Widget layout: positioning enabled an off widget');
-    await card('notice').dragTo(card('clock'), { targetPosition: { x: 2, y: 12 } });
+    await drag(card('notice'), card('clock'), { x: 2, y: 12 });
     await page.waitForFunction(() => !homeSaving && homeLayout.widgets.order[0] === 'notice');
     if (layout.widgets.custom[0].enabled) problems.push('Widget layout: reordering enabled an off widget');
     await card('notice').focus();
@@ -3638,7 +3651,7 @@ async function visitWidgetLayout(browser, base, problems) {
     await card('clock').click();
     const beforeConflict = accepted;
     layout.showLastOn = true;
-    await card('clock').dragTo(zone('center'));
+    await drag(card('clock'), zone('center').locator('h4'));
     await page.locator('#home-widget-manager [data-widget-error]').filter({ hasText: 'Layout changed. Review the zone requirements.' }).waitFor({ state: 'visible' });
     await page.waitForFunction(() => !homeSaving && homeLayout.showLastOn);
     if (accepted !== beforeConflict || layout.widgets.positions.clock !== 'right') problems.push('Widget layout: a concurrent settings change bypassed validation');
@@ -6624,6 +6637,11 @@ async function visitHomeSearchTop(browser, base, problems) {
     if (!await lit()) fail('Up from the top row did not reach it');
     await page.keyboard.press('ArrowDown');
     if (await lit()) fail('Down did not go back to the row');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    if (await lit() || !await page.locator('#when.widget-focus').count()) fail('Up from Search did not reach the clock');
+    await page.keyboard.press('ArrowDown');
+    if (await lit() || await page.locator('#when.widget-focus').count()) fail('Down from the clock did not return to the row');
     await page.keyboard.press('ArrowLeft');
     if (!await lit()) fail('Left from the first tile did not reach it');
     await page.keyboard.press('ArrowRight');
@@ -6951,7 +6969,9 @@ async function visitTvAudio(browser, base, problems) {
     await page.waitForSelector(failed ? '#rows .row:has-text("Audio readings unavailable")' : state.override.offered ? '#rows .bdg' : '#rows .row');
   }
   try {
-    await page.clock.install();
+    const now = Date.now();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(now + 60000);
     await open();
     if (await selected() !== 'Sound output') problems.push('TV audio: did not open on the Sound settings');
     const value = page.locator('#rows .row.sel .val');
