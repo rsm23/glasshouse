@@ -53,7 +53,7 @@ The [installation guide](https://rorygallagher2024.github.io/glasshouse/install/
 
 ## What it's for
 
-https://github.com/user-attachments/assets/a1efd451-681d-4c3b-87d7-8358ff3d19f3
+https://github.com/user-attachments/assets/8547263e-c6be-438c-bf39-61deded7a6a2
 
 Glasshouse gives you control over how your LG TV looks, behaves and connects to the outside world. Keep the parts of webOS you like, replace the parts you don't, and switch off the things you never wanted in the first place.
 
@@ -112,6 +112,12 @@ Use as much or as little of Glasshouse as you like. It runs directly on your TV,
 </p>
 
 <p align="center">
+  <a href="https://github.com/user-attachments/assets/d828cf64-59b6-4a1f-8c44-cd5fb5e921cd"><img src="https://github.com/user-attachments/assets/d828cf64-59b6-4a1f-8c44-cd5fb5e921cd" alt="Glasshouse TV and Radio interface with IPTV and audio-reactive radio visuals" width="720"></a>
+  <br>
+  <sub>Glasshouse has a better <a href="https://rorygallagher2024.github.io/glasshouse/dashboard/iptv/">TV &amp; Radio</a> experience including IPTV and audio-reactive visuals for radio.</sub>
+</p>
+
+<p align="center">
   <a href="https://github.com/user-attachments/assets/af48e945-26c4-47db-b56d-abbb07f0f4fe"><img src="https://github.com/user-attachments/assets/af48e945-26c4-47db-b56d-abbb07f0f4fe" alt="Glasshouse Bar launcher displayed over live content on a TV" width="320"></a>
   <br>
   <sub><a href="https://rorygallagher2024.github.io/glasshouse/dashboard/launchers/#glasshouse-bar">Glasshouse Bar</a> overlaid on a TV, and local control via a web browser</sub>
@@ -157,7 +163,7 @@ The dashboard has **no authentication by default**, for frictionless control fro
 
 ## Support the project
 
-Glasshouse is free, open-source, and maintained in spare time alongside community contributions. If it provides value to you, donations are much appreciated and helps to offset the personal cost of LLM tokens used for development and webOS research.
+Glasshouse is free, open-source, and maintained in spare time alongside community contributions. If it provides value to you, donations are much appreciated and help to offset the personal cost of LLM tokens used for development and webOS research.
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Donate-yellow.svg)](https://buymeacoffee.com/rorygallagher2024)
 
@@ -169,8 +175,8 @@ Glasshouse is free, open-source, and maintained in spare time alongside communit
 
 * **Root access and hardware.** This runs custom software with `root` privileges on an embedded TV OS. It is designed to be lightweight and to leave the read-only rootfs untouched, but the author accepts **no responsibility** for damage, bootloops, bricked devices, voided warranties, data loss or panel issues.
 * **Power and control commands.** Reboot, power off, screen blanking and Pixel Refresher scheduling issue low-level `luna-send` calls. Understand what each does before using it.
-* **Trademarks.** An independent, unofficial community project, not affiliated with or endorsed by LG Electronics. webOS is a trademark of LG Electronics.
-* **Fonts.** Bundles [Outfit](https://github.com/Outfitio/Outfit-Fonts) and [Manrope](https://github.com/sharanda/manrope) under the [SIL Open Font License 1.1](https://openfontlicense.org/); licence texts ship in `server/assets/fonts/`.
+* **Trademarks.** An independent, unofficial community project, not affiliated with or endorsed by LG Electronics. LG and webOS are trademarks of LG Electronics.
+* **Privacy and licences.** The [privacy policy](https://rorygallagher2024.github.io/glasshouse/privacy-policy/), and the [licences and trademarks](https://rorygallagher2024.github.io/glasshouse/licences/) of what Glasshouse includes.
 
 ## License
 
