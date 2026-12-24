@@ -33,10 +33,11 @@ var screensaversMock = {
 
 // The frame rate game.js reads for the app on screen.
 var gameAsked = [];
+var gameReading = { frameRate: 119, vrrType: 'gsync', port: 'HDMI2' };
 var gameMock = {
   read: function (appId, cb) {
     gameAsked.push(appId);
-    cb(appId ? { frameRate: 119, vrrType: 'gsync', port: 'HDMI2' } : null);
+    cb(appId ? gameReading : null);
   }
 };
 
@@ -356,6 +357,29 @@ console.log('Running test-telemetry.js ...');
   console.log('  ✓ a powered source is told from a link, by the input map');
 })();
 
+// 6a1e. The rate the receiver measures, which QMS changes while the mode stays (#565)
+(function testMeasuredRate() {
+  [[5999, 60], [5994, 59.94], [4999, 50], [2399, 24], [2397, 23.98], [2398, 23.98], [2997, 29.97], [11999, 120], [11988, 119.88],
+    [8731, 87.31], [0, null]].forEach(function (c) {
+    assert.strictEqual(telemetry.measuredRate('[12] cvi_vfreq[' + c[0] + ']'), c[1], c[0] + ' hundredths');
+  });
+  assert.strictEqual(telemetry.measuredRate('link_frame_rate_x100_hz:5994\ntiming_v_freq:600\n'), 59.94, 'Realtek\'s in hundredths');
+  assert.strictEqual(telemetry.measuredRate('timing_v_freq:500\n'), 50, 'and in tenths');
+  assert.strictEqual(telemetry.measuredRate('connected: on\n'), null, 'a driver without one');
+
+  // The C4 of #565 with its streamer at 24 Hz: the mode still 60 Hz.
+  var status = fs.readFileSync(path.join(__dirname, 'fixtures', 'hdmi20-c4', 'port3-2160p.status'), 'utf8');
+  var qms = status.replace('cvi_vfreq[5999]', 'cvi_vfreq[2399]').replace('QMSMode[0]', 'QMSMode[1]')
+    .replace(/\(2250\)@\[60\]/g, '(2252)@[59]');
+  assert.strictEqual(telemetry.parseTiming(status).refreshHz, 60);
+  assert.strictEqual(telemetry.parseTiming(qms).refreshHz, 24);
+  assert.strictEqual(telemetry.parseTiming(qms).pixelClockKhz, telemetry.parseTiming(status).pixelClockKhz, 'the clock is the mode\'s');
+  assert.strictEqual(telemetry.parseTiming(qms.replace('isFreeSync[0]', 'isFreeSync[2]')).refreshHz, 59, 'with VRR the mode\'s own rate');
+  var asleep = fs.readFileSync(path.join(__dirname, 'fixtures', 'hdmi20-c4', 'port3-asleep.status'), 'utf8');
+  assert.strictEqual(telemetry.parseTiming(asleep).refreshHz, null, 'the rate left behind by a sleeping source is not a signal\'s');
+  console.log('  ✓ the refresh rate is the measured one, under QMS too');
+})();
+
 // 6a2. isFreeSync is a mode: G-SYNC over HDMI reads 2, and is VRR
 (function testVrrMode() {
   function vrrWith(mode) {
@@ -400,6 +424,120 @@ console.log('Running test-telemetry.js ...');
       assert.strictEqual(r2.inputs[1].active, false, 'the selected input behind another app is not');
       mockEnv.luna[fg] = orig;
       console.log('  ✓ an HDMI input is active only while it is on screen');
+    });
+  });
+})();
+
+// 6c. A port has a device by eim's hdmiPlugIn or CEC, never by connected
+// alone, which is the cable on webOS 9 and true on every port on webOS 10.
+// Run last: it sets eim's answer, which the other HDMI steps read too.
+function testHdmiDeviceSeen(done) {
+  var eim = 'com.webos.service.eim/getAllInputStatus';
+  function read(devices, cb) {
+    telemetry.clearCache();
+    mockEnv.luna[eim] = { returnValue: true, devices: devices };
+    telemetry.hdmiInputs(function (r) {
+      cb(r.inputs.map(function (i) { return i.deviceSeen ? 'device' : i.cableOnly ? 'cable' : 'empty'; }));
+    });
+  }
+  // A B4 (webOS 10.3.2): a soundbar on 3 and an Xbox on 4, 1 and 2 with no cable.
+  read([
+    { id: 'HDMI_1', port: 1, hdmiPlugIn: false, connected: true, subCount: 0, lastUniqueId: 255 },
+    { id: 'HDMI_2', port: 2, hdmiPlugIn: false, connected: true, subCount: 0, lastUniqueId: 255 },
+    { id: 'HDMI_3', port: 3, hdmiPlugIn: true, connected: true, subCount: 2 },
+    { id: 'HDMI_4', port: 4, hdmiPlugIn: true, connected: true, subCount: 1 }
+  ], function (b4) {
+    assert.deepEqual(b4, ['empty', 'empty', 'device', 'device'], 'connected on every port says nothing');
+    // A C2 (webOS 9.2): a PC switched off on 1, a cable with nothing on it in 2.
+    read([
+      { id: 'HDMI_1', port: 1, hdmiPlugIn: true, connected: true, subCount: 0, lastUniqueId: -1 },
+      { id: 'HDMI_2', port: 2, hdmiPlugIn: false, connected: true, subCount: 0, lastUniqueId: 255 },
+      { id: 'HDMI_3', port: 3, hdmiPlugIn: false, connected: false, subCount: 0, lastUniqueId: -1 },
+      { id: 'HDMI_4', port: 4, hdmiPlugIn: false, connected: false, subCount: 0, lastUniqueId: -1 }
+    ], function (c2) {
+      assert.deepEqual(c2, ['device', 'cable', 'empty', 'empty'], 'connected without hdmiPlugIn is a cable only');
+      // A B8 (webOS 4.4.3) gives neither: CEC alone says, here an Apple TV on 2.
+      read([
+        { id: 'HDMI_1', port: 1, subCount: 0, lastUniqueId: 255 },
+        { id: 'HDMI_2', port: 2, subCount: 1, lastUniqueId: 4 },
+        { id: 'HDMI_3', port: 3, subCount: 0, lastUniqueId: 255 },
+        { id: 'HDMI_4', port: 4, subCount: 0, lastUniqueId: 255 }
+      ], function (b8) {
+        assert.deepEqual(b8, ['empty', 'device', 'empty', 'empty'], 'without either, CEC says');
+        // A B8 with an ARC receiver on HDMI 2 (arcDevice: true, subCount: 0, lastUniqueId: 255).
+        telemetry.clearCache();
+        mockEnv.luna[eim] = {
+          returnValue: true, arcDevice: true,
+          devices: [
+            { id: 'HDMI_1', port: 1, subCount: 0, lastUniqueId: 255 },
+            { id: 'HDMI_2', port: 2, subCount: 0, lastUniqueId: 255 },
+            { id: 'HDMI_3', port: 3, subCount: 0, lastUniqueId: 255 },
+            { id: 'HDMI_4', port: 4, subCount: 0, lastUniqueId: 255 }
+          ]
+        };
+        telemetry.hdmiInputs(function (r) {
+          var b8Arc = r.inputs.map(function (i) { return i.deviceSeen ? 'device' : i.cableOnly ? 'cable' : 'empty'; });
+          assert.deepEqual(b8Arc, ['empty', 'device', 'empty', 'empty'], 'arcDevice marks the ARC port seen on webOS 4');
+          console.log('  \u2713 a port has a device by hdmiPlugIn or CEC, and a cable alone shows where the TV tells them apart');
+          done();
+        });
+      });
+    });
+  });
+}
+
+(function testHdmiEarcPort() {
+  telemetry.clearCache();
+  var arcEdidUri = 'com.webos.service.arccontroller/getARCEDIDInfo';
+  var origEdid = mockEnv.luna[arcEdidUri];
+  var origEim = mockEnv.luna['com.webos.service.eim/getAllInputStatus'];
+
+  // Default when arccontroller is not mocked / absent is port 2
+  telemetry.hdmiInputs(function (r) {
+    assert.strictEqual(r.earcPort, 2, 'defaults to port 2 when arccontroller is absent');
+    assert.strictEqual(r.inputs[0].earc, false, 'HDMI 1 is not eARC');
+    assert.strictEqual(r.inputs[1].earc, true, 'HDMI 2 is eARC by default');
+
+    // B4 reports arcHDMIPort: 3 from arccontroller
+    telemetry.clearCache();
+    mockEnv.luna[arcEdidUri] = { returnValue: true, arcHDMIPort: 3, eARC: true };
+    mockEnv.luna['com.webos.service.eim/getAllInputStatus'] = {
+      returnValue: true,
+      devices: [
+        { id: 'HDMI_1', port: 1, label: 'Streamer', activate: false },
+        { id: 'HDMI_2', port: 2, label: 'Blu-ray', activate: false },
+        { id: 'HDMI_3', port: 3, label: 'Sonos Soundbar', activate: true }
+      ]
+    };
+    telemetry.hdmiInputs(function (rB4) {
+      assert.strictEqual(rB4.earcPort, 3, 'B4 reports HDMI 3 as eARC port');
+      assert.strictEqual(rB4.inputs[0].earc, false, 'HDMI 1 is not eARC on B4');
+      assert.strictEqual(rB4.inputs[1].earc, false, 'HDMI 2 is not eARC on B4');
+      assert.strictEqual(rB4.inputs[2].earc, true, 'HDMI 3 is eARC on B4');
+
+      // Fallback: arccontroller absent/failed, but CEC audio receiver is detected on HDMI 2
+      telemetry.clearCache();
+      mockEnv.luna[arcEdidUri] = { returnValue: false };
+      mockEnv.luna['com.webos.service.eim/getAllInputStatus'] = {
+        returnValue: true,
+        arcDevice: true,
+        devices: [
+          { id: 'HDMI_1', port: 1, connected: true, hdmiPlugIn: true },
+          { id: 'HDMI_2', port: 2, connected: true, hdmiPlugIn: true, subList: [
+            { id: 'SIMPLINK', cecpDevType: 5, portId: 2, osdName: 'AV Receiver' }
+          ] }
+        ]
+      };
+      telemetry.hdmiInputs(function (rCec) {
+        assert.strictEqual(rCec.earcPort, 2, 'identified via detected CEC audio receiver');
+        assert.strictEqual(rCec.inputs[1].earc, true, 'HDMI 2 has eARC via CEC');
+
+        // Restore
+        telemetry.clearCache();
+        mockEnv.luna[arcEdidUri] = origEdid;
+        mockEnv.luna['com.webos.service.eim/getAllInputStatus'] = origEim;
+        console.log('  ✓ eARC port is dynamically detected from arccontroller, CEC or default');
+      });
     });
   });
 })();
@@ -511,6 +649,93 @@ console.log('Running test-telemetry.js ...');
 
   mockEnv.files['/proc/lg/pe/hdr_status'] = orig;
   console.log('  ✓ getPictureEngineInfo parses active signal and drops fixed peak luminance');
+})();
+
+// 8a. Realtek /proc/lgtv-driver/hdmi_status/hdmi.p* fallback (e.g. 55NANO756PR, webOS 6.5.3)
+(function testRealtekHdmiStatus() {
+  var lg0 = mockEnv.files['/proc/lg/hdmi20/port0/status'];
+  var lg1 = mockEnv.files['/proc/lg/hdmi20/port1/status'];
+  delete mockEnv.files['/proc/lg/hdmi20/port0/status'];
+  delete mockEnv.files['/proc/lg/hdmi20/port1/status'];
+
+  mockEnv.files['/proc/lgtv-driver/hdmi_status/hdmi.p0'] = [
+    '===== HDMI STATUS =====',
+    'hpd_state : 1',
+    'hwport:1',
+    'timing_v_freq:500',
+    'timing_active_w:3840',
+    'timing_active_h:2160',
+    'timing_scan_type:1',
+    'color_depth:0',
+    'allm_mode:0',
+    'avi_pixel_encoding:1',
+    'avi_vic:96',
+    'phy_lock_status:1',
+    'link_hdmi_5v:1',
+    'link_frame_rate_x100_hz:5000',
+    'link_video_width:3840',
+    'link_video_height:2160',
+    'link_color_space:1',
+    'link_color_depth:8',
+    'pixel_clock_khz:594000'
+  ].join('\n');
+  mockEnv.files['/proc/lgtv-driver/hdmi_status/hdmi.p1'] = [
+    '===== HDMI STATUS =====',
+    'hpd_state : 1',
+    'hwport:2',
+    'timing_active_w:0',
+    'timing_active_h:0',
+    'phy_lock_status:0',
+    'link_hdmi_5v:0'
+  ].join('\n');
+  mockEnv.files['/proc/lgtv-driver/hdmi_status/hdmi.p2'] = [
+    '===== HDMI STATUS =====',
+    'hpd_state : 1',
+    'hwport:3',
+    'timing_active_w:3840',
+    'timing_active_h:2160',
+    'phy_lock_status:0',
+    'link_hdmi_5v:1'
+  ].join('\n');
+
+  var map = { 1: 0, 2: 1, 3: 2, 4: 3 };
+  assert.strictEqual(telemetry.getCapabilities({}).hasHdmiProc, true, 'Realtek hdmi_status counts as HDMI proc');
+  var ports = telemetry.hdmiPorts();
+  assert.strictEqual(ports.length, 3);
+  assert.deepEqual(ports[0], {
+    port: 0, connected: true, resolution: '3840x2160', refreshHz: 50,
+    pixelClockMhz: 594, colorDepth: '8bit', interlaced: false
+  });
+  assert.strictEqual(ports[1].connected, false, 'hpd_state alone is not a lock');
+  assert.strictEqual(ports[2].connected, false, 'sleeping 5V source with phy_lock_status:0 is not active');
+  assert.strictEqual(ports[2].resolution, null, 'stale timing on unlocked Realtek port is ignored');
+
+  assert.strictEqual(telemetry.getVideoSignal(0), '3840x2160 @ 50Hz');
+  assert.strictEqual(telemetry.getVideoSignal(1), null);
+  var sig = telemetry.getHdmiSignal(1, map);
+  assert.strictEqual(sig.signal, '3840x2160 @ 50Hz');
+  assert.deepEqual(sig.timing, { width: 3840, height: 2160, refresh_hz: 50 });
+  assert.strictEqual(sig.diag.chroma, 'YCbCr 4:2:2');
+  assert.strictEqual(sig.diag.allm, false);
+  assert.strictEqual(sig.diag.phy_mode, null);
+  assert.strictEqual(sig.diag.vrr, null);
+  assert.strictEqual(telemetry.getHdmiSignal(2, map), null);
+  assert.strictEqual(telemetry.getHdmiSignal(3, map), null);
+
+  var st = telemetry.readHdmiStatus();
+  assert.deepEqual(telemetry.hdmiSources(st, map), [
+    { input: 1, receiver: 0, powered: true },
+    { input: 2, receiver: 1, powered: false },
+    { input: 3, receiver: 2, powered: true }
+  ]);
+  assert.deepEqual(telemetry.hdmiLinks(st, map), []);
+
+  delete mockEnv.files['/proc/lgtv-driver/hdmi_status/hdmi.p0'];
+  delete mockEnv.files['/proc/lgtv-driver/hdmi_status/hdmi.p1'];
+  delete mockEnv.files['/proc/lgtv-driver/hdmi_status/hdmi.p2'];
+  mockEnv.files['/proc/lg/hdmi20/port0/status'] = lg0;
+  mockEnv.files['/proc/lg/hdmi20/port1/status'] = lg1;
+  console.log('  ✓ Realtek /proc/lgtv-driver/hdmi_status parses timing, chroma, ALLM, and 5V state');
 })();
 
 // 9. Capabilities test
@@ -698,6 +923,19 @@ telemetry.refreshInstalledApps(function (apps) {
             assert.strictEqual(hdmi1Stats.signal, '3840x2160 @ 60Hz', 'HDMI 1 yields receiver 3\'s signal');
             assert.ok(hdmi1Stats.hdmi_diag && hdmi1Stats.hdmi_diag.port === 3, 'HDMI 1 yields receiver 3\'s diagnostics');
 
+            // A source at 24 Hz under QMS, LG giving the mode's 60 (#565).
+            hdmiFiles['/proc/lg/hdmi20/port3/status'] = fs.readFileSync(path.join(__dirname, 'fixtures', 'hdmi20-c4', 'port3-2160p.status'), 'utf8')
+              .replace('cvi_vfreq[5999]', 'cvi_vfreq[2399]').replace('QMSMode[0]', 'QMSMode[1]');
+            gameReading = { frameRate: 60, vrrType: 'off', port: 'HDMI1' };
+            telemetry.clearCache();
+            telemetry.collectStats(function (qmsStats) {
+            assert.strictEqual(qmsStats.signal, '3840x2160 @ 24Hz');
+            assert.deepEqual(qmsStats.source_frame_rate, { hz: 24, vrr_type: 'off', port: 'HDMI1' }, 'the rate sent, not the mode\'s');
+            assert.strictEqual(qmsStats.hdmi_diag.qms, true);
+            assert.strictEqual(qmsStats.hdmi_diag.vrr, false, 'QMS is not VRR');
+            gameReading = { frameRate: 119, vrrType: 'gsync', port: 'HDMI2' };
+            console.log('  ✓ under QMS the frame rate follows the source');
+
             // HDMI 2 with receiver 2 idle takes nothing from receiver 1.
             delete hdmiFiles['/proc/lg/hdmi20/port2/status'];
             delete hdmiFiles['/proc/lg/hdmi20/port3/status'];
@@ -761,6 +999,7 @@ telemetry.refreshInstalledApps(function (apps) {
                 });
               });
             });
+            });
           });
         });
       });
@@ -804,8 +1043,10 @@ function audioOutputs() {
           assert.strictEqual(seen[j], cases[j][3], cases[j][0]);
         }
         console.log('  ✓ the audio output is named from the volume service, and from the scenario without it');
-        console.log('ALL test-telemetry.js assertions passed!\n');
-        mockEnv.restore();
+        testHdmiDeviceSeen(function () {
+          console.log('ALL test-telemetry.js assertions passed!\n');
+          mockEnv.restore();
+        });
       });
     }
     mockEnv.luna['com.webos.audio/getSoundOut'] = cases[i][1];

@@ -9,6 +9,8 @@ var msg = require('./say').msg;
 // Assistant without a second list to keep in step (Bokeh was missed once).
 var screensavers = require('./screensavers');
 var remotebuttons = require('./remotebuttons');
+var askQuestion = require('./ask');
+var haCamera = require('./hacamera');
 var topics = require('./topics');
 var names = require('./names');
 var hexColor = require('./util').hexColor;
@@ -17,11 +19,34 @@ var APP_ID_RE = require('./iconserver').APP_ID_RE;
 // [id, name] pairs, a name made unique with its id where two are the same.
 function ssChoices() {
   var seen = {};
-  return screensavers.catalog().filter(function (e) { return !e.problem; }).map(function (e) {
+  var list = screensavers.catalog().filter(function (e) { return !e.problem; });
+  if (screensavers.RANDOM) list.splice(1, 0, screensavers.RANDOM);
+  return list.map(function (e) {
     var name = seen[e.label] ? e.label + ' (' + e.id + ')' : e.label;
     seen[name] = true;
     return [e.id, name];
+  }).concat(renamedChoices());
+}
+/*
+ * A screen saver now one of another's options stays in the list under its old
+ * name, so an automation that picks it still works. It is sent by its old id,
+ * which the server takes as the other with that option, and is shown while
+ * that option is in use.
+ */
+function renamedChoices() {
+  var out = [];
+  Object.keys(screensavers.RENAMED).forEach(function (id) {
+    var r = screensavers.RENAMED[id], to = screensavers.catalog().filter(function (e) { return e.id === r.mode && !e.problem; })[0];
+    if (to) out.push([id, r.label, r.mode + '/' + r.choice]);
   });
+  return out;
+}
+// The name to show for what the TV reports: the mode, or the mode and option.
+function ssStateTemplate(choices) {
+  var m = {};
+  choices.forEach(function (c) { m[c[2] || c[0]] = c[1]; });
+  return '{% set m = ' + JSON.stringify(m) + ' %}' +
+    '{{ m.get(value_json.screensaverMode ~ "/" ~ (value_json.screensaverChoice or ""), m.get(value_json.screensaverMode, "LG default")) }}';
 }
 function ssMap(choices, byLabel) {
   var m = {};
@@ -47,7 +72,14 @@ var HA_CATEGORIES = [
   { id: 'oled', name: msg('srv.ha.cat.oled', 'OLED Care'), desc: msg('srv.ha.cat.oled.desc', 'Panel on-time, pixel refresher countdowns, and burn-in protections.') },
   { id: 'video', name: msg('srv.ha.cat.video', 'Video & HDMI Signal'), desc: msg('srv.ha.cat.video.desc', 'Active picture mode, dynamic range, refresh rate, VRR, ALLM, and link mode.') },
   { id: 'system', name: msg('srv.ha.cat.system', 'System & Telemetry'), desc: msg('srv.ha.cat.system.desc', 'CPU, RAM, swap, SoC temperature, network rates, and storage health.') },
-  { id: 'diagnostics', name: msg('srv.ha.cat.diagnostics', 'Diagnostics & Settings'), desc: msg('srv.ha.cat.diagnostics.desc', 'Remote battery, audio format, standby LED, sleep timer, and ad blocker.') }
+  { id: 'diagnostics', name: msg('srv.ha.cat.diagnostics', 'Diagnostics & Settings'), desc: msg('srv.ha.cat.diagnostics.desc', 'Remote battery, audio format, standby LED, sleep timer, and ad blocker.') },
+  // The TV's other settings, off unless switched on under What Home Assistant gets:
+  // each would add dozens of entities to the device. offByDefault keeps them out
+  // until the owner turns the category on.
+  { id: 'picture_settings', offByDefault: true, name: msg('srv.ha.cat.pictureSettings', 'Picture settings'), desc: msg('srv.ha.cat.pictureSettings.desc', 'Advanced picture controls: brightness, colour, clarity, motion, white balance and colour management. Off by default.') },
+  { id: 'sound_settings', offByDefault: true, name: msg('srv.ha.cat.soundSettings', 'Sound settings'), desc: msg('srv.ha.cat.soundSettings.desc', 'Advanced sound controls: installation type, audio priority, AV sync and sound sharing options. Off by default.') },
+  { id: 'input_settings', offByDefault: true, name: msg('srv.ha.cat.inputSettings', 'Input settings'), desc: msg('srv.ha.cat.inputSettings.desc', 'Each HDMI input\'s audio format, and HDMI Deep Colour for the input on screen. Off by default.') },
+  { id: 'other_settings', offByDefault: true, name: msg('srv.ha.cat.otherSettings', 'Other settings'), desc: msg('srv.ha.cat.otherSettings.desc', 'Magic Remote pointer speed and size, and the TV\'s debug and fault log uploads. Off by default.') }
 ];
 
 var HA_ENTITIES = [
@@ -56,14 +88,37 @@ var HA_ENTITIES = [
   { id: 'mute', type: 'switch', name: 'Mute', cat: 'controls' },
   { id: 'volume', type: 'number', name: 'Volume', cat: 'controls' },
   { id: 'input_source', type: 'select', name: 'Input Source', cat: 'controls' },
+  { id: 'channel', type: 'select', name: 'Channel', cat: 'controls' },
+  { id: 'channel_up', type: 'button', name: 'Channel Up', cat: 'controls' },
+  { id: 'channel_down', type: 'button', name: 'Channel Down', cat: 'controls' },
+  { id: 'usb_power', type: 'switch', name: 'USB Power', cat: 'controls' },
   { id: 'piccap', type: 'switch', name: 'PicCap Capture', cat: 'controls' },
   { id: 'huesync', type: 'switch', name: 'Hue Sync', cat: 'controls' },
+  { id: 'huesync_brightness', type: 'number', name: 'Hue Sync Brightness', cat: 'controls' },
+  { id: 'huesync_intensity', type: 'select', name: 'Hue Sync Intensity', cat: 'controls' },
+  { id: 'huesync_sync_mode', type: 'select', name: 'Hue Sync Synchronization mode', cat: 'controls' },
+  { id: 'huesync_current_ec', type: 'select', name: 'Hue Sync Entertainment area', cat: 'controls' },
+  { id: 'huesync_background_lightning_video', type: 'switch', name: 'Hue Sync Background light (video)', cat: 'controls' },
+  { id: 'huesync_background_lightning_games', type: 'switch', name: 'Hue Sync Background light (game)', cat: 'controls' },
+  { id: 'huesync_auto_start', type: 'switch', name: 'Hue Sync Automatic start', cat: 'controls' },
+  { id: 'huesync_auto_start_notification', type: 'switch', name: 'Hue Sync Automatic start notification', cat: 'controls' },
   { id: 'screen_notification', type: 'text', name: 'Screen Notification', cat: 'controls' },
+  // Written to, never read back: an automation pushes a JSON string
+  // ({"condition":"partlycloudy","temp":14.2}) and Glasshouse Home shows it
+  // as the weather badge next to the clock. See docs/dashboard/home.md.
+  { id: 'weather', type: 'text', name: 'Weather Push', cat: 'controls' },
+  { id: 'home_info', type: 'text', name: 'Home Info Push', cat: 'controls' },
+  { id: 'home_board', type: 'text', name: 'Home Board Push', cat: 'controls' },
   { id: 'picture_mode', type: 'select', name: 'Picture Mode (Select)', cat: 'controls' },
+  { id: 'picture_profile', type: 'select', name: 'Picture Profile', cat: 'controls' },
   { id: 'energy_saving', type: 'select', name: 'Energy Saving Step', cat: 'controls' },
   { id: 'sound_output', type: 'select', name: 'Sound Output', cat: 'controls' },
   { id: 'app', type: 'select', name: 'Application', cat: 'controls' },
   { id: 'active_app', type: 'sensor', name: 'Active App', cat: 'controls' },
+  { id: 'display_state', type: 'sensor', name: 'TV Display State', cat: 'controls' },
+  { id: 'last_wake_reason', type: 'sensor', name: 'Last TV Wake Reason', cat: 'diagnostics' },
+  { id: 'iptv_channel', type: 'sensor', name: 'IPTV Channel', cat: 'controls' },
+  { id: 'iptv_programme', type: 'sensor', name: 'IPTV Programme', cat: 'controls' },
   { id: 'play_state', type: 'sensor', name: 'Player State', cat: 'controls' },
   { id: 'sound_format', type: 'sensor', name: 'Sound Format', cat: 'controls' },
   { id: 'volume_up', type: 'button', name: 'Volume Up', cat: 'controls' },
@@ -79,6 +134,9 @@ var HA_ENTITIES = [
   { id: 'keyboard_enter', type: 'button', name: 'Keyboard Enter', cat: 'controls' },
   { id: 'keyboard_backspace', type: 'button', name: 'Keyboard Backspace', cat: 'controls' },
   { id: 'remote_button', type: 'event', name: 'Remote Button', cat: 'controls' },
+  { id: 'question_answer', type: 'event', name: 'Question Answer', cat: 'controls' },
+  { id: 'camera_answer', type: 'event', name: 'Camera Answer', cat: 'controls' },
+  { id: 'preferred_sound_output_restored', type: 'event', name: 'Preferred Sound Output Restored', cat: 'controls' },
   { id: 'play', type: 'button', name: 'Play', cat: 'controls' },
   { id: 'pause', type: 'button', name: 'Pause', cat: 'controls' },
   { id: 'play_pause', type: 'button', name: 'Play / Pause', cat: 'controls' },
@@ -105,6 +163,7 @@ var HA_ENTITIES = [
   { id: 'oled_logo_dimming', type: 'select', name: 'Logo Luminance Adjustment', cat: 'oled' },
   { id: 'oled_short_cycles', type: 'sensor', name: 'Compensation Cycles Completed', cat: 'oled' },
   { id: 'oled_refresher_cycles', type: 'sensor', name: 'Pixel Refresher Cycles Completed', cat: 'oled' },
+  { id: 'oled_gsr_stress_count', type: 'sensor', name: 'GSR Stress Events', cat: 'oled' },
   { id: 'oled_failure_alerts', type: 'sensor', name: 'Panel Maintenance Alerts', cat: 'oled' },
   { id: 'oled_asbl_dimmer', type: 'binary_sensor', name: 'ASBL Dimming Active', cat: 'oled' },
   { id: 'pixel_refresher_schedule', type: 'switch', name: 'Pixel Refresher on Next Standby', cat: 'oled' },
@@ -154,7 +213,9 @@ var HA_ENTITIES = [
   { id: 'logo_light', type: 'switch', name: 'Logo Light', cat: 'diagnostics' },
   { id: 'ad_blocker', type: 'switch', name: 'Ad Blocker', cat: 'diagnostics' },
   { id: 'tvweb_version', type: 'sensor', name: 'tvweb Version', cat: 'diagnostics' },
-  { id: 'server_update', type: 'update', name: 'Server Update', cat: 'diagnostics' }
+  { id: 'server_update', type: 'update', name: 'Server Update', cat: 'diagnostics' },
+  // Only published with a separate custom integration installed - see buildEntities.
+  { id: 'media_player', type: 'media_player', name: 'Media Player', cat: 'controls' }
 ];
 
 /*
@@ -162,8 +223,9 @@ var HA_ENTITIES = [
  * number each, published only where the TV has the setting - buildEntities is
  * given its rows. Those an automation is likely to want are enabled; the rest
  * are published disabled, as configuration, for anyone to enable. An HDMI
- * input's settings are left out, since LG changes them only while that input
- * is on screen, and Sound output has its own entity already.
+ * input's settings are in the off-by-default input_settings category: Deep
+ * Colour still changes for the input on screen only, and Sound output has its
+ * own entity already.
  */
 var LG_SETTING_ENTITIES = [
   { type: 'select', id: 'sound_mode', row: 'soundMode', name: 'Sound Mode', cat: 'controls', enabled: true, icon: 'mdi:tune-vertical' },
@@ -173,6 +235,7 @@ var LG_SETTING_ENTITIES = [
   { type: 'select', id: 'game_genre', row: 'gameGenre', name: 'Game Genre', cat: 'video', enabled: true, icon: 'mdi:gamepad-variant' },
   { type: 'select', id: 'prevent_input_delay', row: 'inputOptimization', name: 'Prevent Input Delay', cat: 'video', enabled: true, icon: 'mdi:timer-outline' },
   { type: 'switch', id: 'allm_setting', row: 'enableALLM', name: 'ALLM', cat: 'video', enabled: true, icon: 'mdi:gamepad-square' },
+  { type: 'switch', id: 'reduce_blue_light', row: 'eyeComfortMode', name: 'Reduce Blue Light', cat: 'video', enabled: true, icon: 'mdi:eye-outline' },
   { type: 'select', id: 'digital_sound_output', row: 'soundOutputDigital', name: 'Digital Sound Output', cat: 'controls', icon: 'mdi:surround-sound' },
   { type: 'number', id: 'balance', row: 'audioBalance', name: 'Balance', cat: 'controls', icon: 'mdi:scale-balance' },
   { type: 'switch', id: 'automatic_volume', row: 'autoVolume', name: 'Automatic Volume', cat: 'controls', icon: 'mdi:volume-equal' },
@@ -189,7 +252,93 @@ var LG_SETTING_ENTITIES = [
   { type: 'switch', id: 'home_recommendations', row: 'contentRecommendation', name: 'Recommendations on Home', cat: 'diagnostics', icon: 'mdi:advertisements' },
   { type: 'switch', id: 'ads_while_watching', row: 'livePromotion', name: 'Ads While Watching', cat: 'diagnostics', icon: 'mdi:advertisements' },
   { type: 'switch', id: 'smart_tips', row: 'aiNudge', name: 'Smart Tips', cat: 'diagnostics', icon: 'mdi:lightbulb-outline' },
-  { type: 'switch', id: 'smart_tips_in_settings', row: 'aiSettingsNudge', name: 'Smart Tips in Settings', cat: 'diagnostics', icon: 'mdi:lightbulb-outline' }
+  { type: 'switch', id: 'smart_tips_in_settings', row: 'aiSettingsNudge', name: 'Smart Tips in Settings', cat: 'diagnostics', icon: 'mdi:lightbulb-outline' },
+
+  // Picture settings (off by default): the rest of the Picture tab's rows.
+  { type: 'switch', id: 'film_maker_mode', row: 'filmMakerMode', enabled: true, cat: 'picture_settings', name: 'FILMMAKER MODE Auto Start', icon: 'mdi:movie-open' },
+  { type: 'number', id: 'contrast', row: 'contrast', enabled: true, cat: 'picture_settings', name: 'Contrast', icon: 'mdi:contrast' },
+  { type: 'number', id: 'black_level', row: 'brightness', enabled: true, cat: 'picture_settings', name: 'Black Level', icon: 'mdi:brightness-6' },
+  { type: 'select', id: 'peak_brightness', row: 'peakBrightness', enabled: true, cat: 'picture_settings', name: 'Peak Brightness', icon: 'mdi:brightness-7' },
+  { type: 'select', id: 'dynamic_contrast', row: 'dynamicContrast', enabled: true, cat: 'picture_settings', name: 'Auto Dynamic Contrast', icon: 'mdi:contrast-box' },
+  { type: 'select', id: 'gamma', row: 'gamma', enabled: true, cat: 'picture_settings', name: 'Gamma', icon: 'mdi:chart-bell-curve' },
+  { type: 'select', id: 'video_range', row: 'blackLevel', enabled: true, cat: 'picture_settings', name: 'Video Range', icon: 'mdi:monitor' },
+  { type: 'number', id: 'color_depth', row: 'color', enabled: true, cat: 'picture_settings', name: 'Colour Depth', icon: 'mdi:palette' },
+  { type: 'number', id: 'tint', row: 'tint', enabled: true, cat: 'picture_settings', name: 'Tint', icon: 'mdi:palette-swatch' },
+  { type: 'number', id: 'color_temperature', row: 'colorTemperature', enabled: true, cat: 'picture_settings', name: 'Colour Temperature', icon: 'mdi:thermometer' },
+  { type: 'select', id: 'color_gamut', row: 'colorGamut', enabled: true, cat: 'picture_settings', name: 'Colour Gamut', icon: 'mdi:palette' },
+  { type: 'select', id: 'color_adjustment', row: 'dynamicColor', enabled: true, cat: 'picture_settings', name: 'Colour Adjustment', icon: 'mdi:palette' },
+  { type: 'number', id: 'skin_color', row: 'skinColor', enabled: true, cat: 'picture_settings', name: 'Skin Colour', icon: 'mdi:account' },
+  { type: 'number', id: 'sky_color', row: 'skyColor', enabled: true, cat: 'picture_settings', name: 'Sky Colour', icon: 'mdi:weather-partly-cloudy' },
+  { type: 'number', id: 'grass_color', row: 'grassColor', enabled: true, cat: 'picture_settings', name: 'Grass Colour', icon: 'mdi:grass' },
+  { type: 'number', id: 'wb_red_gain', row: 'wbRedGain', enabled: true, cat: 'picture_settings', name: 'Red Gain', icon: 'mdi:water' },
+  { type: 'number', id: 'wb_red_offset', row: 'wbRedOffset', enabled: true, cat: 'picture_settings', name: 'Red Offset', icon: 'mdi:water' },
+  { type: 'number', id: 'wb_green_gain', row: 'wbGreenGain', enabled: true, cat: 'picture_settings', name: 'Green Gain', icon: 'mdi:water' },
+  { type: 'number', id: 'wb_green_offset', row: 'wbGreenOffset', enabled: true, cat: 'picture_settings', name: 'Green Offset', icon: 'mdi:water' },
+  { type: 'number', id: 'wb_blue_gain', row: 'wbBlueGain', enabled: true, cat: 'picture_settings', name: 'Blue Gain', icon: 'mdi:water' },
+  { type: 'number', id: 'wb_blue_offset', row: 'wbBlueOffset', enabled: true, cat: 'picture_settings', name: 'Blue Offset', icon: 'mdi:water' },
+  { type: 'select', id: 'wb_method', row: 'wbMethod', enabled: true, cat: 'picture_settings', name: 'White Balance Method', icon: 'mdi:white-balance-sunny' },
+  { type: 'number', id: 'cms_saturation_red', row: 'cmsSaturationRed', enabled: true, cat: 'picture_settings', name: 'Red Saturation', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_hue_red', row: 'cmsHueRed', enabled: true, cat: 'picture_settings', name: 'Red Hue', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_luminance_red', row: 'cmsLuminanceRed', enabled: true, cat: 'picture_settings', name: 'Red Luminance', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_saturation_green', row: 'cmsSaturationGreen', enabled: true, cat: 'picture_settings', name: 'Green Saturation', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_hue_green', row: 'cmsHueGreen', enabled: true, cat: 'picture_settings', name: 'Green Hue', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_luminance_green', row: 'cmsLuminanceGreen', enabled: true, cat: 'picture_settings', name: 'Green Luminance', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_saturation_blue', row: 'cmsSaturationBlue', enabled: true, cat: 'picture_settings', name: 'Blue Saturation', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_hue_blue', row: 'cmsHueBlue', enabled: true, cat: 'picture_settings', name: 'Blue Hue', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_luminance_blue', row: 'cmsLuminanceBlue', enabled: true, cat: 'picture_settings', name: 'Blue Luminance', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_saturation_cyan', row: 'cmsSaturationCyan', enabled: true, cat: 'picture_settings', name: 'Cyan Saturation', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_hue_cyan', row: 'cmsHueCyan', enabled: true, cat: 'picture_settings', name: 'Cyan Hue', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_luminance_cyan', row: 'cmsLuminanceCyan', enabled: true, cat: 'picture_settings', name: 'Cyan Luminance', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_saturation_magenta', row: 'cmsSaturationMagenta', enabled: true, cat: 'picture_settings', name: 'Magenta Saturation', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_hue_magenta', row: 'cmsHueMagenta', enabled: true, cat: 'picture_settings', name: 'Magenta Hue', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_luminance_magenta', row: 'cmsLuminanceMagenta', enabled: true, cat: 'picture_settings', name: 'Magenta Luminance', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_saturation_yellow', row: 'cmsSaturationYellow', enabled: true, cat: 'picture_settings', name: 'Yellow Saturation', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_hue_yellow', row: 'cmsHueYellow', enabled: true, cat: 'picture_settings', name: 'Yellow Hue', icon: 'mdi:palette' },
+  { type: 'number', id: 'cms_luminance_yellow', row: 'cmsLuminanceYellow', enabled: true, cat: 'picture_settings', name: 'Yellow Luminance', icon: 'mdi:palette' },
+  { type: 'number', id: 'sharpness', row: 'sharpness', enabled: true, cat: 'picture_settings', name: 'Sharpness', icon: 'mdi:image-filter-center-focus' },
+  { type: 'select', id: 'super_resolution', row: 'superResolution', enabled: true, cat: 'picture_settings', name: 'Super Resolution', icon: 'mdi:image-size-select-large' },
+  { type: 'select', id: 'noise_reduction', row: 'noiseReduction', enabled: true, cat: 'picture_settings', name: 'Noise Reduction', icon: 'mdi:image-auto-adjust' },
+  { type: 'select', id: 'mpeg_noise_reduction', row: 'mpegNoiseReduction', enabled: true, cat: 'picture_settings', name: 'MPEG Noise Reduction', icon: 'mdi:image-auto-adjust' },
+  { type: 'select', id: 'smooth_gradation', row: 'smoothGradation', enabled: true, cat: 'picture_settings', name: 'Smooth Gradation', icon: 'mdi:blur' },
+  { type: 'select', id: 'tru_motion_mode', row: 'truMotionMode', enabled: true, cat: 'picture_settings', name: 'TruMotion', icon: 'mdi:motion-play' },
+  { type: 'number', id: 'tru_motion_judder', row: 'truMotionJudder', enabled: true, cat: 'picture_settings', name: 'De-judder', icon: 'mdi:motion-play' },
+  { type: 'number', id: 'tru_motion_blur', row: 'truMotionBlur', enabled: true, cat: 'picture_settings', name: 'De-blur', icon: 'mdi:motion-play' },
+  { type: 'switch', id: 'real_cinema', row: 'realCinema', enabled: true, cat: 'picture_settings', name: 'Real Cinema', icon: 'mdi:filmstrip' },
+  { type: 'switch', id: 'motion_pro', row: 'motionPro', enabled: true, cat: 'picture_settings', name: 'Motion Pro', icon: 'mdi:motion-play' },
+  { type: 'select', id: 'arc_per_app', row: 'arcPerApp', enabled: true, cat: 'picture_settings', name: 'Aspect Ratio', icon: 'mdi:aspect-ratio' },
+  { type: 'select', id: 'just_scan', row: 'justScan', enabled: true, cat: 'picture_settings', name: 'Just Scan', icon: 'mdi:crop-free' },
+
+  // Sound settings (off by default): the rest of the Sound tab's rows.
+  { type: 'switch', id: 'support_atmos', row: 'supportATMOS', enabled: true, cat: 'sound_settings', name: 'Dolby Atmos', icon: 'mdi:audio-input-rca' },
+  { type: 'switch', id: 'adaptive_sound', row: 'smartSoundMode', enabled: true, cat: 'sound_settings', name: 'Adaptive Sound Control', icon: 'mdi:audio-variant' },
+  { type: 'select', id: 'acoustic_tuning', row: 'magicSpaceSound', enabled: true, cat: 'sound_settings', name: 'Acoustic Tuning', icon: 'mdi:speaker-wireless' },
+  { type: 'select', id: 'installation_type', row: 'tvSetupConfiguration', enabled: true, cat: 'sound_settings', name: 'TV Installation Type', icon: 'mdi:television' },
+  { type: 'select', id: 'volume_step', row: 'volumeControl', enabled: true, cat: 'sound_settings', name: 'Volume Increase Amount', icon: 'mdi:volume-plus' },
+  { type: 'select', id: 'dtv_audio', row: 'digitalAudioPriority', enabled: true, cat: 'sound_settings', name: 'DTV Audio Setting', icon: 'mdi:television-play' },
+  { type: 'switch', id: 'sound_mode_share', row: 'soundModeSync', enabled: true, cat: 'sound_settings', name: 'TV Sound Mode Share', icon: 'mdi:tune-vertical' },
+  { type: 'switch', id: 'lg_sound_sync', row: 'lgSoundSync', enabled: true, cat: 'sound_settings', name: 'LG Sound Sync', icon: 'mdi:speaker' },
+  { type: 'select', id: 'bt_simultaneous', row: 'deviceCntOfBtGeneral', enabled: true, cat: 'sound_settings', name: 'Simultaneous Bluetooth Devices', icon: 'mdi:bluetooth-audio' },
+  { type: 'switch', id: 'tv_power_sound', row: 'tvPowerSound', enabled: true, cat: 'sound_settings', name: 'TV Power Sound', icon: 'mdi:volume-high' },
+  { type: 'switch', id: 'av_sync_bypass', row: 'avSyncBypass', enabled: true, cat: 'sound_settings', name: 'AV Sync Bypass', icon: 'mdi:sync' },
+  { type: 'switch', id: 'av_sync', row: 'avSync', enabled: true, cat: 'sound_settings', name: 'AV Sync Adjustment', icon: 'mdi:sync' },
+  { type: 'number', id: 'av_sync_speaker', row: 'avSyncSpeaker', enabled: true, cat: 'sound_settings', name: 'TV Speaker Delay', icon: 'mdi:timer-outline' },
+  { type: 'number', id: 'av_sync_spdif', row: 'avSyncSpdif', enabled: true, cat: 'sound_settings', name: 'Optical & HDMI ARC Delay', icon: 'mdi:timer-outline' },
+  { type: 'number', id: 'av_sync_bluetooth', row: 'avSyncBtSurround', enabled: true, cat: 'sound_settings', name: 'Bluetooth Surround Delay', icon: 'mdi:timer-outline' },
+  { type: 'number', id: 'av_sync_wisa', row: 'avSyncWisa', enabled: true, cat: 'sound_settings', name: 'WiSA Speakers Delay', icon: 'mdi:timer-outline' },
+
+  // Input settings (off by default): the HDMI settings that exist apart from the
+  // input on screen; HDMI Deep Colour still changes for the input on screen.
+  { type: 'select', id: 'deep_color', row: 'deepColor', enabled: true, cat: 'input_settings', name: 'HDMI Deep Colour', icon: 'mdi:video-input-hdmi' },
+  { type: 'select', id: 'audio_format_hdmi1', row: 'audioFormatHDMI1', enabled: true, cat: 'input_settings', name: 'HDMI 1 Audio Format', icon: 'mdi:video-input-hdmi' },
+  { type: 'select', id: 'audio_format_hdmi2', row: 'audioFormatHDMI2', enabled: true, cat: 'input_settings', name: 'HDMI 2 Audio Format', icon: 'mdi:video-input-hdmi' },
+  { type: 'select', id: 'audio_format_hdmi3', row: 'audioFormatHDMI3', enabled: true, cat: 'input_settings', name: 'HDMI 3 Audio Format', icon: 'mdi:video-input-hdmi' },
+  { type: 'select', id: 'audio_format_hdmi4', row: 'audioFormatHDMI4', enabled: true, cat: 'input_settings', name: 'HDMI 4 Audio Format', icon: 'mdi:video-input-hdmi' },
+
+  // Other settings (off by default): the pointer and the uploads LG keeps hidden.
+  { type: 'select', id: 'pointer_speed', row: 'pointerSpeed', enabled: true, cat: 'other_settings', name: 'Pointer Speed', icon: 'mdi:cursor-move' },
+  { type: 'select', id: 'pointer_size', row: 'pointerSize', enabled: true, cat: 'other_settings', name: 'Pointer Size', icon: 'mdi:cursor-default' },
+  { type: 'switch', id: 'debug_log_upload', row: 'dbgLogUpload', enabled: true, cat: 'other_settings', name: 'Debug Log Upload', icon: 'mdi:upload' },
+  { type: 'switch', id: 'fault_log_upload', row: 'faultLogUpload', enabled: true, cat: 'other_settings', name: 'Fault Log Upload', icon: 'mdi:upload' }
 ];
 for (var le = 0; le < LG_SETTING_ENTITIES.length; le++) {
   var _l = LG_SETTING_ENTITIES[le];
@@ -268,6 +417,9 @@ var DEFAULT_APPS = {
   'com.apple.appletv': 'Apple TV'
 };
 
+// Glasshouse's standalone IPTV app (lib/home.js), offered as the IPTV source.
+var IPTV_APP_ID = 'com.tvweb.iptv';
+
 function appNames(installed) {
   var byId = {}, taken = {};
   var add = function (id, title) {
@@ -280,7 +432,11 @@ function appNames(installed) {
   if (!installed || !installed.length) {
     for (var d in DEFAULT_APPS) add(d, DEFAULT_APPS[d]);
   } else {
-    for (var i = 0; i < installed.length; i++) add(installed[i].id, installed[i].title);
+    for (var i = 0; i < installed.length; i++) {
+      // Glasshouse IPTV is the IPTV source, which opens it with the guide.
+      if (installed[i].id === IPTV_APP_ID) continue;
+      add(installed[i].id, installed[i].title);
+    }
   }
   // LG's Settings is a system app the installed list leaves out, but it
   // launches like any other: offered so a non-admin client can open it.
@@ -408,7 +564,7 @@ var HDMI_DIAG_ONLY = {
       oled_hours_until_compensation: 1, oled_compensation_status: 1,
       oled_hours_since_refresher: 1,
       oled_hours_until_refresher: 1, oled_refresher_status: 1,
-      oled_short_cycles: 1, oled_refresher_cycles: 1,
+      oled_short_cycles: 1, oled_refresher_cycles: 1, oled_gsr_stress_count: 1,
       oled_failure_alerts: 1, oled_asbl_dimmer: 1,
       oled_cell_type: 1, tcon_firmware: 1,
       oled_screen_shift: 1, oled_logo_dimming: 1,
@@ -445,6 +601,203 @@ function powerTimerPayload(topic, which, name, icon) {
     state_off: 'OFF',
     icon: icon
   };
+}
+
+/*
+ * Discovery payload for the separate mqtt_universal_media_player integration
+ * (see buildEntities). Its command and state topics are this server's own -
+ * the integration reads whichever topics and JSON keys a discovery message
+ * names, so there is no fixed topic convention to match.
+ *
+ * Each source is tagged with which doControl action selects it: an input
+ * (HDMI, Live TV) through the "input" key most entities already use, an app
+ * through "launch_app". Home Assistant sends that key's own name on the
+ * command topic when the owner picks that source, so the bridge's command
+ * handler can pass it straight to doControl without guessing which one a
+ * given id is.
+ */
+function mediaPlayerConfig(opts, topic) {
+  var iconBaseUrl = opts.iconBaseUrl;
+  /*
+   * The icon server (see iconserver.js) answers by app id, including an
+   * input's own app (names.inputAppId: "hdmi1" -> "com.webos.app.hdmi1") - an
+   * input without a matching installed app just 404s there, the same as it
+   * would for the existing Launch App select's app_icons.
+   */
+  function iconUrl(appId) {
+    return (iconBaseUrl && APP_ID_RE.test(appId)) ? iconBaseUrl + appId + '.png' : undefined;
+  }
+
+  var seenNames = {}, sources = [], browseInputs = [], browseApps = [];
+  function addSource(id, name, key, icon) {
+    if (seenNames[name]) return;
+    seenNames[name] = true;
+    var item = { id: id, name: name };
+    if (key) item.key = key;
+    sources.push(item);
+    (key ? browseApps : browseInputs).push(icon ? { id: id, name: name, image: icon } : { id: id, name: name });
+  }
+  var inputNames = inputSourceNames(opts.inputNames);
+  Object.keys(inputNames).forEach(function (id) {
+    addSource(id, inputNames[id], null, iconUrl(names.inputAppId(id)));
+  });
+  var appsById = appNames(opts.installedApps);
+  Object.keys(appsById).forEach(function (id) {
+    addSource(id, appsById[id], 'launch_app', iconUrl(id));
+  });
+  // IPTV is not an app of the TV's: its source opens its guide on Glasshouse Home, where there is a lineup.
+  if ((opts.channels || []).length) addSource('iptv', 'IPTV', 'openInternetTv');
+
+  /*
+   * Sound Mode (Standard, Cinema, Sports...), from the same lgsettings row the
+   * native Sound Mode select already uses.
+   */
+  var soundModeRow = (opts.lgRows || []).filter(function (r) { return r.id === 'soundMode'; })[0];
+  var soundModes = soundModeRow && soundModeRow.choices
+    ? soundModeRow.choices.map(function (c) { return { id: c.value, name: c.label }; })
+    : [];
+  // IPTV's lineup, { id: 'playlist:key', name, image }: its own folder of the media browser.
+  var channels = opts.channels || [];
+  // Picking a channel needs play_media, which then also carries the apps of the browser (tvweb.js).
+  function withPlayMedia(commands) {
+    if (channels.length) commands.play_media = { key: 'playMedia' };
+    return commands;
+  }
+
+  var config = {
+    platform: 'mqtt_universal_media_player',
+    device_class: 'tv',
+    state_topic: topic.state('media_player'),
+    command_topic: topic.command('media_player'),
+    // The one way to reach the TV once it is asleep, for the integration's own
+    // Wake-on-LAN: the command topic has nobody listening then.
+    mac: opts.mac || undefined,
+    commands: withPlayMedia({
+      power: { key: 'power' },
+      volume_set: { key: 'volume' },
+      // The step is sent back verbatim, so doControl's own volumeStep takes it with no translation.
+      volume_step: { key: 'volumeStep', up: 1, down: -1 },
+      mute: { key: 'mute' },
+      source: { key: 'input' },
+      // The TV's Sound Mode row (soundMode).
+      sound_mode: { key: 'soundMode' },
+      play: { key: 'playback', value: 'play' },
+      pause: { key: 'playback', value: 'pause' },
+      stop: { key: 'playback', value: 'stop' },
+      // Shown as the skip-forward/skip-back buttons; this remote has no
+      // track concept, so they change the channel up and down like its CH keys.
+      next: { key: 'channel', value: 'up' },
+      previous: { key: 'channel', value: 'down' }
+      // Display Panel and Screen Notification already cover the screen
+      // switch and notify the media_player integration would otherwise add.
+    }),
+    sources: sources,
+    sound_modes: soundModes,
+    // Same ids as "sources" - picking a browsed item with no play_media
+    // command falls back to selecting the source of that id.
+    browse: [
+      { name: 'Inputs', type: 'source', items: browseInputs },
+      { name: 'Apps', type: 'app', items: browseApps }
+    ].concat(channels.length ? [{ name: 'Channels', type: 'channel', items: channels }] : []),
+    icon: 'mdi:television'
+  };
+  return config;
+}
+
+/*
+ * The media_player integration reads its state as flat JSON fields, not
+ * value_templates over telemetry - see mediaPlayerConfig. Built from the same
+ * publish telemetry already computed, so this costs no extra reads.
+ */
+function mediaPlayerState(pub, iconBaseUrl, channel) {   // channel: { name, logoUrl } of IPTV playing
+  pub = pub || {};
+  var media = pub.media || {};
+  /*
+   * telemetry's media.state is 'idle' whenever nothing is actively playing,
+   * which is most of the time an app is simply open (its own menus, a paused
+   * splash screen) - showing that as literally "idle" read as "no activity"
+   * in Home Assistant's media card for an app the owner is using. Only
+   * playing/paused/buffering carry real information here; everything else,
+   * idle included, means the TV is just on.
+   */
+  var mediaState = media.state === 'playing' || media.state === 'paused' || media.state === 'buffering'
+    ? media.state : 'on';
+  var appId = pub.app_id || '';
+  var out = {
+    power: !pub.tvOff,
+    state: pub.tvOff ? 'off' : mediaState,
+    volume: typeof pub.volume === 'number' ? pub.volume : null,
+    muted: typeof pub.muted === 'boolean' ? pub.muted : null,
+    // IPTV plays inside Home, which would otherwise show as the source.
+    source: channel ? 'IPTV' : (pub.input_source || pub.app || null),
+    // The TV's own Sound Mode (Standard, Cinema...) - see mediaPlayerConfig.
+    // IPTV lists its channels in the selector in place of the sound modes (the integration's sound_mode_list).
+    sound_mode: channel ? (channel.id || null) : ((pub.lgs && pub.lgs.soundMode) || null),
+    sound_mode_list: channel ? 'channels' : null,
+    // The sound mode in use, which the channel list in the selector hides.
+    sound_mode_current: (pub.lgs && pub.lgs.soundMode) || null,
+    app_name: channel ? 'IPTV' : (pub.display_title || pub.app_name || pub.app || ''),
+    app_id: appId,
+    // The IPTV channel playing full screen, when there is one.
+    media_title: channel ? channel.name : null,
+    media_channel: channel ? channel.name : null,
+    // Always sent, null when there is none: the integration merges each state
+    // into the last, so a field left out would keep the last channel's value.
+    // false while IPTV plays and live TV cannot be paused, null otherwise.
+    pausable: channel ? channel.pausable === true : null,
+    // IPTV has no stop.
+    stoppable: channel ? false : null,
+    media_content_type: null,
+    media_series_title: null,
+    media_duration: null,
+    media_position: null,
+    media_position_updated_at: null,
+    media_image_url: channel && channel.logoUrl ? channel.logoUrl
+      : (iconBaseUrl && APP_ID_RE.test(appId)) ? iconBaseUrl + appId + '.png' : ''
+  };
+  if (channel) {
+    // Home Assistant's media card shows a TV show's title under the media
+    // title, and the position and length as a progress bar.
+    var prog = channel.programme;
+    if (prog) {
+      out.media_content_type = 'tvshow';
+      out.media_series_title = prog.title + ' (' + clock(prog.start) + '-' + clock(prog.end) + ')';
+      out.media_duration = Math.round((prog.end - prog.start) / 1000);
+      out.media_position = Math.max(0, Math.round((channel.at - prog.start) / 1000));
+      out.media_position_updated_at = Math.round(channel.at / 1000);
+    }
+  }
+  return out;
+}
+
+// Keep the discovery options stable even if a TV reports an unfamiliar power state.
+var DISPLAY_STATES = ['On', 'Screen off', 'Screen Saver', 'Always Ready', 'Standby', 'Off', 'Starting up'];
+function tvActivityState(stats, channel) {
+  var power = stats.powerState || {};
+  var displayState = names.powerState(power.raw).display;
+  if (DISPLAY_STATES.indexOf(displayState) === -1) displayState = null;
+  if (stats.tvOff && power.systemOn !== false) displayState = 'Standby';
+  else if (stats.screenSaver && power.systemOn !== false) displayState = 'Screen Saver';
+  var rawReason = power.onReason;
+  var wakeReason = null;
+  if (rawReason) {
+    var label = names.powerOnReason(rawReason).label;
+    wakeReason = label === 'hdmi_cec' ? 'HDMI CEC' : label.replace(/_/g, ' ').replace(/^./, function (c) { return c.toUpperCase(); });
+  }
+  var playing = !stats.tvOff && power.systemOn !== false && channel;
+  var programme = playing && channel.programme;
+  return {
+    display_state: displayState,
+    wake_reason: wakeReason,
+    iptv_channel: playing && channel.name ? channel.name.slice(0, 255) : null,
+    iptv_programme: programme && programme.title ? programme.title.slice(0, 255) : null
+  };
+}
+
+// HH:MM of a time in ms, on the TV's own clock.
+function clock(ms) {
+  var d = new Date(ms);
+  return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
 }
 
 function buildEntities(opts) {
@@ -565,6 +918,46 @@ function buildEntities(opts) {
           state_topic: topic.telemetry,
           value_template: '{{ value_json.emmc.wear }}',
           icon: 'mdi:wrench-clock'
+        }
+      },
+      // A retained telemetry packet from before these entities can lack tvActivity.
+      {
+        type: 'sensor', id: 'display_state',
+        payload: {
+          name: 'TV Display State',
+          device_class: 'enum',
+          options: DISPLAY_STATES.slice(),
+          state_topic: topic.telemetry,
+          value_template: '{{ value_json.tvActivity.display_state if value_json.tvActivity else none }}',
+          icon: 'mdi:television'
+        }
+      },
+      {
+        type: 'sensor', id: 'last_wake_reason',
+        payload: {
+          name: 'Last TV Wake Reason',
+          state_topic: topic.telemetry,
+          value_template: '{{ value_json.tvActivity.wake_reason if value_json.tvActivity else none }}',
+          entity_category: 'diagnostic',
+          icon: 'mdi:power'
+        }
+      },
+      {
+        type: 'sensor', id: 'iptv_channel',
+        payload: {
+          name: 'IPTV Channel',
+          state_topic: topic.telemetry,
+          value_template: '{{ value_json.tvActivity.iptv_channel if value_json.tvActivity else none }}',
+          icon: 'mdi:television-classic'
+        }
+      },
+      {
+        type: 'sensor', id: 'iptv_programme',
+        payload: {
+          name: 'IPTV Programme',
+          state_topic: topic.telemetry,
+          value_template: '{{ value_json.tvActivity.iptv_programme if value_json.tvActivity else none }}',
+          icon: 'mdi:television-guide'
         }
       },
       {
@@ -917,6 +1310,40 @@ function buildEntities(opts) {
         }
       },
       {
+        type: 'text', id: 'weather',
+        payload: {
+          name: 'Weather Push',
+          command_topic: topic.command('weather'),
+          icon: 'mdi:weather-partly-cloudy',
+          mode: 'text',
+          // No state_topic: nothing to read back, so the entity never
+          // reports a value of its own in Home Assistant.
+          entity_category: 'config'
+        }
+      },
+      {
+        // Lines under Glasshouse Home's clock (lib/home.js, setHomeInfo).
+        type: 'text', id: 'home_info',
+        payload: {
+          name: 'Home Info Push',
+          command_topic: topic.command('homeInfo'),
+          icon: 'mdi:information-outline',
+          mode: 'text',
+          entity_category: 'config'
+        }
+      },
+      {
+        // A titled board of lines beside them, as the day's matches (setHomeBoard).
+        type: 'text', id: 'home_board',
+        payload: {
+          name: 'Home Board Push',
+          command_topic: topic.command('homeBoard'),
+          icon: 'mdi:scoreboard-outline',
+          mode: 'text',
+          entity_category: 'config'
+        }
+      },
+      {
         type: 'sensor', id: 'oled_panel_hours',
         payload: {
           name: 'OLED Panel Hours',
@@ -1037,6 +1464,17 @@ function buildEntities(opts) {
           name: 'OLED Refresher Cycles Completed',
           state_topic: topic.telemetry,
           value_template: '{{ value_json.oled.refresher_cycles if value_json.oled and value_json.oled.refresher_cycles is not none else none }}',
+          state_class: 'total_increasing',
+          entity_category: 'diagnostic',
+          icon: 'mdi:counter'
+        }
+      },
+      {
+        type: 'sensor', id: 'oled_gsr_stress_count',
+        payload: {
+          name: 'OLED GSR Stress Events',
+          state_topic: topic.telemetry,
+          value_template: '{{ value_json.oled.gsr_stress_count if value_json.oled and value_json.oled.gsr_stress_count is not none else none }}',
           state_class: 'total_increasing',
           entity_category: 'diagnostic',
           icon: 'mdi:counter'
@@ -1168,7 +1606,7 @@ function buildEntities(opts) {
         payload: {
           name: 'Ambient Light', state_topic: topic.telemetry,
           value_template: '{{ value_json.lightSensor.lux if value_json.lightSensor else none }}',
-          device_class: 'illuminance', state_class: 'measurement', icon: 'mdi:brightness-5'
+          device_class: 'illuminance', state_class: 'measurement', unit_of_measurement: 'lx', icon: 'mdi:brightness-5'
         }
       },
       {
@@ -1250,7 +1688,7 @@ function buildEntities(opts) {
           state_topic: topic.telemetry,
           options: ssc.map(function (c) { return c[1]; }),
           command_template: '{{ ' + JSON.stringify(ssMap(ssc, true)) + '[value] }}',
-          value_template: '{{ ' + JSON.stringify(ssMap(ssc, false)) + '.get(value_json.screensaverMode, "LG default") }}',
+          value_template: ssStateTemplate(ssc),
           icon: 'mdi:television-shimmer'
         }
       },
@@ -1402,6 +1840,37 @@ function buildEntities(opts) {
         }
       },
       {
+        // The answer to a question sent to command/ask (lib/ask.js); the
+        // option chosen is the event's "choice" attribute.
+        type: 'event', id: 'question_answer',
+        payload: {
+          name: 'Question Answer',
+          state_topic: topic.eventsAsk,
+          event_types: askQuestion.EVENT_TYPES,
+          icon: 'mdi:help-box-outline'
+        }
+      },
+      {
+        // What became of a camera card sent to command/haCamera
+        // (lib/hacamera.js); a button pressed is the event's "choice".
+        type: 'event', id: 'camera_answer',
+        payload: {
+          name: 'Camera Answer',
+          state_topic: topic.eventsHaCamera,
+          event_types: haCamera.EVENT_TYPES,
+          icon: 'mdi:doorbell-video'
+        }
+      },
+      {
+        type: 'event', id: 'preferred_sound_output_restored',
+        payload: {
+          name: 'Preferred Sound Output Restored',
+          state_topic: topic.eventsSoundOutputRestored,
+          event_types: ['restored'],
+          icon: 'mdi:speaker'
+        }
+      },
+      {
         type: 'button', id: 'play',
         payload: {
           name: 'Play',
@@ -1496,6 +1965,63 @@ function buildEntities(opts) {
       });
     }
 
+  // The picture profiles saved on the Picture tab, by name. Only while there
+  // are any, as a select needs an option.
+  if (opts.pictureProfiles && opts.pictureProfiles.length) {
+    var profIds = [], profNames = {};
+    opts.pictureProfiles.forEach(function (p) { profIds.push(p.id); profNames[p.id] = p.called; });
+    entities.push({
+      type: 'select', id: 'picture_profile',
+      payload: withSelect({
+        name: 'Picture Profile',
+        command_topic: topic.command('picture_profile'),
+        state_topic: topic.telemetry,
+        icon: 'mdi:palette-outline'
+      }, namedSelect(profIds, profNames, 'value_json.get("picture_profile")'))
+    });
+  }
+
+  // The TV's own channels (lib/tvchannels), only where it has some. The state
+  // is the option itself, so no template has the whole list in it.
+  if (opts.tvChannels && opts.tvChannels.length) {
+    entities.push({
+      type: 'select', id: 'channel',
+      payload: {
+        name: 'Channel',
+        command_topic: topic.command('tvChannel'),
+        state_topic: topic.state('tv_channel'),
+        options: opts.tvChannels,
+        icon: 'mdi:television-classic'
+      }
+    });
+    entities.push({
+      type: 'button', id: 'channel_up',
+      payload: { name: 'Channel Up', command_topic: topic.command('channel'), payload_press: 'up', icon: 'mdi:chevron-up' }
+    });
+    entities.push({
+      type: 'button', id: 'channel_down',
+      payload: { name: 'Channel Down', command_topic: topic.command('channel'), payload_press: 'down', icon: 'mdi:chevron-down' }
+    });
+  }
+
+  // The power of the USB sockets (lib/usbpower), such as for a light in one. Only where the TV has the switches.
+  if (opts.usbPower) {
+    entities.push({
+      type: 'switch', id: 'usb_power',
+      payload: {
+        name: 'USB Power',
+        command_topic: topic.command('usbPower'),
+        state_topic: topic.telemetry,
+        value_template: '{{ "ON" if value_json.usbPowered else "OFF" }}',
+        payload_on: 'on',
+        payload_off: 'off',
+        state_on: 'ON',
+        state_off: 'OFF',
+        icon: 'mdi:usb-port'
+      }
+    });
+  }
+
   // PicCap's screen capture, which feeds an ambient light. Only while PicCap
   // answers: the server publishes its state, and nothing at all without it.
   if (opts.piccap) {
@@ -1528,15 +2054,79 @@ function buildEntities(opts) {
     });
   }
 
+  if (opts.huesync && opts.huesyncSettings) {
+    var hueSettings = opts.huesyncSettings;
+    var hueFields = [["brightness", "number", "Brightness"], ["intensity", "select", "Intensity"], ["sync_mode", "select", "Synchronization mode"], ["current_ec", "select", "Entertainment area"], ["background_lightning_video", "switch", "Background light (video)"], ["background_lightning_games", "switch", "Background light (game)"], ["auto_start", "switch", "Automatic start"], ["auto_start_notification", "switch", "Automatic start notification"]];
+    hueFields.forEach(function (field) {
+      var key = field[0], type = field[1];
+      if (!Object.prototype.hasOwnProperty.call(hueSettings, key)) return;
+      var payload = {
+        name: 'Hue Sync ' + field[2],
+        command_topic: topic.command('huesync/' + key),
+        state_topic: topic.state('huesync/settings'),
+        value_template: '{{ value_json.' + key + ' | default(none) }}',
+        icon: 'mdi:television-ambient-light'
+      };
+      payload.availability = [{ topic: topic.state('huesync/settings'),
+        value_template: '{{ "online" if value_json.' + key + ' is not none and "' + key + '" not in (value_json.get("_stale") or [])' +
+          (key === 'current_ec' ? ' and "ec_list" not in (value_json.get("_stale") or [])' : '') + ' else "offline" }}' }];
+      if (type === 'number') { payload.min = 0; payload.max = 100; payload.step = 1; payload.unit_of_measurement = '%'; }
+      if (type === 'switch') {
+        payload.payload_on = 'ON'; payload.payload_off = 'OFF';
+        payload.value_template = '{{ "ON" if value_json.' + key + ' == true else "OFF" if value_json.' + key + ' == false else none }}';
+      }
+      if (key === 'intensity') {
+        payload.options = ['Subtle', 'Moderate', 'High', 'Extreme'];
+        payload.value_template = '{{ ["Subtle", "Moderate", "High", "Extreme"][value_json.intensity | int] if value_json.intensity is not none else none }}';
+        payload.command_template = '{{ {"Subtle": 0, "Moderate": 1, "High": 2, "Extreme": 3}[value] }}';
+      }
+      if (key === 'sync_mode') {
+        payload.options = ['Video', 'Game'];
+        payload.value_template = '{{ "Video" if value_json.sync_mode == "0" else "Game" if value_json.sync_mode == "1" else none }}';
+        payload.command_template = '{{ "0" if value == "Video" else "1" }}';
+      }
+      if (key === 'current_ec') {
+        if (!hueSettings.ec_list || !hueSettings.ec_list.length) return;
+        // IDs remain unambiguous even when two areas share a name.
+        var labels = {}, areaIds = {};
+        payload.options = hueSettings.ec_list.map(function (a) {
+          var label = a.name + ' (' + a.id + ')';
+          labels[a.id] = label;
+          areaIds[label] = a.id;
+          return label;
+        });
+        payload.value_template = '{{ ' + JSON.stringify(labels) + '[value_json.current_ec] | default(none) }}';
+        payload.command_template = '{{ ' + JSON.stringify(areaIds) + '[value] }}';
+      }
+      entities.push({ type: type, id: 'huesync_' + key, payload: payload });
+    });
+  }
+
   entities.push({
     type: 'binary_sensor', id: 'power',
     payload: {
+      // The status topic, not telemetry's tvOff: it says off the moment the TV
+      // switches off, ahead of the telemetry, and asleep once the will has
+      // set it. "offline", a server that is gone, makes Power unavailable.
       name: 'Power',
-      state_topic: topic.telemetry,
-      value_template: '{{ "OFF" if value_json.tvOff else "ON" }}',
+      state_topic: topic.status,
+      value_template: '{{ "ON" if value == "online" else "OFF" }}',
       device_class: 'power'
     }
   });
+
+  /*
+   * A real media_player card: Home Assistant's own MQTT integration has no
+   * media_player platform, so this needs a separate custom integration
+   * (grzegorz914/homeassistant-mqtt-media-player) that takes one discovery
+   * message naming arbitrary topics and JSON keys. Off unless a TV owner
+   * installs that integration and turns it on in config.json - without it
+   * installed, Home Assistant ignores a platform it does not recognise, but
+   * there is no reason to publish an entity most owners cannot use.
+   */
+  if (opts.universalMediaPlayer) {
+    entities.push({ type: 'media_player', id: 'media_player', payload: mediaPlayerConfig(opts, topic) });
+  }
 
   entities = entities.concat(lgSettingEntities(opts.lgRows, topic));
 
@@ -1574,6 +2164,20 @@ var CONTROL_TYPES = { 'switch': 1, 'select': 1, 'number': 1, 'button': 1, 'text'
  */
 function withAvailability(item, statusTopic) {
   var conf = item.payload;
+  if (item.type === 'media_player') {
+    /*
+     * The integration reads the payloads literally, with no
+     * availability_template. Off (Active Standby), asleep and offline all
+     * read as not available, so the card shows off from the status topic as
+     * soon as Power does, with only power left and Wake-on-LAN to switch it
+     * on (the integration keeps it available for that when it has the TV's
+     * MAC address).
+     */
+    conf.availability_topic = statusTopic;
+    conf.payload_available = 'online';
+    conf.payload_not_available = ['off', 'asleep', 'offline'];
+    return conf;
+  }
   var template = CONTROL_TYPES[item.type] || AWAKE_ONLY[item.id]
     ? "{{ 'online' if value in ['online', 'off'] else 'offline' }}"
     : "{{ 'offline' if value == 'offline' else 'online' }}";
@@ -1680,6 +2284,8 @@ function filterWithholds(entities, opts) {
     withhold(byId('oled_short_cycles', 'oled_refresher_cycles', 'oled_failure_alerts'));
   }
 
+  if (caps.hasGsrStressCount === false) withhold(byId('oled_gsr_stress_count'));
+
   if (!caps.hasCell) withhold(byId('oled_cell_type', 'tcon_firmware'));
 
   if (!caps.hasHdmiProc) {
@@ -1728,9 +2334,13 @@ function filterWithholds(entities, opts) {
   }
 
   var userEnts = caps.userEntities || {};
+  var offByDefault = {};
+  HA_CATEGORIES.forEach(function (c) { if (c.offByDefault) offByDefault[c.id] = true; });
   var userWithheld = withhold(function (e) {
     var cat = entityCategory(e);
-    if (userEnts[cat] === false) return true;
+    // The categories off by default publish only once their switch is turned on;
+    // the rest publish unless turned off.
+    if (offByDefault[cat] ? userEnts[cat] !== true : userEnts[cat] === false) return true;
     var dis = userEnts.disabled;
     if (dis && (dis.indexOf(e.id) !== -1 || dis.indexOf(e.type + '.' + e.id) !== -1)) return true;
     return false;
@@ -1739,6 +2349,11 @@ function filterWithholds(entities, opts) {
     console.log('mqtt: user configuration withheld ' + userWithheld + ' entities');
   }
 
+  // The optional player already carries the channel and guide listing. Clear
+  // retained sensor discovery only when the player itself will be published.
+  if (entities.some(function (e) { return e.id === 'media_player'; })) {
+    withhold(byId('iptv_channel', 'iptv_programme'));
+  }
   return entities;
 }
 
@@ -1760,5 +2375,7 @@ module.exports = {
   clearRetired: clearRetired,
   buildEntities: buildEntities,
   filterWithholds: filterWithholds,
-  defaultEntityId: defaultEntityId
+  defaultEntityId: defaultEntityId,
+  tvActivityState: tvActivityState,
+  mediaPlayerState: mediaPlayerState
 };

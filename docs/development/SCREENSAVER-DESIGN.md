@@ -14,7 +14,9 @@ rest. Over hours, every pixel should be lit for about the same time.
 * Nothing stays still. A clock or a card moves; Clock moves every minute.
 * No fixed center. Tunnels and radial bursts wear the middle of the panel, so
   their center wanders over the whole screen.
-* Colors turn. Blue subpixels age fastest, and LG's WRGB panels wear the white
+* For clocks and readings, move the whole display and respect the selected
+  color. See the [Glasshouse design language](design-language.md#screen-savers).
+* In generative artwork, colors turn. Blue subpixels age fastest, and LG's WRGB panels wear the white
   subpixel on bright or near-white areas held in place. Filament, Currents and
   Veils turn the whole color wheel every five minutes, slowly enough not to be
   seen moving.
@@ -84,10 +86,32 @@ hours.
   context, but ES 2 is what every TV can be assumed to take.
 * `highp` in a fragment shader is optional in ES 2. Mali GPUs (Midgard on the
   B8, Bifrost on the CX) support it.
-* Shader screen savers have run on a CX and nothing older. On a B8 (4×
-  Cortex-A53 at up to 1 GHz, 32-bit; Mali-T820 MP2) they are expected to load,
-  as nothing they use is newer than Qt 5.6, but how fast they run there has not
-  been measured.
+* Music highway bends its track with a vertex shader on a `GridMesh` (10 × 160:
+  with one column, each row's two triangles bent the lane lines into a
+  sawtooth), far end first so nearer rows paint over a crest, and its laser
+  walls the same way into a 960×540 layer. On an OLED55A19LA (webOS 6.5.3,
+  a single-core Mali-G52) it ran at 55-60 fps and 28.6% of one core, most of
+  that the JavaScript moving blocks and sparks. Half-rings cut by `clip`
+  inside an item rotating with the road ended the screen saver 18 s in there,
+  and a 512×512 layer per ring made it lag; shapes are drawn by shaders.
+* Fireworks reconstructs a star's trail from its 3D flight path. Each
+  vertex samples a different instant along the path. The stars in one
+  burst share a grid, and the drifting embers share a second grid.
+  Smoke is shaded on a 32 × 32 grid around the burst. There is no
+  full-screen blur or history buffer.
+* Pelagia draws the bell, six oral arms and 24 tentacles of each jellyfish
+  with vertex shaders. Each set of tentacles shares one grid. Pinching both
+  edges together between strands keeps the triangles joining them invisible.
+  Distant jellyfish use fewer vertices. On an OLED65B8SLC (webOS 4.4.3),
+  Pelagia averaged 59.4 fps over 90 seconds and used 15.3% of one CPU core
+  over 96 seconds in a standalone QML window. The dim setting averaged
+  59.3 fps over a separate 14 seconds.
+
+* Tesseract is one `GridMesh`, 1 × 191: each group of four rows is one edge or
+  corner of the figure, and the vertex shader turns it, projects it and widens
+  it into a strip. Only a clock is sent to it for each frame. Worked out in
+  JavaScript at 30 fps, the same figure took 95% of one core on the B8; in the
+  shader it takes 7% at 60 fps.
 
 ### Resolution
 
@@ -106,11 +130,14 @@ hours.
 * 30 fps, from a `Timer` that calls `scheduleUpdate()` on a `live: false`
   source. An animation redraws the window at 60 regardless, and on a CX
   redrawing at 60 cost more CPU than the motion itself.
+* One endless animation, even a colon's opacity, makes the TV redraw the whole
+  picture 60 times a second. On a mostly still screen saver a fade is stepped
+  from a `Timer`, ten times a second for the clocks' colon.
 * The aim, a preference rather than a limit, is about 20% of one core on a CX,
   with Starfield's 13.7% as the reference. Particles moved in JavaScript cost
-  the most; work moved into a shader costs the CPU almost nothing. A slower TV
-  will use more: on a B8, perhaps one and a half to two times as much (not
-  measured).
+  the most; work moved into a shader costs the CPU almost nothing. [Screen
+  saver performance](screensaver-performance.md) has what each one takes on a
+  B8.
 * Lines are drawn opaque, set dim or bright by their lightness, rather than
   translucent, which doubles up where each piece overlaps the last.
 
@@ -185,12 +212,77 @@ files and 5 MB.
 | `manifest` | yes | The format, `1`. A folder in another format is listed but cannot be picked. |
 | `version` | yes | The screen saver's own version. |
 | `name`, `description` | yes | A string, or a map by language with `en`. The dashboard shows the viewer's language, else English. |
-| `main` | no | The QML file to start, in the folder; `main.qml` if left out. |
+| `main` | no | The file to start: a QML file in the folder, or `web/index.html` for a web saver. Defaults to `main.qml` or `web/index.html` for its runtime. |
+| `runtime` | no | `qml` (the default) or `web`. A web saver runs `web/index.html` in the system screen saver app's Web runtime and can use browser media playback. Switching runtimes closes the running saver first; after installing a runtime change, re-select that saver in settings. |
+| `choices` | no | `{"default": "a", "options": [{"id": "a", "name": "A", "value": "x=1"}]}`: options the dashboard offers as a dropdown, the picked one's `value` (letters, digits and `. = & - _`) put in for `__TVWEB_CHOICE__`. An option's `group` puts it under a heading. `label` names the dropdown, `Animation` otherwise. Clock's is an example: `"true"` or `"false"` for a `bool`. Needs `choice` in `uses`. |
+| `entities` | no | `{"daylight": "sensor.outdoor_daylight"}`: fixed Home Assistant entity slots (`sensor_1`, etc.) whose defaults can be overridden (with optional custom `label`) on the **Screensaver** tab. A blank id (`""`) leaves the slot for the owner to fill in; until then its placeholder is put in as an empty string. Each filled one is put in for `__TVWEB_HA_<name>__` as this server's local entity URL, carrying the dashboard's token. Up to 24. Needs `ha` or `ha-all` in `uses`. |
+| `entityList` | no | `{"min": 2, "max": 100}`: an ordered, user-managed list of Home Assistant entities (1 to 100 items, with optional per-item `label`) configured on the **Screensaver** tab and injected into `__TVWEB_HA_LIST__` as a JSON array of `{ entity, label, url }`. Needs `ha-list` in `uses`. Starting the saver is refused when fewer than `min` entities are configured. |
 | `author`, `license`, `homepage` | no | Shown under an added one. Glasshouse's own are MIT. |
-| `uses` | no | What Glasshouse fills in: `level` puts `0` (dim) or `1` (bright) for `__TVWEB_LEVEL__`; `stats` puts the TV's stats address, with the dashboard's token, for `__TVWEB_URL__`. Only what is listed is filled in. Only Glasshouse's own are given `stats`. |
+| `uses` | no | What Glasshouse fills in: `level` puts `1` above 65% brightness and `0` at or below it for `__TVWEB_LEVEL__`, with a black layer over the screen saver for the steps between and below; `choice` puts the picked option's value for `__TVWEB_CHOICE__`; `stats` puts the TV's stats address, with the dashboard's token, for `__TVWEB_URL__`. Only what is listed is filled in. Only Glasshouse's own are given `stats`. `ha` fills in one address per slot in `entities`; `ha-list` fills in the configured array for `entityList`; `ha-all` puts one address for `/api/homeassistant`, which answers with every entity in `entities` in one request, for a saver with more readings than requests it wants to make; `color` replaces `__TVWEB_COLOR__` with a brightness-adjusted hex for the owner's selected colour preset (`White` by default); `news` puts the address of `/api/news` for `__TVWEB_NEWS__`, answering `{ ok, note, items: [{ source, title }] }` from the feeds on the Home tab, and like `stats` is given only to Glasshouse's own. Every saver has `__TVWEB_CLOCK12__` (`true` for 12-hour time) and `__TVWEB_LOCALE__`, the TV's menu language as Qt names a locale (`sv_SE`, empty before the TV has said), filled in whatever `uses` lists: LG's screen saver app keeps the QML locale at `en_US`, so a date is written with `d.toLocaleDateString(Qt.locale("__TVWEB_LOCALE__"), format)` rather than `Qt.formatDate`. |
 | `requires` | no | `{"webos": 5}`: the oldest webOS it runs on. |
 | `panels` | no | `["oled"]` or `["lcd"]`, for one made for one kind of panel. |
 | `order` | no | Its place among Glasshouse's own. Added ones follow, by name. |
+
+### A screen saver's own values
+
+A screen saver that draws Home Assistant values declares which ones in
+`entities`, and reads each from the address Glasshouse puts in for it:
+
+```json
+{
+  "uses": ["level", "ha"],
+  "entities": { "daylight": "sensor.outdoor_daylight" }
+}
+```
+
+```qml
+var xhr = new XMLHttpRequest();
+xhr.onreadystatechange = function () {
+    if (xhr.readyState !== 4 || xhr.status !== 200) return;
+    var d = JSON.parse(xhr.responseText);   // { ok, entity, state, attributes, updated, label? }
+    daylightLine.text = "Daylight " + d.attributes.today_hms;
+};
+xhr.open("GET", "__TVWEB_HA_daylight__", true);
+xhr.send();
+```
+
+The address is this server's, `/api/entity/<entity id>`, with the token every
+other dashboard read takes, so no token reaches the QML. While that screen
+saver is the one on the TV, the server answers for its configured entities and
+404s the rest, so a QML file on the TV cannot read anything it did not say it
+would. The `entities` map in `saver.json` supplies the default entity ID for each
+slot, which users can override (along with an optional display `label`) on the
+**Screensaver** tab without editing `saver.json`. It needs `homeAssistant.url`
+and `homeAssistant.token` configured via the **Home Assistant** tab
+(**Connect to Home Assistant**) or `config.json`; without them the address answers 503
+and the screen saver draws whatever it can without it.
+
+A saver with many readings can declare `ha-all` in `uses` instead, and read
+them all in one request from the single address put in for `__TVWEB_HA_ALL__`,
+this server's `/api/homeassistant` with the same token:
+
+```json
+{
+  "ok": true,
+  "entities": {
+    "daylight": { "id": "sensor.outdoor_daylight", "state": "9.11",
+                  "attributes": { "today_hms": "9:06:36" },
+                  "updated": "2026-11-12T20:00:00+00:00", "label": "Daylight" }
+  },
+  "errors": { "rain": "no entity sensor.rain_today (404)" }
+}
+```
+
+Each entity is under its short name from `entities`; `label` is there only
+where the owner set one on the **Screensaver** tab, and `errors` only where a
+read failed, under the same short names. The server reads the declared
+entities together, so the answer comes as soon as the slowest does, and serves
+only the screen saver on the TV's own entities, never one the request names.
+Without Home Assistant configured it answers `{ "ok": false, "configured":
+false, "entities": {} }`.
+
+What the `state` means is the screen saver's business, not the server's: `9.11`
+hours is `9h 07m` only because the saver says so.
 
 A folder with something wrong - a `saver.json` that does not parse, a missing
 field or main file, a placeholder its `uses` does not name - is listed, with

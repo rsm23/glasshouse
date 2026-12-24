@@ -18,20 +18,137 @@ var readTrimmed = require('./util').readTrimmed;
 var readJson = require('./util').readJson;
 var unlinkQuiet = require('./util').unlinkQuiet;
 var path = require('path');
-var execFile = require('child_process').execFile;
+var execFile = require('./children').execFile;
 // Replaced by init's exec in tests, which must never restart a computer's own services.
 var execFn = execFile;
 var screensavers = require('./screensavers');
 var names = require('./names');
+var browsers = require('./browsers');
 
 var OVERRIDE_DIR = '/var/lib/tvweb/appinfo-overrides';
 var HIDDEN_APPS_FILE = '/var/lib/tvweb/hidden_apps';
 // A saved web page's title as the browser set it, kept on its first rename so
 // clearing the name can put it back.
 var PAGE_TITLES_FILE = '/var/lib/tvweb/saved_page_titles.json';
-var BROWSER_ID = 'com.webos.app.browser';
 var TILE_HIDING_FLAG_FILE = '/var/lib/tvweb/tile_hiding_enabled';
+
+/*
+ * webOS 2's sam has no blockSystemApp, and its app scan does not follow a
+ * bind-mounted appinfo.json. It deletes a removable preinstalled app's tile
+ * itself: removeLaunchPoint on the app's default launch point adds the app to
+ * deletedSystemAppList.json, and taking it out of that list and restarting
+ * sam brings the tile back (LG's own delete on that version). Only on webOS 2:
+ * the schemas alone do not tell it apart, as webOS 4 and 6 have
+ * removeLaunchPoint and deletedSystemAppList too, and no blockSystemApp, and
+ * sam does not take a built-in app's tile off (#2434).
+ */
+var SAM_SCHEMA_DIR = '/etc/palm/schemas/sam';
+var DELETED_SYSTEM_APPS_FILE = '/var/preferences/com.webos.applicationManager/deletedSystemAppList.json';
+var samSchemaDir = SAM_SCHEMA_DIR;
+var webosVersion = '';
+var deletedSystemAppsFile = DELETED_SYSTEM_APPS_FILE;
+// The apps Glasshouse itself took off with removeLaunchPoint, one id a line.
+// Showing them all brings back only these: an app already in sam's list was
+// deleted with LG's own menu, and stays deleted.
+var LAUNCH_POINTS_REMOVED_FILE = '/var/lib/tvweb/launch_points_removed';
+
+function launchPointHiding() {
+  return /^2\./.test(webosVersion) &&
+         fs.existsSync(path.join(samSchemaDir, 'deletedSystemAppList.schema')) &&
+         fs.existsSync(path.join(samSchemaDir, 'applicationManager.removeLaunchPoint.schema')) &&
+         !fs.existsSync(path.join(samSchemaDir, 'applicationManager.blockSystemApp.schema'));
+}
+
+function readDeletedSystemApps() {
+  try {
+    var d = JSON.parse(fs.readFileSync(deletedSystemAppsFile, 'utf8'));
+    return (d && Array.isArray(d.deletedList)) ? d.deletedList : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+/** Takes ids out of sam's deleted list; true when the list changed. */
+function undeleteSystemApps(ids) {
+  var list = readDeletedSystemApps();
+  var kept = list.filter(function (id) { return ids.indexOf(id) === -1; });
+  if (kept.length === list.length) return false;
+  var tmp = deletedSystemAppsFile + '.glasshouse';
+  fs.writeFileSync(tmp, JSON.stringify({ deletedList: kept }));
+  fs.renameSync(tmp, deletedSystemAppsFile);
+  return true;
+}
+
+function readRemovedLaunchPoints() {
+  try {
+    return fs.readFileSync(LAUNCH_POINTS_REMOVED_FILE, 'utf8').split('\n')
+      .map(function (l) { return l.trim(); }).filter(Boolean);
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeRemovedLaunchPoints(ids) {
+  mkdirp(path.dirname(LAUNCH_POINTS_REMOVED_FILE));
+  fs.writeFileSync(LAUNCH_POINTS_REMOVED_FILE, ids.length ? ids.sort().join('\n') + '\n' : '');
+}
+
+/*
+ * Of these ids, the ones Glasshouse hid with removeLaunchPoint. From 0.175.0 to
+ * 0.188.2 it did so on later versions than webOS 2 too, where they are still to
+ * be shown again this way.
+ */
+function hiddenByLaunchPoint(ids) {
+  var removedIds = readRemovedLaunchPoints();
+  return ids.filter(function (id) { return removedIds.indexOf(id) !== -1; });
+}
+
+// Takes ids off sam's deleted list and Glasshouse's own two. Throws where sam's cannot be written.
+function forgetLaunchPoints(ids) {
+  undeleteSystemApps(ids);
+  var hiddenMap = readHiddenAppsList();
+  ids.forEach(function (id) { delete hiddenMap[id]; });
+  writeHiddenAppsList(hiddenMap);
+  writeRemovedLaunchPoints(readRemovedLaunchPoints().filter(function (id) { return ids.indexOf(id) === -1; }));
+}
+
+function hideByLaunchPoint(appId, cb) {
+  function hidden() {
+    var hiddenMap = readHiddenAppsList();
+    hiddenMap[appId] = true;
+    writeHiddenAppsList(hiddenMap);
+    cb({ ok: true, id: appId, hidden: true, samRestarted: false });
+  }
+  // Deleted already, with LG's own menu or before: sam has no launch point left to remove.
+  if (readDeletedSystemApps().indexOf(appId) !== -1) return hidden();
+  lunaFn('com.webos.applicationManager/removeLaunchPoint', { launchPointId: appId + '_default' }, function (r) {
+    if (!(r && r.returnValue)) {
+      return cb({ ok: false, error: (r && r.errorText) || 'the TV would not remove the tile' });
+    }
+    var removedIds = readRemovedLaunchPoints();
+    if (removedIds.indexOf(appId) === -1) writeRemovedLaunchPoints(removedIds.concat([appId]));
+    hidden();
+  });
+}
+/*
+ * Takes ids out of sam's deleted list. sam reads that list only when it
+ * starts, so the tiles come back at the next restart of the TV, or straight
+ * away with tile hiding's experimental switch (allowTileHiding) on, which restarts sam: that
+ * restart has been tried on one webOS 2 TV only (#366).
+ */
+function unhideByLaunchPoint(ids, cb) {
+  try { forgetLaunchPoints(ids); } catch (e) {
+    return cb({ ok: false, error: 'could not update ' + deletedSystemAppsFile + ': ' + e.message });
+  }
+  if (!ids.length) return cb({ ok: true, restored: 0, samRestarted: false, afterRestart: false });
+  if (!(configObj && configObj.allowTileHiding === true)) return cb({ ok: true, restored: ids.length, samRestarted: false, afterRestart: true });
+  restartSamShared(function (rescanned) {
+    cb({ ok: true, restored: ids.length, samRestarted: rescanned, afterRestart: !rescanned });
+  }, visibleAs(ids, true));
+}
+
 var TILES_HELD_ERROR = msg('srv.apps.tilesHeld', 'Hiding system apps is turned off on this TV for now. On webOS 10 and later it can leave the picture, the sound and HDMI control off until the TV is unplugged. Apps already hidden come back after the TV is next fully restarted.');
+var TILES_NOT_TAKEN_ERROR = msg('srv.apps.tilesNotTaken', 'The TV did not take the change to its apps, so it was undone.');
 
 var APP_BASES = [
   '/media/system/apps/usr/palm/applications',
@@ -42,7 +159,18 @@ var APP_BASES = [
 
 var PROTECTED_APP_IDS = {
   'com.tvweb.dashboard': true,
+  'com.tvweb.saverpreview': true,
+  'com.tvweb.saverpreview.web': true,
   'com.tvweb.home': true,
+  'com.tvweb.homebar': true,
+  'com.tvweb.inputbar': true,
+  'com.tvweb.ask': true,
+  'com.tvweb.hacamera': true,
+  'com.tvweb.habar': true,
+  'com.tvweb.settingsbar': true,
+  'com.tvweb.iptv': true,
+  'com.tvweb.wakefocus': true,
+  'com.tvweb.homeinput': true,
   'org.webosbrew.hbchannel': true,
   'com.webos.app.livetv': true,
   'com.palm.app.settings': true,
@@ -65,6 +193,14 @@ var PROTECTED_APP_IDS = {
   // apps still open.
   'com.webos.app.browser': true
 };
+
+// System shells, inputs, overlays, screensavers and Glasshouse's own apps that
+// stay out of the "Apps in memory" list and cannot be closed from here.
+var RUNNING_INTERNAL = /^(com\.webos\.app\.(home|fullhome|livetv|livemenu|hdmi\d*|externalinput(\..+)?|usbc\d*|miracast(-overlay)?|voice|container|inputcommon|screensaver|firstuse|eula|webapphost|notificationcenter|starfish_flutter_systemui|factorywin|quicksettings|quickinputpicker|volume|systemmusic)|container|inputcommon|firstuse|eula|webapphost|airplay|com\.tvweb\.(home|homebar|inputbar|dashboard)|io\.github\.rorygallagher2024\.lg-webos-dashboard)$/;
+var CLOSE_POLLS = 10;
+var CLOSE_WAIT_MS = 200;
+var procRoot = '/proc';
+var closeWaitMs = CLOSE_WAIT_MS;
 
 /*
  * AirPlay has no tile of its own (its appinfo says visible: false); its tile is
@@ -126,7 +262,10 @@ function init(opts) {
   opts = opts || {};
   lunaFn = opts.luna;
   configObj = opts.config;
+  webosVersion = String(opts.webosVersion || '');
   execFn = opts.exec || execFile;
+  procRoot = opts.procRoot || '/proc';
+  closeWaitMs = (typeof opts.closeWaitMs === 'number') ? opts.closeWaitMs : CLOSE_WAIT_MS;
   if (lunaFn) {
     releaseProtected('airplay', 'AirPlay', function () {});
     releaseBrowser();
@@ -140,6 +279,8 @@ function isProtected(id) {
   if (PROTECTED_APP_IDS[id]) return true;
   if (names.isHdmiKey(names.shortAppId(id))) return true;
   if (id.indexOf('com.webos.app.input') === 0) return true;
+  // Add-ons are installed, set up and removed in the Add-ons section only.
+  if (id.indexOf('com.tvweb.addon.') === 0) return true;
   return false;
 }
 
@@ -211,6 +352,9 @@ function isTileHidingEnabled() {
 }
 
 function tileHidingAllowed() {
+  // webOS 2: sam deletes the tile itself, with no bind mount and no sam
+  // restart to hide, so none of the risk allowTileHiding holds back (#366).
+  if (launchPointHiding()) return true;
   if (configObj && configObj.allowTileHiding === true) return true;
   if (configObj && configObj.allowTileHiding === false) return false;
   return isTileHidingEnabled();
@@ -243,63 +387,94 @@ function setTileHidingEnabled(enabled, cb) {
     return;
   }
   enabled = !!enabled;
-  if (enabled && !tileHidingAllowed()) {
-    if (cb) cb({ ok: false, error: TILES_HELD_ERROR });
-    return;
-  }
-  try {
-    mkdirp(path.dirname(TILE_HIDING_FLAG_FILE));
-    fs.writeFileSync(TILE_HIDING_FLAG_FILE, enabled ? '1\n' : '0\n', 'utf8');
-  } catch (e) {}
   if (!enabled) {
+    try {
+      mkdirp(path.dirname(TILE_HIDING_FLAG_FILE));
+      fs.writeFileSync(TILE_HIDING_FLAG_FILE, '0\n', 'utf8');
+    } catch (e) {}
+    // Their tiles come back only out of sam's own list, so none is kept for switching it on again.
+    if (launchPointHiding() || hiddenByLaunchPoint(Object.keys(readHiddenAppsList())).length) {
+      return unhideAllTiles(function (r) {
+        if (cb) cb(r.ok ? { ok: true, tileHidingEnabled: false, samRestarted: r.samRestarted, afterRestart: r.afterRestart } : r);
+      });
+    }
     var hiddenMap = readHiddenAppsList();
     var ids = Object.keys(hiddenMap);
     var i = 0;
     function unmountNext() {
       if (i >= ids.length) {
-        return restartSam(function (restarted) {
-          if (cb) cb({ ok: true, tileHidingEnabled: false, samRestarted: restarted });
+        if (!ids.length) {
+          if (cb) cb({ ok: true, tileHidingEnabled: false, samRestarted: false });
+          return;
+        }
+        return restartSam(function (rescanned) {
+          if (cb) cb({ ok: true, tileHidingEnabled: false, samRestarted: rescanned });
         }, visibleAs(ids, true));
       }
       var appId = ids[i++];
       unmountAllForApp(appId, unmountNext);
     }
     unmountNext();
-  } else {
-    try {
-      mkdirp(path.dirname(TILE_HIDING_FLAG_FILE));
-      fs.writeFileSync(TILE_HIDING_FLAG_FILE, '1\n', 'utf8');
-    } catch (e) {}
-    var hiddenMap = readHiddenAppsList();
-    var ids = Object.keys(hiddenMap);
-    var i = 0;
-    function remountNext() {
-      if (i >= ids.length) {
-        return restartSam(function (restarted) {
-          if (cb) cb({ ok: true, tileHidingEnabled: true, samRestarted: restarted });
-        }, visibleAs(ids.filter(function (id) {
-          return fs.existsSync(path.join(OVERRIDE_DIR, id + '.json'));
-        }), false));
-      }
-      var appId = ids[i++];
-      var ovr = path.join(OVERRIDE_DIR, appId + '.json');
-      if (fs.existsSync(ovr)) {
-        var tgts = findAllAppinfoPaths(appId);
-        var j = 0;
-        function mountTarget() {
-          if (j >= tgts.length) return remountNext();
-          var tgt = tgts[j++];
-          execFn('/bin/mount', ['--bind', ovr, tgt], { timeout: 4000 }, function () {
-            mountTarget();
-          });
-        }
-        mountTarget();
-      } else {
-        remountNext();
-      }
-    }
-    remountNext();
+    return;
   }
+
+  if (!tileHidingAllowed()) {
+    if (cb) cb({ ok: false, error: TILES_HELD_ERROR });
+    return;
+  }
+  var wasEnabled = isTileHidingEnabled();
+  try {
+    mkdirp(path.dirname(TILE_HIDING_FLAG_FILE));
+    fs.writeFileSync(TILE_HIDING_FLAG_FILE, '1\n', 'utf8');
+  } catch (e) {}
+  var hiddenMap = readHiddenAppsList();
+  var ids = Object.keys(hiddenMap);
+  var i = 0;
+  var mountedIds = [];
+  function remountNext() {
+    if (i >= ids.length) {
+      if (!mountedIds.length) {
+        if (cb) cb({ ok: true, tileHidingEnabled: true, samRestarted: false });
+        return;
+      }
+      return restartSam(function (rescanned) {
+        if (!rescanned) {
+          var k = 0;
+          function undoNext() {
+            if (k >= mountedIds.length) {
+              try {
+                if (!wasEnabled) fs.writeFileSync(TILE_HIDING_FLAG_FILE, '0\n', 'utf8');
+              } catch (e) {}
+              if (cb) cb({ ok: false, tileHidingEnabled: wasEnabled, error: TILES_NOT_TAKEN_ERROR });
+              return;
+            }
+            unmountAllForApp(mountedIds[k++], undoNext);
+          }
+          undoNext();
+          return;
+        }
+        if (cb) cb({ ok: true, tileHidingEnabled: true, samRestarted: rescanned });
+      }, visibleAs(mountedIds, false));
+    }
+    var appId = ids[i++];
+    var ovr = path.join(OVERRIDE_DIR, appId + '.json');
+    if (fs.existsSync(ovr)) {
+      var tgts = findAllAppinfoPaths(appId);
+      if (tgts.length > 0) mountedIds.push(appId);
+      var j = 0;
+      function mountTarget() {
+        if (j >= tgts.length) return remountNext();
+        var tgt = tgts[j++];
+        execFn('/bin/mount', ['--bind', ovr, tgt], { timeout: 4000 }, function () {
+          mountTarget();
+        });
+      }
+      mountTarget();
+    } else {
+      remountNext();
+    }
+  }
+  remountNext();
 }
 
 /*
@@ -320,7 +495,7 @@ function handOverToHome(hide, cb) {
     if (i < ids.length) return unmountAllForApp(ids[i++], next);
     console.log('apps: tile hiding handed to Glasshouse Home (' + ids.length + ' hidden there)');
     if (!lunaFn || !ids.length) return cb(true);
-    samrescan.refresh(visibilityCheck(visibleAs(ids, true)), function (reread) {
+    rescanApps(visibleAs(ids, true), function (reread) {
       if (!reread) console.log('apps: sam did not read the apps again; they show on LG\'s Home from the next cold boot');
       cb(true);
     });
@@ -360,7 +535,7 @@ function startFailedDependents(cb) {
             'for u in ' + SAM_UNITS + '; do ' +
             'if systemctl is-failed --quiet "$u"; then ' +
             'echo "$u"; systemctl reset-failed "$u"; systemctl start --no-block "$u"; ' +
-            'fi; done; ' +
+            'fi; done; ' + samrescan.RESUBSCRIBE_HDMI_INPUTS + '; ' +
             'elif command -v initctl >/dev/null 2>&1; then ' +
             'initctl restart eim >/dev/null 2>&1 && echo "eim" || true; ' +
             'fi';
@@ -374,6 +549,11 @@ function startFailedDependents(cb) {
 var SAM_SETTLE_POLL_MS = 500;
 var SAM_SETTLE_POLLS = 24;
 
+/*
+ * sam updates asynchronously after a nudge or block-and-release: wait until
+ * listLaunchPoints settles (same three reads running, or after 12 s) before
+ * answering the caller.
+ */
 function waitForSam(cb) {
   if (!lunaFn) return cb();
   var polls = 0, last = null, same = 0;
@@ -392,10 +572,9 @@ function waitForSam(cb) {
 }
 
 /*
- * Hides and unhides each need sam restarted. Several in quick succession share
- * one: those that ask while a restart is running wait for a single next one,
- * and all are answered when it is done. Hiding six tiles on a C2 otherwise ran
- * six restarts back to back, and the Apps tab reloaded between them.
+ * Several rescan requests in quick succession share one run: callers that ask
+ * while one is running wait for a single next run, and all are answered when it
+ * is done.
  */
 var samRestartRunning = false;
 // Each waiting caller as { cb, expect }; see restartSam.
@@ -465,27 +644,64 @@ function visibilityCheck(expect) {
   };
 }
 
-/*
- * Makes sam read the apps again: a nudge where the TV has one (lib/samrescan,
- * #366), checked against expect, and otherwise a restart. cb(true) once sam
- * has them.
- */
-function restartSam(cb, expect) {
-  // Where tile hiding is not allowed, turning it off still unmounts the overrides
-  // and the tiles come back at the next full restart.
-  if (!tileHidingAllowed()) {
-    console.log('apps: sam not restarted - tile hiding is disabled in configuration (#366)');
-    if (cb) cb(false);
-    return;
+function makeSingleCheck(expect) {
+  return function (id) {
+    var one = {};
+    one[id] = expect[id];
+    return visibilityCheck(one);
+  };
+}
+
+function rescanApps(expect, cb) {
+  if (!lunaFn) return cb(false);
+  var ids = expect ? Object.keys(expect) : [];
+  function finish(reread, how) {
+    if (!reread) {
+      console.log('apps: sam did not read the apps again, and is not restarted (#366)');
+      return cb(false);
+    }
+    console.log('apps: sam read the apps again (' + how + '), without a restart');
+    waitForSam(function () { cb(true); });
   }
-  if (lunaFn) {
-    return samrescan.refresh(expect ? visibilityCheck(expect) : null, function (reread) {
-      if (!reread) return restartSamNow(cb);
-      console.log('apps: sam read the apps again, without a restart');
-      waitForSam(function () { if (cb) cb(true); });
+  if (ids.length > 0 && samrescan.canRereadApp()) {
+    return samrescan.rereadApps(ids, makeSingleCheck(expect), function (reread) {
+      finish(reread, 'block and release');
     });
   }
-  restartSamNow(cb);
+  samrescan.refresh(ids.length > 0 ? visibilityCheck(expect) : null, function (reread) {
+    finish(reread, 'nudge');
+  });
+}
+
+/*
+ * Makes sam read the apps again without restarting it: block-and-release per
+ * app on webOS 10+ (lib/samrescan.rereadApps), or the configd nudge on webOS
+ * 7/9 (samrescan.refresh). Never restarts sam (#366, #1315). cb(true) once
+ * sam has caught up, cb(false) otherwise.
+ */
+/*
+ * How this TV's sam is made to read the apps again: a block and release of
+ * each app (webOS 10 and 11), the configd nudge (webOS 7 and 9), or, where it
+ * has neither (webOS 4 to 6), a restart. A restart is kept for tile hiding
+ * there because it is the only way, and owners using LG's launcher hide tiles
+ * with it; Glasshouse Home and the newer TVs never restart sam (#366, #1315).
+ */
+function rescanMethod(cb) {
+  if (samrescan.canRereadApp()) return cb('reread');
+  samrescan.canNudge(function (has) { cb(has ? 'nudge' : 'restart'); });
+}
+
+function restartSam(cb, expect) {
+  cb = cb || function () {};
+  if (!tileHidingAllowed()) {
+    console.log('apps: sam not rescanned - tile hiding is disabled in configuration (#366)');
+    return cb(false);
+  }
+  if (!lunaFn) return restartSamNow(cb);
+  rescanMethod(function (how) {
+    if (how === 'restart') return restartSamNow(cb);
+    rescanApps(expect, cb);
+  });
 }
 
 function restartSamNow(cb) {
@@ -518,6 +734,10 @@ function restartSamNow(cb) {
 
     function restoreApp(err) {
       if (savedAppId && savedAppId !== 'com.webos.app.home' && savedAppId !== 'com.webos.app.screensaver' && lunaFn) {
+        if (!samrescan.hasHdmiSignal(savedAppId)) {
+          if (cb) cb(!err);
+          return;
+        }
         var attempts = 0;
         function tryRestore() {
           attempts++;
@@ -600,7 +820,12 @@ function getIconPath(appId, cb) {
   else if (fs.existsSync(cryptoAppPath)) appDir = cryptoAppPath;
   else appDir = findAppDir(appId);
 
-  if (!appDir) return cb(null);
+  /*
+   * Glasshouse's own TV app, which the dashboards show beside its IPTV guide
+   * and bars: a Homebrew Channel install has it under another id, and the
+   * owner can remove it, so its icon comes from the server's own copy.
+   */
+  if (!appDir) return cb(LAUNCHER_APP_IDS.indexOf(appId) !== -1 && fs.existsSync(OWN_ICON) ? OWN_ICON : null);
 
   var appinfoPath = path.join(appDir, 'appinfo.json');
   fs.readFile(appinfoPath, 'utf8', function (err, raw) {
@@ -690,6 +915,7 @@ function getApps(cb) {
       error: 'luna bus not available',
       installed: [],
       systemTiles: [],
+      running: [],
       hiddenCount: Object.keys(hiddenMap).length,
       writable: false
     });
@@ -698,6 +924,10 @@ function getApps(cb) {
   lunaFn('com.webos.applicationManager/listApps', {}, function (appsRes) {
     var rawApps = (appsRes && (appsRes.apps || appsRes.launchPoints)) || [];
 
+    // Only the original listApps result has the visibility and titles used
+    // by the other Apps sections. Launch points may rename or omit apps.
+    var snapshot = appsRes && appsRes.returnValue !== false && Array.isArray(appsRes.apps) &&
+                   appsRes.apps.length ? appsRes.apps : null;
     lunaFn('com.webos.applicationManager/listLaunchPoints', {}, function (lpRes) {
       var rawLps = (lpRes && (lpRes.launchPoints || lpRes.apps)) || [];
 
@@ -732,13 +962,13 @@ function getApps(cb) {
       for (i = 0; i < rawLps.length; i++) {
         a = rawLps[i];
         /*
-         * A web page saved to the home screen is a bookmark tile of the
+         * A web page saved to the home screen is a bookmark tile of a
          * browser's. Merged by app id it would rename the browser after the
          * page and hide every page but one, so each is listed on its own.
          * Other apps have bookmark tiles too (AirPlay's only tile, an HDMI
          * input given a name) and stay with their app.
          */
-        if (a && a.id === BROWSER_ID && a.lptype === 'bookmark') {
+        if (browsers.isSavedPage(a)) {
           savedPages.push({
             launchPointId: a.launchPointId,
             title: a.title || '',
@@ -852,21 +1082,170 @@ function getApps(cb) {
       installed.sort(function (x, y) { return String(x.title || '').localeCompare(String(y.title || '')); });
       systemTiles.sort(function (x, y) { return String(x.title || '').localeCompare(String(y.title || '')); });
 
-      // Where sam can be nudged, hidden tiles come back at boot without a sam
+      // Where sam can be nudged or reread per app, hidden tiles come back at boot without a sam
       // restart, so the brief blank screen the restart causes does not happen.
-      samrescan.canNudge(function (nudge) {
-        cb({
-          ok: true,
-          installed: installed,
-          systemTiles: systemTiles,
-          savedPages: savedPages,
-          hiddenCount: Object.keys(hiddenMap).length,
-          tileHidingEnabled: isTileHidingEnabled(),
-          tileHidingNudge: nudge,
-          writable: !!(configObj && configObj.allowControl)
+      collectRunningApps(appMap, function (running) {
+        samrescan.canNudge(function (nudge) {
+          cb({
+            ok: true,
+            installed: installed,
+            systemTiles: systemTiles,
+            running: running,
+            savedPages: savedPages,
+            pageBrowsers: browsers.PAGE_BROWSERS.filter(function (b) { return appMap[b]; }).map(function (b) {
+              return { id: b, title: appMap[b].title };
+            }),
+            pageBrowser: browsers.chosen(configObj),
+            hiddenCount: Object.keys(hiddenMap).length,
+            tileHidingEnabled: isTileHidingEnabled(),
+            tileHidingNudge: (nudge || samrescan.canRereadApp()) ? true : nudge,
+            writable: !!(configObj && configObj.allowControl)
+          }, snapshot);
         });
       });
     });
+  });
+}
+
+/** Reads a process's resident memory in MB from procfs, rounded up to at least 1 MB. */
+function pidRssMb(pid) {
+  if (!pid) return null;
+  try {
+    var status = fs.readFileSync(path.join(procRoot, String(pid), 'status'), 'utf8');
+    var m = /^VmRSS:\s*(\d+)\s*kB/m.exec(status);
+    if (!m) return null;
+    var kb = parseInt(m[1], 10);
+    return kb > 0 ? Math.max(1, Math.round(kb / 1024)) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function isKillableRunningEntry(entry) {
+  if (!entry || !entry.id || RUNNING_INTERNAL.test(entry.id)) return false;
+  if (entry.defaultWindowType && entry.defaultWindowType !== 'card') return false;
+  return true;
+}
+
+/** Collects user-facing card apps currently running in memory along with RSS MB and foreground flag. */
+function collectRunningApps(appMap, cb) {
+  if (!lunaFn) return cb([]);
+  var runRes = null;
+  var fgRes = null;
+  var pending = 2;
+  function finish() {
+    if (--pending > 0) return;
+    var fgId = (fgRes && fgRes.appId) || '';
+    var list = (runRes && runRes.running) || [];
+    var seen = {};
+    /** @type {any[]} */
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (!isKillableRunningEntry(r) || seen[r.id]) continue;
+      seen[r.id] = true;
+      var pidStr = String(r.webprocessid || r.processid || '').trim();
+      var pid = /^\d+$/.test(pidStr) ? parseInt(pidStr, 10) : null;
+      var title = (appMap && appMap[r.id] && appMap[r.id].title) || r.title || r.id;
+      out.push({
+        id: r.id,
+        title: title,
+        appType: r.appType || '',
+        pid: pid,
+        mb: pid ? pidRssMb(pid) : null,
+        foreground: r.id === fgId,
+        iconUrl: '/api/apps/icon?id=' + encodeURIComponent(r.id)
+      });
+    }
+    out.sort(function (x, y) {
+      if (x.foreground !== y.foreground) return x.foreground ? -1 : 1;
+      var mbDiff = (y.mb || 0) - (x.mb || 0);
+      if (mbDiff !== 0) return mbDiff;
+      return String(x.title || '').localeCompare(String(y.title || ''));
+    });
+    cb(out);
+  }
+  lunaFn('com.webos.applicationManager/running', {}, function (res) { runRes = res; finish(); });
+  lunaFn('com.webos.applicationManager/getForegroundAppInfo', {}, function (res) { fgRes = res; finish(); });
+}
+
+function stopRunningEntry(entry, cb) {
+  var method = entry.appType === 'web'
+    ? 'com.palm.webappmanager/killApp'
+    : 'com.webos.applicationManager/closeByAppId';
+  var payload = entry.appType === 'web' ? { appId: entry.id } : { id: entry.id };
+  lunaFn(method, payload, cb);
+}
+
+function waitUntilClosed(targetIds, pollsLeft, cb) {
+  if (pollsLeft <= 0 || !targetIds.length) return cb();
+  lunaFn('com.webos.applicationManager/running', {}, function (res) {
+    var list = (res && res.running) || [];
+    var alive = {};
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id) alive[list[i].id] = true;
+    }
+    var remaining = false;
+    for (var j = 0; j < targetIds.length; j++) {
+      if (alive[targetIds[j]]) { remaining = true; break; }
+    }
+    if (!remaining || pollsLeft <= 1) return cb();
+    setTimeout(function () {
+      waitUntilClosed(targetIds, pollsLeft - 1, cb);
+    }, closeWaitMs);
+  });
+}
+
+/** Stops one running app ({ id }) or all running apps ({ all: true }) and waits for SAM to drop them. */
+function closeRunningApp(opts, cb) {
+  if (!configObj || !configObj.allowControl) {
+    return cb({ ok: false, error: msg('srv.controlsOff.apps', 'Control is disabled in server configuration') });
+  }
+  if (!lunaFn) {
+    return cb({ ok: false, error: 'luna bus not available' });
+  }
+  opts = opts || {};
+  var closeAll = opts.all === true;
+  var targetId = typeof opts === 'string' ? opts : opts.id;
+  if (!closeAll) {
+    if (!targetId || typeof targetId !== 'string' || !/^[a-zA-Z0-9_.-]+$/.test(targetId)) {
+      return cb({ ok: false, error: 'Invalid app ID format' });
+    }
+    if (RUNNING_INTERNAL.test(targetId)) {
+      return cb({ ok: false, error: 'Cannot close a core system app' });
+    }
+  }
+  lunaFn('com.webos.applicationManager/running', {}, function (runRes) {
+    var list = (runRes && runRes.running) || [];
+    var seen = {};
+    /** @type {any[]} */
+    var targets = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (!isKillableRunningEntry(r) || seen[r.id]) continue;
+      if (!closeAll && r.id !== targetId) continue;
+      seen[r.id] = true;
+      targets.push(r);
+    }
+    if (!targets.length) {
+      return cb({ ok: true, closed: [] });
+    }
+    var pending = targets.length;
+    var closedIds = targets.map(function (t) { return t.id; });
+    var closeErr = null;
+    for (var j = 0; j < targets.length; j++) {
+      stopRunningEntry(targets[j], function (res) {
+        if (!closeAll && res && res.returnValue === false && res.errorText && !closeErr) {
+          closeErr = res.errorText;
+        }
+        if (--pending === 0) {
+          if (closeErr) return cb({ ok: false, error: closeErr });
+          waitUntilClosed(closedIds, CLOSE_POLLS, function () {
+            cb({ ok: true, closed: closedIds });
+          });
+        }
+      });
+    }
   });
 }
 
@@ -884,6 +1263,7 @@ function hideTile(appId, cb) {
     return cb({ ok: false, error: msg('srv.apps.protectedHide', 'Protected core system app cannot be hidden') });
   }
   if (!tileHidingAllowed()) return cb({ ok: false, error: TILES_HELD_ERROR });
+  if (launchPointHiding()) return hideByLaunchPoint(appId, cb);
 
   var tgts = findAllAppinfoPaths(appId);
   if (tgts.length === 0) {
@@ -907,6 +1287,7 @@ function hideTile(appId, cb) {
       return cb({ ok: false, error: 'Failed to write override appinfo: ' + e.message });
     }
 
+    var wasEnabled = isTileHidingEnabled();
     var i = 0;
     var mountErrors = [];
     var mountNext = function () {
@@ -925,12 +1306,29 @@ function hideTile(appId, cb) {
 
         var expect = {};
         expect[appId] = false;
-        return restartSamShared(function (restarted) {
+        return restartSamShared(function (rescanned) {
+          if (!rescanned) {
+            return unmountAllForApp(appId, function () {
+              unlinkQuiet(ovr);
+              var currentMap = readHiddenAppsList();
+              delete currentMap[appId];
+              writeHiddenAppsList(currentMap);
+              try {
+                if (!wasEnabled) fs.writeFileSync(TILE_HIDING_FLAG_FILE, '0\n', 'utf8');
+              } catch (e) {}
+              cb({
+                ok: false,
+                id: appId,
+                hidden: false,
+                error: TILES_NOT_TAKEN_ERROR
+              });
+            });
+          }
           cb({
             ok: true,
             id: appId,
             hidden: true,
-            samRestarted: restarted
+            samRestarted: rescanned
           });
         }, expect);
       }
@@ -947,7 +1345,7 @@ function hideTile(appId, cb) {
 }
 
 /**
- * Unhides a previously hidden tile by unmounting the override and restarting SAM.
+ * Unhides a previously hidden tile by unmounting the override and asking sam to reread.
  */
 function unhideTile(appId, cb) {
   if (!configObj || !configObj.allowControl) {
@@ -957,6 +1355,9 @@ function unhideTile(appId, cb) {
     return cb({ ok: false, error: 'Invalid app ID format' });
   }
 
+  if (launchPointHiding() || hiddenByLaunchPoint([appId]).length) return unhideByLaunchPoint([appId], function (r) {
+    cb(r.ok ? { ok: true, id: appId, hidden: false, samRestarted: r.samRestarted, afterRestart: r.afterRestart } : r);
+  });
   var ovr = path.join(OVERRIDE_DIR, appId + '.json');
   unmountAllForApp(appId, function () {
     unlinkQuiet(ovr);
@@ -966,12 +1367,12 @@ function unhideTile(appId, cb) {
 
     var expect = {};
     expect[appId] = true;
-    restartSamShared(function (restarted) {
+    restartSamShared(function (rescanned) {
       cb({
         ok: true,
         id: appId,
         hidden: false,
-        samRestarted: restarted
+        samRestarted: rescanned
       });
     }, expect);
   });
@@ -986,14 +1387,30 @@ function unhideAllTiles(cb) {
   }
 
   var hiddenMap = readHiddenAppsList();
-  var ids = Object.keys(hiddenMap);
+  var allIds = Object.keys(hiddenMap);
+  var ids = allIds.slice();
+  var launchIds = hiddenByLaunchPoint(allIds);
+  if (launchPointHiding() || (launchIds.length && launchIds.length === allIds.length)) {
+    return unhideByLaunchPoint(launchIds, function (r) {
+      if (!r.ok) return cb(r);
+      writeHiddenAppsList({});
+      cb({ ok: true, restoredCount: r.restored, samRestarted: r.samRestarted, afterRestart: r.afterRestart });
+    });
+  }
 
+  // Some hidden each way: one restart of sam reads both.
+  try { if (launchIds.length) forgetLaunchPoints(launchIds); } catch (e) {
+    return cb({ ok: false, error: 'could not update ' + deletedSystemAppsFile + ': ' + e.message });
+  }
   var unmountAllRemaining = function () {
     if (ids.length === 0) {
       writeHiddenAppsList({});
-      return restartSam(function (restarted) {
-        cb({ ok: true, restoredCount: Object.keys(hiddenMap).length, samRestarted: restarted });
-      }, visibleAs(Object.keys(hiddenMap), true));
+      if (!allIds.length) {
+        return cb({ ok: true, restoredCount: 0, samRestarted: false });
+      }
+      return restartSam(function (rescanned) {
+        cb({ ok: true, restoredCount: allIds.length, samRestarted: rescanned, afterRestart: launchIds.length > 0 && !rescanned });
+      }, visibleAs(allIds, true));
     }
 
     var curId = ids.shift();
@@ -1046,7 +1463,7 @@ function findSavedPage(lpId, cb) {
   lunaFn('com.webos.applicationManager/listLaunchPoints', {}, function (r) {
     var lps = (r && r.launchPoints) || [];
     for (var i = 0; i < lps.length; i++) {
-      if (lps[i].launchPointId === lpId && lps[i].lptype === 'bookmark' && lps[i].id === BROWSER_ID) return cb(lps[i]);
+      if (lps[i].launchPointId === lpId && browsers.isSavedPage(lps[i])) return cb(lps[i]);
     }
     cb(null);
   });
@@ -1107,7 +1524,7 @@ function addSavedPage(address, title, cb) {
   var name = String(title == null ? '' : title).replace(/\s+/g, ' ').trim() || target.host;
   if (name.length > 60) return cb({ ok: false, error: msg('srv.apps.nameTooLong', 'names are limited to 60 characters') });
   lunaFn('com.webos.applicationManager/addLaunchPoint',
-         { id: BROWSER_ID, title: name, params: { target: target.url } }, function (r) {
+         { id: browsers.LG_BROWSER, title: name, params: { target: target.url } }, function (r) {
     if (!r || r.returnValue !== true) return cb({ ok: false, error: msg('srv.apps.addRefused', 'the TV would not add it') });
     cb({ ok: true, launchPointId: r.launchPointId, title: name });
   });
@@ -1164,15 +1581,15 @@ function uninstallApp(appId, cb) {
     var start = Date.now();
     var poll = function () {
       lunaFn('com.webos.applicationManager/listApps', {}, function (res) {
-        var apps = (res && res.apps) || [];
-        var stillThere = false;
+        var stillThere = !res || Object.prototype.toString.call(res.apps) !== '[object Array]';
+        var apps = stillThere ? [] : res.apps;
         for (var i = 0; i < apps.length; i++) {
           if (apps[i] && apps[i].id === appId) {
             stillThere = true;
             break;
           }
         }
-        if (!stillThere || (Date.now() - start) >= 3000) {
+        if (!stillThere || (Date.now() - start) >= 15000) {
           // Its screen saver, if it was the one in use, goes with it.
           screensavers.restageScreensaver();
           return refreshLauncher(function () {
@@ -1211,6 +1628,7 @@ function uninstallApp(appId, cb) {
  */
 var LAUNCHER_APP_IDS = ['com.tvweb.dashboard', 'io.github.rorygallagher2024.lg-webos-dashboard'];
 var LAUNCHER_APP_ROOT = '/media/developer/apps/usr/palm/applications';
+var OWN_ICON = path.join(__dirname, '..', 'assets', 'dashboard-app', 'assets', 'icon130.png');
 var LAUNCHER_PORT_LINE = /(var PORT = )\d+(;\s*\/\/ tvweb:port)/;
 
 /** Ensures installed launcher apps declare resolution 1920x1080 so 4K TVs scale the canvas. */
@@ -1267,6 +1685,8 @@ module.exports = {
   firstFileInside: firstFileInside,
   isProtected: isProtected,
   getApps: getApps,
+  isKillableRunningEntry: isKillableRunningEntry,
+  closeRunningApp: closeRunningApp,
   getIconPath: getIconPath,
   findAllAppinfoPaths: findAllAppinfoPaths,
   findAppinfoPath: findAppinfoPath,

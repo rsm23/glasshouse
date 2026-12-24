@@ -2,6 +2,7 @@
 var msg = require('./say').msg;
 var fs = require('fs');
 var readTrimmed = require('./util').readTrimmed;
+var monotonicMs = require('./util').monotonicMs;
 var names = require('./names');
 
 var SERVICE_MENU_APP = 'com.webos.app.factorywin';
@@ -10,11 +11,25 @@ var OLED_EPL = 'com.webos.service.oledepl';
 var OLED_SYSPROP = 'com.webos.service.tv.systemproperty';
 
 var luna = null;
+// The luna queue's first lane: the panel type is part of what the start waits on.
+var lunaFirst = null;
 var config = {};
 var isOled = null;   // null = not yet determined
 var cachedOled = null;
 var lastOledCheck = 0;
+/*
+ * The panel hours from the system properties service. An A1 (webOS 6) answers
+ * "Not found any keys" and a C2 (webOS 9.2) "Invalid argument" for both keys
+ * (#1418), and both read them from the panel controller instead.
+ */
+var SYSPROP_PANEL_SKIP_MS = 10 * 60 * 1000;
+var syspropPanelSkipUntil = 0;
 var oledProtVia = null;
+var gsrStressCountSupported = null;
+
+function hasGsrStressCount() {
+  return gsrStressCountSupported;
+}
 
 function clearCache() {
   cachedOled = null;
@@ -140,9 +155,11 @@ function oledProtControllable() {
   return oledProtVia === 'epl' || oledProtVia === 'sysprop';
 }
 
-function readViaSysprop(cb) {
+function readViaSysprop(cb, first) {
   if (!luna) return cb(null);
-  luna(OLED_SYSPROP + '/getProperties', { keys: ['OledTPC', 'OledGSR'] }, function (r) {
+  var via = (first && lunaFirst) || luna;
+  via(OLED_SYSPROP + '/getProperties', { keys: ['OledTPC', 'OledGSR'] }, function (r) {
+    gsrStressCountSupported = false;
     if (!r || r.returnValue !== true || typeof r.OledTPC === 'undefined') {
       oledProtVia = false;
       return cb(null);
@@ -156,16 +173,20 @@ function readViaSysprop(cb) {
   });
 }
 
-function readOledProtections(cb) {
-  if (oledProtVia === 'sysprop') return readViaSysprop(cb);
+// first: through the luna queue's first lane, for the discovery a start waits on.
+function readOledProtections(cb, first) {
+  if (oledProtVia === 'sysprop') return readViaSysprop(cb, first);
   if (!luna) return cb(null);
-  luna(OLED_EPL + '/getGlobalStressReduction', {}, function (gsr) {
-    if (!gsr || gsr.returnValue !== true) return readViaSysprop(cb);
-    luna(OLED_EPL + '/getTemporalPeakControl', {}, function (tpc) {
+  var via = (first && lunaFirst) || luna;
+  via(OLED_EPL + '/getGlobalStressReduction', {}, function (gsr) {
+    if (!gsr || gsr.returnValue !== true) return readViaSysprop(cb, first);
+    var stressCount = (typeof gsr.stressCount === 'number') ? gsr.stressCount : null;
+    gsrStressCountSupported = stressCount !== null;
+    via(OLED_EPL + '/getTemporalPeakControl', {}, function (tpc) {
       oledProtVia = 'epl';
       cb({
         gsr: gsr.enable === true,
-        gsrStressCount: (typeof gsr.stressCount === 'number') ? gsr.stressCount : null,
+        gsrStressCount: stressCount,
         tpc: (tpc && tpc.returnValue === true) ? tpc.enable === true : null
       });
     });
@@ -212,6 +233,19 @@ function requestClearPanelNoise(mode, cb) {
   });
 }
 
+/*
+ * Whether a panel cycle runs: pnwash/state starts with 2 while one does (a
+ * C2 on webOS 9.2.2 has no jobScope file). jobScope is read only where there
+ * is no state file: an OLED65E6V (webOS 3) keeps it at 1 with the TV on and
+ * no cycle running, so the dashboard said "Completing Panel Maintenance"
+ * throughout (#2313).
+ */
+function pnwashRunning() {
+  var state = readTrimmed('/mnt/lg/cmn_data/pnwash/state');
+  if (state !== null) return state.indexOf('2') === 0;
+  return readTrimmed('/mnt/lg/cmn_data/pnwash/jobScope') === '1';
+}
+
 function refreshOledStats(picSettings, pState, cb) {
   var now = Date.now();
   if (cachedOled && (now - lastOledCheck < 30000)) {
@@ -219,10 +253,7 @@ function refreshOledStats(picSettings, pState, cb) {
       if (picSettings.screenShift) cachedOled.screen_shift = picSettings.screenShift;
       if (picSettings.logoLuminanceAdjust) cachedOled.logo_dimming = picSettings.logoLuminanceAdjust;
     }
-    var pnStateCached = readTrimmed('/mnt/lg/cmn_data/pnwash/state');
-    var jobScopeCached = readTrimmed('/mnt/lg/cmn_data/pnwash/jobScope');
-    var isPnwashRunningCached = (pnStateCached && pnStateCached.indexOf('2') === 0) || (jobScopeCached === '1');
-    var compCached = names.compensationStatus(isPnwashRunningCached);
+    var compCached = names.compensationStatus(pnwashRunning());
     cachedOled.comp_status = compCached.display;
     cachedOled.comp_status_label = compCached.detail;
     return cb(cachedOled);
@@ -302,10 +333,7 @@ function refreshOledStats(picSettings, pState, cb) {
     var asblStatus = hasTpcMonitoring ? (tpcOffExists ? 'Disabled' : 'Active') : null;
     var gsrStatus = hasTpcMonitoring ? (gsrOffExists ? 'Disabled' : 'Active') : null;
 
-    var pnStateRaw = readTrimmed('/mnt/lg/cmn_data/pnwash/state');
-    var jobScopeRaw = readTrimmed('/mnt/lg/cmn_data/pnwash/jobScope');
-    var isPnwashRunning = (pnStateRaw && pnStateRaw.indexOf('2') === 0) || (jobScopeRaw === '1');
-    var comp = names.compensationStatus(isPnwashRunning);
+    var comp = names.compensationStatus(pnwashRunning());
 
     cachedOled = {
       // The TV's own counts, in 10-minute units, which the hours round.
@@ -350,34 +378,42 @@ function refreshOledStats(picSettings, pState, cb) {
 
   if (!luna) return cb(null);
 
+  // Refused, the hours come from the panel controller: skip asking for them
+  // here for a while, as with a missing method (lib/luna).
+  if (syspropPanelSkipUntil > monotonicMs()) return withSysprop(null);
   luna('com.webos.service.tv.systemproperty/getSystemProperties',
     { keys: ['panelUsageTime', 'lastCompensationTimestamp'] },
     function (sysRes) {
-      var usageUnits = (sysRes && sysRes.panelUsageTime) ? parseInt(sysRes.panelUsageTime, 10) : null;
-      var lastCompUnits = (sysRes && sysRes.lastCompensationTimestamp) ? parseInt(sysRes.lastCompensationTimestamp, 10) : null;
-
-      function queryDisplayStatus(uUnits, cUnits) {
-        luna('com.webos.service.tv.display/getClearPanelNoiseStatus', {}, function (dispRes) {
-          // Read here, at the cache interval, so a scrape or the OLED Care tab
-          // never waits on the service.
-          readOledProtections(function (live) {
-            finishOledStats(uUnits, cUnits, dispRes, live);
-          });
-        });
-      }
-
-      if (usageUnits !== null) {
-        queryDisplayStatus(usageUnits, lastCompUnits);
-      } else {
-        luna('com.webos.service.panelcontroller/getPanelUsageTime', { subscribe: false }, function (pcRes) {
-          if (pcRes && pcRes.panelUsageTime) {
-            usageUnits = parseInt(pcRes.panelUsageTime, 10);
-          }
-          queryDisplayStatus(usageUnits, lastCompUnits);
-        });
-      }
+      if (sysRes && sysRes.returnValue === false) syspropPanelSkipUntil = monotonicMs() + SYSPROP_PANEL_SKIP_MS;
+      withSysprop(sysRes);
     }
   );
+
+  function withSysprop(sysRes) {
+    var usageUnits = (sysRes && sysRes.panelUsageTime) ? parseInt(sysRes.panelUsageTime, 10) : null;
+    var lastCompUnits = (sysRes && sysRes.lastCompensationTimestamp) ? parseInt(sysRes.lastCompensationTimestamp, 10) : null;
+
+    function queryDisplayStatus(uUnits, cUnits) {
+      luna('com.webos.service.tv.display/getClearPanelNoiseStatus', {}, function (dispRes) {
+        // Read here, at the cache interval, so a scrape or the OLED Care tab
+        // never waits on the service.
+        readOledProtections(function (live) {
+          finishOledStats(uUnits, cUnits, dispRes, live);
+        });
+      });
+    }
+
+    if (usageUnits !== null) {
+      queryDisplayStatus(usageUnits, lastCompUnits);
+    } else {
+      luna('com.webos.service.panelcontroller/getPanelUsageTime', { subscribe: false }, function (pcRes) {
+        if (pcRes && pcRes.panelUsageTime) {
+          usageUnits = parseInt(pcRes.panelUsageTime, 10);
+        }
+        queryDisplayStatus(usageUnits, lastCompUnits);
+      });
+    }
+  }
 }
 
 function readPanelControllerInfo(cb) {
@@ -404,7 +440,12 @@ function readPanelControllerInfo(cb) {
 
 function init(opts) {
   opts = opts || {};
-  if (opts.luna) luna = opts.luna;
+  if (opts.luna) {
+    luna = opts.luna;
+    oledProtVia = null;
+    gsrStressCountSupported = null;
+  }
+  if (opts.lunaFirst) lunaFirst = opts.lunaFirst;
   if (opts.config) config = opts.config;
 }
 
@@ -412,6 +453,7 @@ module.exports = {
   init: init,
   detectOled: detectOled,
   getIsOled: getIsOled,
+  hasGsrStressCount: hasGsrStressCount,
   serviceMenuState: serviceMenuState,
   setServiceMenuLock: setServiceMenuLock,
   openServiceMenu: openServiceMenu,
@@ -419,6 +461,7 @@ module.exports = {
   readOledProtections: readOledProtections,
   setOledProtection: setOledProtection,
   refreshOledStats: refreshOledStats,
+  pnwashRunning: pnwashRunning,
   requestClearPanelNoise: requestClearPanelNoise,
   readPanelControllerInfo: readPanelControllerInfo,
   clearCache: clearCache

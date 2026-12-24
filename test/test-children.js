@@ -1,7 +1,8 @@
 /**
- * test/test-children.js - Urgent child starts go ahead of the launch queue, in turn
+ * test/test-children.js - Child starts come from a timer, and urgent ones go ahead of the launch queue, in turn
  */
 
+require('./fake-clock').install();
 var assert = require('assert');
 var util = require('../server/lib/util');
 
@@ -15,22 +16,34 @@ var util = require('../server/lib/util');
 var realMonotonicMs = util.monotonicMs;
 var lastReading = 0;
 util.monotonicMs = function () { return (lastReading = realMonotonicMs()); };
+// A start runs from a timer set when it was decided, so it is handed the
+// reading then.
+var realSetTimeout = setTimeout;
+global.setTimeout = function (fn, ms) {
+  var decidedAt = lastReading;
+  return realSetTimeout(function () { fn(decidedAt); }, ms);
+};
 var children = require('../server/lib/children');
+// Pinned to the gaps of node 0.12 and 8.12, which this checks the order by.
+children.setGaps(50, 150);
 
 console.log('Running test-children.js ...');
 
 var order = [];
 var startedAt = [];
 function start(name) {
-  return function () { order.push(name); startedAt.push(lastReading); };
+  return function (decidedAt) { order.push(name); startedAt.push(decidedAt); };
 }
 
-// The first start runs at once; the rest wait their gap, urgent ones first.
+// The first start comes from a timer; the rest wait their gap, urgent ones
+// first.
 children.launch(start('a'));
 children.launch(start('b'));
 children.launch(start('c'));
 children.launch(start('u1'), true);
 children.launch(start('u2'), true);
+assert.deepEqual(order, [], 'a start waits for a timer');
+console.log('  ✓ a start never runs inside the turn that asked for it');
 // One queued after the urgent ones are under way still goes ahead of b and c.
 setTimeout(function () { children.launch(start('u3'), true); }, 200);
 
@@ -42,5 +55,78 @@ setTimeout(function () {
               'start ' + i + ' came ' + (startedAt[i] - startedAt[i - 1]) + 'ms after the one before');
   }
   console.log('  ✓ urgent starts go first, in the order asked, and keep the gap');
-  console.log('ALL test-children.js assertions passed!\n');
+  oneShotChecks(inheritedChecks);
 }, 1200);
+
+// #2340: a long-lived child is started through sh, which closes what it inherited.
+function inheritedChecks() {
+  var same = children.withoutInherited('/bin/echo', ['x']);
+  assert.deepEqual(same, { cmd: '/bin/echo', args: ['x'] }, 'unchanged where no palmbus handle can be retired');
+  assert.deepEqual(children.withoutInherited('/no/such/program', ['x'], true), { cmd: '/no/such/program', args: ['x'] },
+    'a missing program is left for spawn to report');
+  var run = children.withoutInherited('echo', ['a  b', '$HOME', '"q"'], true);
+  assert.equal(run.cmd, '/bin/sh');
+  var out = '';
+  var child = require('child_process').spawn(run.cmd, run.args);
+  child.stdout.on('data', function (d) { out += d; });
+  child.on('close', function (code) {
+    assert.equal(code, 0);
+    assert.equal(out, 'a  b $HOME "q"\n', 'the program gets its arguments as given, found in PATH');
+    console.log('  ✓ a long-lived child is started through sh with its arguments unchanged');
+    console.log('ALL test-children.js assertions passed!\n');
+    process.exit(0);
+  });
+}
+
+/*
+ * children.execFile: from a timer, once more when the child aborted before
+ * running, and only then.
+ */
+function oneShotChecks(next) {
+  var childProcess = require('child_process');
+  var real = childProcess.execFile;
+  var answers = [], starts = [], inTurn = false, signals = [];
+  childProcess.execFile = /** @type {any} */ (function (file, args, opts, cb) {
+    assert.ok(!inTurn, 'a program is not started inside the turn that asked for it');
+    starts.push(file);
+    var a = answers.shift();
+    if (a === 'throw') throw new Error('EMFILE');
+    if (a) realSetTimeout(function () { cb(a.err || null, a.out || '', ''); }, 0);
+    return { kill: function (signal) { signals.push(signal); } };
+  });
+  function aborted() { return { err: { signal: 'SIGABRT', killed: false } }; }
+  function ask(list, cb) {
+    answers = list; starts = [];
+    inTurn = true;
+    var handle = children.execFile('prog', ['a'], { timeout: 5 }, function (err, out) { if (cb) cb(err, out, starts.length); });
+    inTurn = false;
+    return handle;
+  }
+  ask([aborted(), { out: 'fine' }], function (err, out, n) {
+    assert.ok(!err && out === 'fine' && n === 2, 'an aborted start is tried once more');
+    ask([aborted(), aborted()], function (err2, out2, n2) {
+      assert.ok(err2 && n2 === 2, 'and only once');
+      ask([{ err: { signal: 'SIGTERM', killed: true } }], function (err3, out3, n3) {
+        assert.ok(err3 && n3 === 1, 'a program that timed out is not run again');
+        ask([{ err: { code: 1 } }], function (err4, out4, n4) {
+          assert.ok(err4 && n4 === 1, 'nor one that failed');
+          ask(['throw'], function (err5) {
+            assert.equal(err5.message, 'EMFILE', 'a start that throws is an error like any other');
+            ask([{ out: 'late' }]).kill();
+            realSetTimeout(function () {
+              assert.equal(starts.length, 0, 'one stopped before its start is never started');
+              var h = ask([null]);
+              realSetTimeout(function () {
+                h.kill('SIGKILL');
+                assert.deepEqual(signals, ['SIGKILL'], 'one under way gets the signal');
+                childProcess.execFile = real;
+                console.log('  \u2713 one-shot programs start from a timer, and once more if they aborted');
+                next();
+              }, 30);
+            }, 30);
+          });
+        });
+      });
+    });
+  });
+}

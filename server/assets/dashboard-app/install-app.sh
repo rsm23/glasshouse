@@ -14,6 +14,20 @@
 
 ACTION=${1:-install}
 SRC=${2:-/var/lib/tvweb/assets/dashboard-app}
+# Reuse shared files (such as splash.png) from dashboard-app when packaging home-app.
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+src_file() {
+  if [ -f "$SRC/$1" ]; then
+    printf '%s\n' "$SRC/$1"
+  else
+    # The dashboard app's own splash and icons, for an app that has none of
+    # its own (the question app).
+    case "$1" in
+      assets/splash.png|assets/icon80.png|assets/icon130.png)
+        [ -f "$SCRIPT_DIR/$1" ] && printf '%s\n' "$SCRIPT_DIR/$1" ;;
+    esac
+  fi
+}
 # The same script installs Glasshouse Home's app (assets/home-app), named by
 # the app's own appinfo.json. Only the dashboard's app gives way to the
 # Homebrew Channel's tile: Glasshouse Home has no other.
@@ -33,8 +47,18 @@ installed() { [ -d "$APPDIR" ]; }
 # line, which the server keeps in step with config.json at every start. The copy
 # installed here carries the same port, or a refresh would see the server's edit
 # as a stale page and reinstall it, and a fresh install would open the wrong port.
-PORT=$(/usr/bin/node -e 'try{console.log(parseInt(require("/var/lib/tvweb/config.json").port,10)||8080)}catch(e){console.log(8080)}' 2>/dev/null)
-case "$PORT" in ''|*[!0-9]*) PORT=8080 ;; esac
+#
+# The server passes its port as TVWEB_PORT. Only a run from outside it, such as
+# deploy.sh, starts Node to read config.json, and only where a page is compared
+# or packaged: that start took 0.45 s of the 0.47 s a status took on a B8 (webOS
+# 4), ahead of the first camera card or question, and once for every app
+# refreshed as the server starts.
+PORT=
+read_port() {
+  PORT=${TVWEB_PORT:-}
+  [ -n "$PORT" ] || PORT=$(/usr/bin/node -e 'try{console.log(parseInt(require("/var/lib/tvweb/config.json").port,10)||8080)}catch(e){console.log(8080)}' 2>/dev/null)
+  case "$PORT" in ''|*[!0-9]*) PORT=8080 ;; esac
+}
 ported() { sed "s/\(var PORT = \)[0-9]*\(; *\/\/ tvweb:port\)/\1$PORT\2/" "$1"; }
 
 # Set when the server was put in place by the app the Homebrew Channel installs.
@@ -84,10 +108,8 @@ if [ "$ACTION" = status ]; then
   exit 0
 fi
 
-if [ "$ACTION" = remove ]; then
-  command -v luna-send >/dev/null 2>&1 || { echo '{"ok":false,"error":"not supported on this TV"}'; exit 0; }
-  installed || { echo '{"ok":true,"installed":false}'; exit 0; }
-  RLOG=$(mktemp /tmp/tvweb-rm.XXXXXX) || exit 0
+remove_app() {
+  RLOG=$(mktemp /tmp/tvweb-rm.XXXXXX) || return 0
   luna-send -i -w 60000 luna://com.webos.appInstallService/dev/remove \
     "{\"id\":\"$ID\",\"subscribe\":true}" > "$RLOG" 2>&1 &
   rpid=$!
@@ -102,6 +124,12 @@ if [ "$ACTION" = remove ]; then
   # leaves no tile either way, and sam drops the registration at the next boot.
   rm -rf "$APPDIR" "$PKGDIR" 2>/dev/null
   rm -f "$RLOG"
+}
+
+if [ "$ACTION" = remove ]; then
+  command -v luna-send >/dev/null 2>&1 || { echo '{"ok":false,"error":"not supported on this TV"}'; exit 0; }
+  installed || { echo '{"ok":true,"installed":false}'; exit 0; }
+  remove_app
   if installed; then echo '{"ok":false,"error":"the TV would not remove it"}'
   else echo '{"ok":true,"installed":false}'; fi
   exit 0
@@ -113,14 +141,19 @@ fi
 # removed.
 if [ "$ACTION" = refresh ]; then
   installed || { echo '{"ok":true,"installed":false,"refreshed":false}'; exit 0; }
+  # One an earlier release installed unreadable, put right where it is: it opens
+  # as a blank page, though its contents match (#2456).
+  find "$APPDIR" ! -perm -004 -exec chmod a+rX {} \; 2>/dev/null
   from_hbc && { echo '{"ok":true,"installed":true,"refreshed":false}'; exit 0; }
+  read_port
   stale=""
-  for f in appinfo.json index.html assets/icon80.png assets/icon130.png; do
-    [ -f "$SRC/$f" ] || continue
+  for f in appinfo.json index.html main.qml switcher.js switcher.css assets/icon80.png assets/icon130.png assets/splash.png; do
+    src=$(src_file "$f")
+    [ -n "$src" ] || continue
     if [ "$f" = index.html ]; then
-      want=$(ported "$SRC/$f" | md5sum)
+      want=$(ported "$src" | md5sum)
     else
-      want=$(md5sum < "$SRC/$f")
+      want=$(md5sum < "$src")
     fi
     if [ "$want" != "$(md5sum < "$APPDIR/$f" 2>/dev/null)" ]; then
       stale=1; break
@@ -146,6 +179,14 @@ fi
 [ -f "$SRC/appinfo.json" ] || { echo "$WHAT app files not found in $SRC"; exit 0; }
 command -v luna-send >/dev/null 2>&1 || { echo "no luna-send; skipping the home-screen app"; exit 0; }
 
+# An app changed from visible: false to visible keeps no launch point if
+# upgraded in place (checked on a C2, webOS 9.2): remove it first so sam creates one.
+if installed && grep -q '"visible"[[:space:]]*:[[:space:]]*false' "$APPDIR/appinfo.json" 2>/dev/null &&
+   ! grep -q '"visible"[[:space:]]*:[[:space:]]*false' "$SRC/appinfo.json" 2>/dev/null; then
+  remove_app
+fi
+
+[ -n "$PORT" ] || read_port
 WORK=$(mktemp -d /tmp/tvweb-app.XXXXXX) || exit 0
 trap 'rm -rf "$WORK"' EXIT
 
@@ -155,8 +196,17 @@ APP="$WORK/data/usr/palm/applications/$ID"
 PKG="$WORK/data/usr/palm/packages/$ID"
 mkdir -p "$APP/assets" "$PKG"
 cp "$SRC/appinfo.json" "$APP/" || exit 0
-ported "$SRC/index.html" > "$APP/index.html" || exit 0
-cp "$SRC/assets/icon80.png" "$SRC/assets/icon130.png" "$APP/assets/" 2>/dev/null
+if [ -f "$SRC/main.qml" ]; then
+  cp "$SRC/main.qml" "$APP/main.qml" || exit 0
+else
+  ported "$SRC/index.html" > "$APP/index.html" || exit 0
+fi
+for icon in assets/icon80.png assets/icon130.png switcher.js switcher.css; do
+  src=$(src_file "$icon")
+  if [ -n "$src" ]; then cp "$src" "$APP/$icon" 2>/dev/null; fi
+done
+splash=$(src_file assets/splash.png)
+if [ -n "$splash" ]; then cp "$splash" "$APP/assets/splash.png" || exit 0; fi
 cp "$SRC/packageinfo.json" "$PKG/" || exit 0
 
 printf '2.0\n' > "$WORK/debian-binary"
@@ -201,6 +251,9 @@ done
 kill "$lpid" 2>/dev/null
 
 if grep -q '"state":"installed"' "$LOG" 2>/dev/null; then
+  # The page is read by the TV's web user, not root. Under a umask such as 077 the
+  # package shuts it out, and webOS 9 keeps the modes of a folder already there.
+  chmod -R a+rX "$APPDIR" 2>/dev/null
   echo "$WHAT added to the home screen"
 else
   echo "$WHAT app not installed (the dashboard is still served to browsers)"

@@ -8,6 +8,7 @@ var STATUS_CACHE_MS = 4000;
 var lunaFn = null;
 var available = false;
 var isRunning = null;
+var statusFresh = false;
 var checkedAt = 0;
 var inFlight = false;
 var waiters = [];
@@ -30,7 +31,7 @@ function isInstalled() {
 }
 
 function current() {
-  return { available: available, isRunning: isRunning };
+  return { available: available, isRunning: isRunning, fresh: statusFresh };
 }
 
 function missingService(response, raw) {
@@ -51,10 +52,12 @@ function requestStatus() {
     if (response && response.returnValue !== false && typeof response.isRunning === 'boolean') {
       available = true;
       isRunning = response.isRunning;
+      statusFresh = true;
     } else if (missingService(response, raw)) {
       available = false;
       isRunning = null;
-    }
+      statusFresh = false;
+    } else { statusFresh = false; }
     // Home Assistant's switch exists only while PicCap answers.
     if (available !== was) onAvailableChange(available);
 
@@ -178,11 +181,27 @@ function forget() {
 }
 
 // For the dashboard: null where PicCap is not installed, without asking it.
-function status(cb) {
+function status(cb, fresh) {
   if (!isInstalled()) return cb(null);
   getStatus(function (state) {
-    cb(state.available ? { running: state.isRunning === true } : null);
-  });
+    cb(state.available ? { running: state.isRunning === true, fresh: state.fresh === true } : null);
+  }, fresh === true);
+}
+
+// Toggles PicCap capture for a remote key, bypassing the short status cache
+// so consecutive presses act on the current capture state.
+function toggle(cb) {
+  cb = cb || function () {};
+  if (!isInstalled()) return cb({ ok: false, available: false, error: msg('srv.piccap.unavailable', 'PicCap is not available') });
+  getStatus(function (state) {
+    if (!state || !state.available || typeof state.isRunning !== 'boolean') {
+      return cb({ ok: false, available: false, error: msg('srv.piccap.unavailable', 'PicCap is not available') });
+    }
+    setPower(!state.isRunning, function (result) {
+      publishState(result);
+      cb(result);
+    });
+  }, true);
 }
 
 function init(opts) {
@@ -199,8 +218,10 @@ function init(opts) {
     refreshAndPublishState: refreshAndPublishState,
     getState: getState,
     handleMqttCommand: handleMqttCommand,
+    isInstalled: isInstalled,
     status: status,
-    setPower: setPower
+    setPower: setPower,
+    toggle: toggle
   };
 }
 
@@ -210,8 +231,10 @@ function initNoop() {
     refreshAndPublishState: function () {},
     getState: function () { return null; },
     handleMqttCommand: function () { return false; },
+    isInstalled: function () { return false; },
     status: function (cb) { cb(null); },
-    setPower: function (on, cb) { cb({ ok: false, error: msg('srv.piccap.unavailable', 'PicCap is not available') }); }
+    setPower: function (on, cb) { cb({ ok: false, error: msg('srv.piccap.unavailable', 'PicCap is not available') }); },
+    toggle: function (cb) { if (cb) cb({ ok: false, available: false, error: msg('srv.piccap.unavailable', 'PicCap is not available') }); }
   };
 }
 

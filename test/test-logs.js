@@ -10,6 +10,23 @@ var logs = require('../server/lib/logs');
 var tests = [];
 function test(name, fn) { tests.push([name, fn]); }
 
+test('temporary debug expires across suspend and caps service lines per second', function () {
+  assert.strictEqual(logs.sampleDebugCall(1), false);
+  assert.strictEqual(logs.setDebugMinutes(30, 1), true);
+  assert.strictEqual(logs.setDebugMinutes(-1, 2), false);
+  assert.strictEqual(logs.debugRemaining(1), 1800000);
+  assert.ok(logs.sampleDebugCall(1));
+  assert.ok(logs.sampleDebugCall(2));
+  assert.strictEqual(logs.sampleDebugCall(1000), false);
+  assert.ok(logs.sampleDebugCall(1001));
+  assert.strictEqual(logs.sampleDebugCall(1800001), false);
+  assert.strictEqual(logs.setDebugMinutes(120, 2000000), true);
+  assert.strictEqual(logs.debugRemaining(2000000), 7200000);
+  assert.strictEqual(logs.setDebugMinutes(0, 2000001), true);
+  assert.strictEqual(logs.debugRemaining(2000001), 0);
+  assert.strictEqual(logs.sampleDebugCall(2000001), false);
+});
+
 test('detectLevel maps explicit hints and keyword heuristics', function () {
   // Explicit hints
   assert.strictEqual(logs.detectLevel('everything ok', 'err'), 'error');
@@ -243,6 +260,45 @@ test('getLogs clamps limits and handles filtering', function (done) {
   });
 });
 
+test('the power timeout log is read from its end, in whole lines, and redacted when asked', function (done) {
+  var fs = require('fs'), os = require('os'), path = require('path');
+  var file = path.join(os.tmpdir(), 'glasshouse-power-timeouts-' + process.pid + '.log');
+  var missing = file + '.none';
+  logs.getPowerTimeouts({ path: missing }, function (err, none) {
+    assert.ifError(err);
+    assert.strictEqual(none.ok, true);
+    assert.strictEqual(none.exists, false, 'a TV that never timed out has no file');
+    assert.strictEqual(none.text, undefined);
+
+    fs.writeFileSync(file, '/power clientName: com.example.slow is no response\nfrom 192.168.1.20\n');
+    logs.getPowerTimeouts({ path: file, redact: true }, function (err2, small) {
+      assert.ifError(err2);
+      assert.strictEqual(small.exists, true);
+      assert.strictEqual(small.truncated, false);
+      assert.ok(small.text.indexOf('com.example.slow is no response') !== -1, small.text);
+      assert.ok(small.text.indexOf('192.168.1.20') === -1 && small.text.indexOf('<IP>') !== -1,
+        'addresses come out when Hide private details is on: ' + small.text);
+
+      var big = '';
+      for (var i = 0; big.length < 40 * 1024; i++) big += 'line ' + i + ' clientName: c' + i + ' is no response\n';
+      fs.writeFileSync(file, big);
+      logs.getPowerTimeouts({ path: file }, function (err3, r) {
+        try {
+          assert.ifError(err3);
+          assert.strictEqual(r.truncated, true);
+          assert.ok(r.text.length <= 32 * 1024);
+          assert.ok(/^line \d+ clientName/.test(r.text), 'starts at a whole line: ' + r.text.slice(0, 40));
+          assert.ok(/line \d+ clientName: c\d+ is no response\n$/.test(r.text), 'ends with the last line');
+          assert.ok(r.text.indexOf('line ' + (i - 1) + ' ') !== -1, 'keeps the newest line');
+        } finally {
+          fs.unlinkSync(file);
+        }
+        done();
+      });
+    });
+  });
+});
+
 test('a poll with the cursor gets only what was added, in whole lines', function () {
   var fs = require('fs'), os = require('os'), path = require('path');
   var file = path.join(os.tmpdir(), 'glasshouse-logs-' + process.pid + '.log');
@@ -365,6 +421,36 @@ test('getLogs stitches entries from rotated log tvweb.log.1 across rotation boun
   });
 });
 
+test('getLogs puts an earlier boot before this one, and a limit keeps the newest', function (done) {
+  var fs = require('fs');
+  var path = require('path');
+
+  var tmpDir = tempDir('tvweb-boots-test-');
+  var logPath = path.join(tmpDir, 'tvweb.log');
+  var oldEnv = process.env.TVWEB_LOG;
+  process.env.TVWEB_LOG = logPath;
+
+  // The first boot ran for 4000 s; the TV then restarted and uptime began again.
+  fs.writeFileSync(logPath, [
+    '2026-11-02T15:49:00.000Z [1363.000] [INFO] first boot, early',
+    '2026-11-02T16:54:55.000Z [5000.000] [INFO] first boot, late',
+    '2026-11-02T18:01:29.000Z [50.000] [INFO] second boot, early',
+    '2026-11-02T18:04:26.000Z [227.000] [INFO] second boot, late'
+  ].join('\n') + '\n', 'utf8');
+
+  logs.getLogs({ limit: 3, sources: ['glasshouse'] }, function (err, res) {
+    if (oldEnv !== undefined) process.env.TVWEB_LOG = oldEnv;
+    else delete process.env.TVWEB_LOG;
+    try { fs.unlinkSync(logPath); fs.rmdirSync(tmpDir); } catch (e) {}
+
+    assert.ifError(err);
+    assert.deepEqual(res.entries.map(function (e) { return e.msg; }),
+                     ['first boot, late', 'second boot, early', 'second boot, late']);
+    assert.deepEqual(res.entries.map(function (e) { return e.boot; }), [-1, 0, 0]);
+    if (typeof done === 'function') done();
+  });
+});
+
 test('logs.redact scrubs sensitive network and device data while preserving safe tokens', function () {
   // IP addresses
   assert.strictEqual(
@@ -414,7 +500,7 @@ test('logs.redact scrubs sensitive network and device data while preserving safe
 
   // Postcodes and coordinates, as a C2's picture report carries them
   assert.strictEqual(
-    logs.redact('pqcontroller NL_PICTURE_PERIODIC_REPORT {"backlight":186,"zip_code":"bt155at","app_id":"com.webos.app.hdmi2"}'),
+    logs.redact('pqcontroller NL_PICTURE_PERIODIC_REPORT {"backlight":186,"zip_code":"sw1a1aa","app_id":"com.webos.app.hdmi2"}'),
     'pqcontroller NL_PICTURE_PERIODIC_REPORT {"backlight":186,"zip_code":"<LOCATION>","app_id":"com.webos.app.hdmi2"}'
   );
   assert.strictEqual(

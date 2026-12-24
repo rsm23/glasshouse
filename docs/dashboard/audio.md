@@ -2,19 +2,90 @@
 
 The Audio tab gathers the TV's sound settings, what the TV and its receiver
 report about audio formats, and, on the few TVs it is offered on, the
-experimental DTS forwarding switch. The TV app has the same tab, with the
-same rows in the same order.
+experimental DTS forwarding switch. The web dashboard shows sound settings
+and paired Bluetooth devices while the receiver diagnostics load in the
+background.
+
+**Preferred sound output** can restore an output such as HDMI ARC. It is off by default. If the TV switches output, Glasshouse waits two seconds and checks again before restoring the preference. Select **Off** when you want to switch freely between outputs.
+
+**Pause while using headphones** is off by default. Choose a preferred output to enable the switch. While sound goes to wired headphones or Bluetooth audio, including speakers and combined TV outputs, Glasshouse leaves the route alone. Pairing a device has no effect. When that route ends, Glasshouse waits two seconds before restoring the preferred output if needed. Home Assistant can trigger on **Preferred Sound Output Restored** after Glasshouse confirms the output has changed. The event includes the previous and restored output.
 
 ## Sound
 
 ![Audio tab on a G3: sound output, digital format, balance, automatic volume and eARC](../screenshots/audio-g3-sound.png)
 
 LG's own sound settings: sound output, sound mode, digital sound output,
-balance, automatic volume levelling, eARC and Bluetooth speaker mode, then each
-HDMI input's audio format. Sound mode and balance apply to the TV speakers
-only. Pass Through and Bitstream request encoded audio; PCM requests decoded
-audio. As in LG's menu, only the input on screen can have its audio format
-changed.
+Dolby Atmos, balance and automatic volume levelling, followed by **Tuning &
+volume** (Adaptive sound control, Acoustic tuning, TV installation type, Volume
+increase amount, DTV audio setting, TV Sound Mode Share, LG Sound Sync,
+Simultaneous Bluetooth devices, TV power sound and **Sound test**), **AV sync**
+(AV sync bypass, AV sync adjustment and per-output delay sliders) and each
+HDMI input's audio format, each shown only where the TV offers it. With
+**TV Sound Mode Share** on, **Sound mode** can show **AI Sound Pro** for a
+compatible HDMI ARC soundbar. Both dashboards show **Sound mode (Sound Bar)**
+when the TV reports that it is controlling the soundbar's mode over HDMI ARC
+or WOWCAST. Soundbar mode control depends on the soundbar model and audio
+format. Balance applies to the TV speakers.
+Pass Through and Bitstream request encoded audio; PCM requests decoded audio.
+As in LG's menu, only the input on screen can have its audio format changed.
+
+The web dashboard's **Sound output** card lists **WOW Orchestra** in the
+details below the output name while the TV reports that mode over HDMI
+ARC or wireless WOWCAST. On the TV dashboard, the badge appears before **On**
+in the **Also use TV speakers** row. If that switch is unavailable, the badge
+appears beside the output name. Press OK on **Sound output** or **Sound mode**
+to cycle through available choices. The TV applies the last choice after a
+short pause or when the selection moves away.
+When LG offers both modes for the selected output, **Also use TV speakers**
+switches between that output alone and the combined mode, including Optical.
+When switching between outputs that offer both modes, the TV speakers stay on
+if they were on before.
+
+Pair a new soundbar in LG's **Sound Out** settings to see WOWCAST in
+**Sound output** and **Preferred sound output**. Both selectors disable
+the wireless choices if LG reports a blocker, such as a DFS Wi-Fi channel.
+On both dashboards, LG's reason appears below **Sound output**. While LG is
+connecting or registering a soundbar, the same row shows connection progress.
+A saved WOWCAST preference can be cleared while it is unavailable. Glasshouse can
+reconnect a paired soundbar when the wireless connection is available.
+
+A Wi-Fi 7 router can offer a 6 GHz band. LG WOWCAST is unavailable over
+6 GHz Wi-Fi or on a 5 GHz DFS channel. If LG reports either reason, connect
+the TV to 5 GHz Wi-Fi on a non-DFS channel.
+
+### Equaliser
+
+![Equaliser: five sliders, from 100 Hz to 10 kHz](../screenshots/audio-equaliser.png)
+
+LG's five-band equaliser, from deep bass at 100 Hz to treble at 10 kHz, each from -10 to +10. LG uses it only in the **Standard** sound mode with sound on the TV's own speakers, so it is greyed out otherwise. A TV whose own menu has a switch for it, such as a B8, has it switched on by the first change; all five at 0 is the same as off.
+
+## Volume display
+
+![Volume display on the Audio tab: the look of the volume bar, the sound system's volume and dimming the picture while muted](../screenshots/audio-volume-display.png)
+
+**Look** changes how the TV's volume looks when you turn it up or down: **LG's own** bar, a **Dial** at the right edge, or a **Slim bar** low on the screen, in the **Colour** set on the [Appearance tab](appearance.md), as Glasshouse's brightness bar is. LG's mute icon stays as it is. With a sound system's volume shown, it uses the same look. **Dimmer in HDR** draws the dial or slim bar darker while HDR video plays, where white is much brighter; it is on unless you switch it off. Shown only on TVs where it can take the place of LG's volume bar, which the TV is checked for; not on webOS 4 or 11.
+
+On supported TVs, the Dial and Slim bar show the **WOW Orchestra** badge when LG's own bar would show it. WOW Orchestra uses the volume level LG reports. **Show the sound system's volume** follows the receiver or soundbar when it is selected as the sole output over HDMI ARC.
+
+### Show the sound system's volume
+
+With a receiver or soundbar on HDMI ARC or eARC, the TV's own volume bar can keep showing the level the sound system first reported. **Show the sound system's volume** shows its real level in the TV's volume bar instead, as it changes, whichever remote changes it. It takes effect only while the TV's sound goes out over ARC, and only where the sound system reports its volume to the TV. Some TVs, among them those on webOS 4 and 5, keep no record of those reports, and there the setting is offered only with a [Sonos soundbar connected](#with-a-sonos-soundbar). Between its reports, the TV's own volume buttons move the level by the sound system's step, which Glasshouse learns, such as half a level on a Denon receiver.
+
+On webOS 11, where Glasshouse cannot draw in the TV's volume bar, the level is shown in a bar of Glasshouse's own at the right edge instead, with a speaker icon that is crossed while the sound system is muted. The TV's own volume bar and mute icon are hidden once the sound system reports its level and a volume button has been pressed, for as long as the sound goes out over ARC, and come back when it no longer does or the setting is switched off. A sound system that never reports its level leaves the TV's own bar as it is, and so does a TV that keeps no record of its volume buttons being sent to the sound system, as with an LG SC9S soundbar. A press of another key while the bar is up closes it, and the arrows, **OK** and **Back** are passed on to what is on the screen; other keys are not. Once Glasshouse has learned the sound system's step, after four presses, each press is shown at once rather than when the sound system reports it; while a key is held, the sound system's later reports do not take the bar back, and its last one is shown once the key is let go.
+
+#### With a Sonos soundbar
+
+On a TV that keeps no record of the sound system's reports, connect the soundbar under [**Sonos**](#sonos-soundbars) and the setting appears here. Glasshouse then asks the soundbar for its level after each press of a volume or mute button on the TV's remote, so the bar follows a moment behind the press. Muted, the speaker is crossed and the level is fainter. A change made in the Sonos app or on the soundbar shows at the next press. If the soundbar does not answer, the TV's own bar is left as it is. It is not offered on webOS 4, where the bar cannot be drawn. A TV that does keep the record goes on using it, with or without a Sonos connected.
+
+#### On the dashboards
+
+While the setting follows a sound system over ARC, on any webOS, the volume on the dashboards is the sound system's own level rather than the TV's count of its keys, which moves one for each press whatever the sound system moves (a Sonos Beam moves two). It shows once the sound system has reported its level since the server started, with **−** and **+** to step it in place of the slider, which would set the TV's count instead. Home Assistant's volume keeps the TV's count.
+
+### Dim the picture while muted
+
+**Dim the picture while muted**, off by default, darkens the screen when the sound is muted, so commercials take less attention, and brings the brightness back with the sound. It lowers the TV's own panel brightness to 1, so everything on screen dims, LG's menus included, and the dashboards and Home Assistant show the lowered value meanwhile. Set the brightness while it is dimmed and yours is kept. In the TV app it is on the Picture tab.
+
+![The same switch in the TV app, near the end of the Picture tab](../screenshots/picture-mute-dim-tv.png)
 
 ## Bluetooth audio
 
@@ -29,6 +100,9 @@ found nearby are listed within a few seconds, and **Pair** adds one and
 switches the sound to it. If a device doesn't connect, the dashboard says so:
 check it is switched on and nearby.
 
+On a C9 the active output reads **Bluetooth** when the TV sends sound to
+the headphones.
+
 While Bluetooth audio is connected, LG takes Game Optimizer out of the picture
 modes and may switch the picture mode, with its own message on screen. Game
 Optimizer comes back when the device disconnects.
@@ -37,14 +111,30 @@ Paired devices can also be connected and disconnected under **Sound** on the
 [Control tab](control.md). The section isn't shown on TVs without Bluetooth
 audio, or in the TV app.
 
+The TV app's **Audio** page has the settings, the sound test and DTS forwarding.
+The readings on this page, such as the incoming format and what the receiver
+supports, are only on the web dashboard.
+
+## LG Wi-Fi soundbar
+
+On the web dashboard, open **LG Wi-Fi soundbar**, enter the local IPv4 address of the soundbar and choose **Connect**. The bar can keep playing over HDMI eARC. **Playback** holds input, volume, mute and audio delay. **Sound processing** holds the listening mode, Night mode and volume processing. **Speaker levels** adjusts individual channels and **Tone controls** adjusts bass, midrange and treble. **Device settings** holds power, display and voice feedback. The slider and mute switch use the bar’s own readings. On HDMI ARC/eARC, **TV-reported volume** appears below the slider label when the TV reports a different numeric level. It updates with the regular Glasshouse remote every two seconds. A setting the bar does not confirm returns to its last reported value. **Remove** forgets the saved connection. Use ThinQ for AI Room Calibration.
+
+When the soundbar is playing TV audio over WOWCAST, **Input** shows
+**LG WOWCAST**. Choose the wireless route under the TV's **Sound output**.
+
+The DS90TR, SK10Y and SN8Y have been tested. Other LG Wi-Fi soundbars that answer the same local protocol are untested.
+
+![LG Wi-Fi soundbar settings on a DS90TR](../screenshots/audio-ds90tr.png)
+
 ## Soundbar and receiver
 
 ![G3 audio declarations](../screenshots/audio-g3-formats.png)
 
 Whether a soundbar or receiver is connected over HDMI ARC or eARC, and which
 audio formats the TV and the receiver say they support: useful when Dolby Atmos
-or DTS doesn't come through. On the web tab it is folded under Sound; the TV
-app lists it below Sound.
+or DTS doesn't come through. On the web tab, the live audio signal path sits
+above **Soundbar and receiver**, below sound settings and Bluetooth audio.
+Open **Soundbar and receiver** for the format support table and DTS status.
 The audio coming in, where the TV sends it, and the return channel it has
 negotiated with the receiver (ARC, eARC or none). The negotiated link is
 separate from the eARC setting.
@@ -54,13 +144,37 @@ one soundbar or receiver is connected over HDMI, the tab then shows **HDMI
 audio device detected**, with its name and HDMI port. That says it is plugged
 in, not that ARC or eARC is working or which formats it takes.
 
-**No audio reported** means nothing is playing that the TV can see. **Live
-audio status unavailable** means the TV cannot report what audio comes in; it
-does not mean the sound has stopped.
+For Dolby and DTS playback, **Incoming audio** can show the format without
+a channel count. Some TVs report only how many channels they use internally
+or for the connection to the receiver.
 
-Below it, each format as the TV advertises it to the current HDMI source, and
+**No audio** means nothing is playing that the TV can see. **Playing (format
+not reported)** means an audio pipeline is active but the TV did not report a
+codec name for it. **Live
+audio status unavailable** means the TV cannot report what audio comes in; it
+does not mean the sound has stopped. Where the TV reports how many channels
+come in, **Incoming audio** gives the number (and on webOS 9+ TVs with
+`/proc/aaudio`, an approximate compressed bitrate such as `~127 kbps`, measured
+on demand when the Audio tab opens). Where the HDMI source also says
+which speakers they are for, it draws them and names the layout, such as
+**5.1 Surround**.
+
+For native PCM playback, including LPCM in a transport stream, **Incoming
+audio** can show the source count and rate, such as **PCM · 6 channels ·
+48 kHz**. The TV can convert the signal before sending it to the receiver.
+If the TV doesn't identify a unique app input, its original format label
+may remain visible.
+
+On the B8 (webOS 4.4), with the sound on the TV speakers or headphones,
+**Sound output** also shows **TV audio delay**: how long the TV holds back its
+own sound, AV sync included. It is not the whole delay: the picture's
+processing and a receiver's own delay are not part of it.
+
+Below it, each format as the TV advertises it to the current HDMI source (or, when no HDMI input is active, what all HDMI inputs agree on, keeping differing ports unknown), and
 as the ARC or eARC receiver advertises it. Unknown stays unknown when the TV
-does not report a value. A DTS-HD entry does not establish DTS:X. A listed
+does not report a value. DTS:X is shown when explicitly advertised by the
+receiver or when the HDMI declaration includes the DTS:X Profile 1 bit;
+a DTS-HD entry alone does not establish DTS:X. A listed
 format is not proof of working pass-through; the receiver's incoming-signal
 display confirms what arrives.
 
@@ -123,12 +237,15 @@ stream that starts without the eARC set-up above (TV speakers selected, Pass
 Through off, or the receiver on plain ARC) is refused and does not play. The
 description then gives the reason for the last refused stream.
 
+Switching to another app releases the DTS route. The DTS app takes it back
+when playback resumes; an ordinary app switch is not reported as an error.
+
 Both modes are qualified on the OLED83G54LW with a Denon AVC-A10H, through
 Plex and LG's media service, including seek, pause, notifications, end of
 stream, player-crash recovery and disabling and re-enabling. Ordinary ARC and
 other firmware remain unqualified.
 
-![Live OLED83G54LW dashboard during native DTS-HD forwarding](../screenshots/audio-g5-native-hd.png)
+![OLED83G54LW dashboard after resuming native DTS-HD forwarding](../screenshots/audio-g5-native-handover.png)
 
 This capture is from the OLED83G54LW during native HD playback. The status
 describes frames sent by the TV; receiver identification was checked
@@ -147,3 +264,20 @@ capture from a G5 or evidence of DTS reaching a receiver.
 
 A failed reading removes the web tab's controls until a successful refresh.
 Readings started before a forwarding change cannot replace its result.
+
+## Sonos soundbars
+
+Open **Sonos** under Audio in the web dashboard and enter the soundbar's
+private IPv4 address. Local UPnP access must be enabled on the soundbar.
+Glasshouse recognizes the Arc, Arc SL, Arc Ultra, Beam and Ray. It saves the
+address and checks the device identity before each command.
+
+Both dashboards show the TV audio format the soundbar reports. **Night Sound**,
+**Speech Enhancement** and **Loudness** appear when the device reports an
+on/off value. Use the Sonos app for the Arc Ultra's four speech levels.
+
+With the soundbar connected, [**Show the sound system's volume**](#show-the-sound-systems-volume)
+can show its level on the TV as the
+volume buttons are pressed, also where the TV itself is not told the level.
+
+Use **Connect** again if the address changes. **Remove** forgets the connection.

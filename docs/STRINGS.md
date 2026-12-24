@@ -57,6 +57,39 @@ key.
 - **No local variable named `t`** in a page that loads `/assets/i18n.js`. It
   would hide `t()` in that function.
 
+## Counts
+
+Many languages need more than two forms of a word after a number: in Polish it
+is 1 kanał, 2 kanały and 5 kanałów. A translation of a string with `{n}` can
+hold the other forms beside `text`, and the one for the number is shown:
+
+```json
+"home.tv.channels": { "text": "{n} kanałów", "few": "{n} kanały", "one": "{n} kanał", "from": "{n} channels" }
+```
+
+| Language | Forms, with the numbers each is for | `text` is for |
+|---|---|---|
+| Polish | `one` 1, `few` 2 to 4, 22 to 24, 32 to 34 and so on | 0, 5 to 21, 25 to 31 and so on |
+| Czech | `one` 1, `few` 2 to 4 | 0, 5 and up |
+| Russian, Serbian | `one` 1, 21, 31 and so on, `few` 2 to 4, 22 to 24 and so on | 0, 5 to 20, 25 to 30 and so on |
+| Lithuanian | `one` 1, 21, 31 and so on, `few` 2 to 9, 22 to 29 and so on | 0, 10 to 20, 30 and so on |
+| Arabic | `zero` 0, `one` 1, `two` 2, `few` 3 to 10, `many` 11 to 99, and the same after a hundred, such as 103 | 100 to 102, 200 to 202 and so on |
+
+- Every form can be left out: `text` is shown in its place. So a translation
+  with `text` alone works as it always has, and forms can be added a few
+  strings at a time.
+- `text` is also shown for a number that is not whole, such as 1.5.
+- Only `{n}` chooses the form. Another count in the same string does not.
+- Each form keeps the placeholders of the English. One for a single number,
+  such as `one` in Polish or `two` in Arabic, can leave `{n}` out and say it in
+  words.
+- Where the script has a string of its own for 1, such as `1 channel`, `one` of
+  the other string is still used for 21 and 31 in Russian, Serbian and
+  Lithuanian.
+
+The rules are `pluralForm` in `server/assets/i18n.js` and `server/lib/say.js`,
+and `PLURAL_FORMS` in `scripts/check-strings.py`.
+
 ## Messages from the server
 
 Text the server sends a page - an error, a screen saver's name, an agreement's
@@ -78,9 +111,21 @@ changed - `error`, `label`, `detail` and the rest of `DISPLAY_FIELDS` in
 `say.js` - and only strings `msg()` made, so a raw value that reads the same as
 a message is left alone.
 
+What reaches the TV without a page, such as a toast, is put in the TV's menu
+language with `say.forLocale(text, clock.qtLocale())` before it is sent. So is
+what the server writes into a page it stages on the TV, such as the Video screen
+saver's messages.
+
+Glasshouse Bar and the input bar are files on the TV that load no translation,
+so the words they show come with the catalogue they read, as `text`, in the TV's
+menu language. These are words a name from the TV can also be, such as Screen
+Share, so they are looked up by key with `say.textForLocale(key, english,
+locale)`, which takes a key and its English as `msg()` does but leaves them
+unmarked, and a TV app called Screen Share keeps its name everywhere else.
+
 Errors a page cannot cause, such as a malformed request, stay in English
-without `msg()`. Names that come from the TV itself, such as its picture modes
-and inputs, are shown as the TV gives them.
+without `msg()`. Names that come from the TV itself, such as its inputs, are
+shown as the TV gives them.
 
 ## Converting part of a page
 
@@ -92,8 +137,10 @@ the check.
 
 1. `./scripts/check-strings.py --template > server/assets/i18n/<lang>.json`
    writes every key with its English as `from` and an empty `text`.
-2. Fill in `text`, keeping each `{placeholder}` as it is. An entry left out, or
-   left empty, shows in English.
+2. Fill in `text`, keeping each `{placeholder}` as it is. Omit entries you
+   have yet to translate. The checker rejects empty or whitespace-only text
+   and counts it as missing. The TV and dashboard fall back to English for
+   missing or blank translations.
 3. Add the two-letter code to `LANGS` in `server/assets/i18n.js`, the
    language's name in its own words to `NAMES` there, and the file to `FILES`
    in `server/deploy.sh`. The Language list in the sidebar's Preferences is

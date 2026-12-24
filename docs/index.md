@@ -2,7 +2,7 @@
 
 # Glasshouse
 
-**Own the glass.** A dashboard, privacy controls and Home Assistant bridge for rooted LG webOS TVs.
+**Own the glass.** Local control, customisation, privacy and smart home integration for rooted LG webOS TVs.
 
 > [!NOTE]
 >
@@ -32,7 +32,7 @@ Use it for remote control, app installation and removal, OLED panel care, privac
 * **webOS**: 2.2 through 11 (LG's webOS 26) confirmed; tested across 2015–2026 models. Other versions likely work as well. LG names its versions two ways: [webOS version numbers](tested-tvs.md#webos-version-numbers) gives both
 * **Panels**: OLED (full panel wear telemetry and burn-in controls) and LCD (core dashboard, controls, and telemetry; OLED Care tab hides automatically)
 * **Access**: Rooted via [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel). Telnet or SSH. No external dependencies or internet access needed on the TV
-* **Tested hardware**: 67 TVs across 44 series verified so far (LF632V, UF850T, UH600V, UH6030, UH610V, UH635V, B6, B7, SJ80, UJ63, B8, C8, LK61, UK63, LM57, UM71, UM73, C9, CX, GX, UN73, C1, UP80, UP81, QNED82, UQ80, C2, G2, C3, UR80, B4, G3, C4, G4, UT73, UT81, C5, G5, CS, LX3, UA73, C6, NU80, QNED84). Other rooted models should work; [see full table](tested-tvs.md)
+* **Tested hardware**: 95 TVs across 61 series verified so far (LF632V, UF850T, EG910V, UH600V, UH6030, UH610V, UH635V, B6, B7, SJ80, UJ63, UJ65, UJ75, B8, C8, LK61, UK63, LM57, UM71, UM73, C9, CX, GX, UN70, UN73, A1, C1, G1, NANO75, NANO85, UP80, UP81, A2, B2, C2, G2, QNED82, UQ80, LX3, SQ700S, CS, B3, C3, G3, UR80, QNED80, B4, C4, G4, QNED86, UT73, UT81, C5, G5, UA73, UA75, C6, G6, MRGB87, NU80, QNED84). Other rooted models should work; [see full table](tested-tvs.md)
 
 [Install](install.md){ .md-button .md-button--primary } [See the dashboard](dashboard/index.md){ .md-button }
 
@@ -41,11 +41,21 @@ Use it for remote control, app installation and removal, OLED panel care, privac
 === "Web dashboard"
 
     <p align="center">
-      <a href="screenshots/dashboard.png"><img src="screenshots/dashboard.png" alt="Metrics tab: SoC temperature, system readouts, storage, watch time, Magic Remote battery and HDMI ports, dark theme (OLED42C24LA)" width="440"></a>
+      <a href="screenshots/dashboard.png"><img src="screenshots/dashboard.png" alt="Metrics tab: SoC temperature, system readouts, storage and Magic Remote battery, dark theme, with the screen glow on (OLED42C24LA)" width="440"></a>
       &nbsp;
-      <a href="screenshots/dashboard-light.png"><img src="screenshots/dashboard-light.png" alt="Control tab: panel, source, volume, playback, sleep timer and power, light theme (OLED42C24LA)" width="440"></a>
+      <a href="screenshots/dashboard-light.png"><img src="screenshots/dashboard-light.png" alt="Control tab: panel, source, volume, playback, sleep timer and power, light theme, with the screen glow on (OLED42C24LA)" width="440"></a>
       <br>
-      <sub>Metrics and Control tabs in dark and light themes — served directly from the TV with no cloud or external dependencies.</sub>
+      <sub>Metrics and Control tabs in dark and light themes, with the <a href="dashboard/#screen-glow">screen glow</a> taking its colours from the TV, served directly from the TV with no cloud or external dependencies.</sub>
+    </p>
+
+=== "Remote"
+
+    <p align="center">
+      <a href="screenshots/control-remote.png"><img src="screenshots/control-remote.png" alt="The remote over the Control tab: power, Screen off, Input and Settings, a ring D-pad, volume, Back, Home, Mute and playback" width="560"></a>
+      &nbsp;
+      <a href="screenshots/control-remote-phone.png"><img src="screenshots/control-remote-phone.png" alt="The remote as a sheet on a phone" width="200"></a>
+      <br>
+      <sub><a href="dashboard/control/#the-remote-on-its-own">The remote</a> comes up over any tab from the Remote button, or keeps its own icon on a phone's Home Screen.</sub>
     </p>
 
 === "Glasshouse Home"
@@ -79,11 +89,11 @@ Use it for remote control, app installation and removal, OLED panel care, privac
 === "Android app"
 
     <p align="center">
-      <a href="screenshots/android-tvs.png"><img src="screenshots/android-tvs.png" alt="Android app showing online TVs" width="280"></a>
+      <a href="screenshots/android-tvs.png"><img src="screenshots/android-tvs.png" alt="Android app showing a TV with its volume, Remote, Turn off and Open dashboard" width="280"></a>
       &nbsp;&nbsp;
       <a href="screenshots/android-dashboard.png"><img src="screenshots/android-dashboard.png" alt="Android app showing the full-screen TV dashboard" width="280"></a>
       <br>
-      <sub><a href="apps/android/">Glasshouse for Android</a> keeps a list of TVs, shows which are online, wakes them with Wake-on-LAN, and opens each dashboard full screen.</sub>
+      <sub><a href="apps/android/">Glasshouse for Android</a> keeps a list of TVs, shows which are online, wakes them with Wake-on-LAN, and opens each dashboard or remote full screen.</sub>
     </p>
 
 === "Pane (macOS)"
@@ -104,101 +114,89 @@ Use it for remote control, app installation and removal, OLED panel care, privac
 
 ## What it's for
 
-This project is intended to give a rooted webOS TV a useful local control surface instead of requiring the owner to work around the TV's built-in menus, vendor services and cloud dependencies.
+Glasshouse gives you control over how your LG TV looks, behaves and connects to the outside world. Keep the parts of webOS you like, replace the parts you don't, and switch off the things you never wanted in the first place.
+
+Use as much or as little of Glasshouse as you like. It runs directly on your TV, with no Glasshouse account, subscription or separate server required.
 
 <div class="grid cards" markdown>
 
--   **[A cleaner Home screen](dashboard/home.md)**
+-   **[Make Home your own](dashboard/launchers.md)**
 
     ---
 
-    A replacement Home app with full control over what displays, and no ads, with a row of Internet TV channels from your own IPTV playlist. Or choose Glasshouse Minimal, a plainer one that comes with it, or put a launcher of your own in its place, or a web page such as a Home Assistant dashboard. Available on webOS 4, 5, 6, 7, 9, 10 and 11; webOS 3 and later versions can try it with a setting.
+    Tidy up LG's Home or replace it with an ad-free launcher. Choose Glasshouse Bar to open apps from a strip over live TV, [Glasshouse Home](dashboard/home.md) for a customisable layout with live previews, or Glasshouse Minimal for a simple list of apps and inputs. You can even use your Home Assistant dashboard as your Home screen.
 
--   **[Controlling the TV without the cloud](dashboard/control.md)**
-
-    ---
-
-    Remote's keys, volume, inputs, power, sleep timer, comprehensive picture and sound settings, Game Optimizer, and much more.
-
--   **[Seeing what the TV is configured to collect, and switching it off](dashboard/privacy.md)**
+-   **[Take back your privacy](dashboard/privacy.md)**
 
     ---
 
-    One button to turn ads and telemetry off, including LG's content-recognition engine. Every data agreement is recorded in the app, with most of them switchable from the dashboard.
+    Switch off screen recognition, ad tracking and usage reporting in one click. Review and withdraw consent to LG's data agreements. Block connections to advertising and telemetry servers directly on the TV.
 
--   **[App management and debloating](dashboard/apps.md)**
-
-    ---
-
-    Install apps from the Homebrew Channel catalog, uninstall apps, disable unnecessary background system services to free up RAM and CPU cycles, stop LG keeping apps loaded in the background that are never used, and hide non-removable built-in LG system apps from LG's Home.
-
--   **[Remapping the remote's buttons](dashboard/apps.md#remote-keys)**
+-   **[Control the TV without the cloud](dashboard/control.md)**
 
     ---
 
-    Point Netflix, Prime Video, Guide, the color keys and the TV's other shortcut buttons at any installed app, an HDMI input or Live TV, or turn them off.
+    Use your phone or computer as a remote, complete with a touchpad and keyboard. The dashboard also runs [on the TV](apps/tv-app.md). Manage several TVs with [Glasshouse for Android](apps/android.md) or use [Pane](apps/pane.md), a community remote for Mac, iPhone and iPad.
 
--   **[Replacing the screen saver](dashboard/screen-savers.md)**
-
-    ---
-
-    Over a dozen screensavers to choose from, and customisable brightness settings.
-
--   **[Integrating the TV with a smart home](HOME-ASSISTANT.md)**
+-   **[Make the remote work for you](dashboard/remote.md)**
 
     ---
 
-    The MQTT bridge exposes the TV as a single device with its controls and telemetry, with Home Assistant support through MQTT Discovery and the same underlying interface available to other MQTT clients. You can also send button press events to Home Assistant to control your smart home from your TV remote.
+    Turn the Netflix button into a shortcut to your favourite app, use the colour keys to adjust brightness, or bring up a [strip of HDMI inputs](dashboard/inputs.md#glasshouse-input-bar) over whatever you're watching.
 
--   **[Seeing what the TV is actually doing](dashboard/metrics.md)**
-
-    ---
-
-    SoC temperature, CPU load, memory, Wi-Fi signal and throughput, storage health, watch time and much more.
-
--   **[Observing OLED panel wear](dashboard/oled-care.md)**
+-   **[Bring your TV into your smart home](HOME-ASSISTANT.md)**
 
     ---
 
-    Track the lifetime use of your TV with cumulative panel hours, compensation cycle progress, Pixel Refresher countdown with scheduling, completed cycle counters and refresher failure alerts.
+    Automate the TV with Home Assistant or MQTT. [Adjust the lights and blinds without leaving a film](HOME-ASSISTANT.md#home-assistant-control-bar), see who's at the door when the doorbell rings, [answer a question your automations put on screen](HOME-ASSISTANT.md#8-ask-a-question-on-the-tv), or [ask Home Assistant a question](https://www.youtube.com/watch?v=yYcizm98UXQ) using the Magic Remote.
 
--   **[Controlling the OLED burn-in protections](dashboard/oled-care.md)**
-
-    ---
-
-    Surfaces all the burn-in protections, explains what each one does and allows you to switch them off. This includes ASBL and Global Stress Reduction which is normally reachable only from a TV's service menu with a service remote and a PIN.
-
--   **[Opening the service menu, and unlocking it where it is locked](dashboard/service-menu.md)**
+-   **[Watch IPTV and listen to internet radio](dashboard/iptv.md)**
 
     ---
 
-    LG's own engineering menu, put on the TV screen from a browser which means no service remote is needed. Newer firmware shows a cut-down version of it until it is unlocked, which the dashboard can do as well.
+    Add your own playlists or connect a compatible satellite receiver on your network. Browse the TV guide, set reminders, record to USB and catch up on programmes where your provider offers an archive.
 
--   **[Reading all of it on the TV itself](apps/tv-app.md)**
-
-    ---
-
-    An optional app on the home screen puts the same readings and controls on the TV, driven by the remote, for when there is no phone or laptop to hand.
-
--   **[Managing TVs from Android](apps/android.md)**
+-   **[Choose how the TV behaves](dashboard/inputs.md)**
 
     ---
 
-    A phone app that keeps a list of TVs, shows which are online, wakes them over Wake-on-LAN, and opens each one's dashboard full screen.
+    [Open Home at power-on](dashboard/home.md#open-home-at-power-on) or stay on the last input. Rename, reorder or hide inputs, replace the No Signal screen and set [screen time limits](dashboard/advanced.md#screen-time) for individual apps or inputs.
 
--   **[Menu-bar remote for macOS](apps/pane.md)**
-
-    ---
-
-    A macOS menu-bar companion app by the community for controlling TVs, switching inputs, adjusting settings, and running keyboard shortcuts.
-
--   **[Remote for iPhone and iPad](apps/pane-ios.md)**
+-   **[Turn an idle TV into a picture frame](dashboard/screen-savers.md)**
 
     ---
 
-    An iOS and iPadOS companion app by the community for couch remote control, input switching, picture settings, and pinned shortcuts.
+    Show family photos from a network folder, paintings or space photography. Choose from built-in and downloadable screen savers and adjust their brightness.
+
+-   **[Manage apps and remove unwanted software](dashboard/apps.md)**
+
+    ---
+
+    Install apps from the Homebrew Channel catalogue, keep LG's promotional apps off the TV and stop unused apps and services running in the background.
+
+-   **[Fine-tune the picture](dashboard/picture.md), [sound](dashboard/audio.md) and [ambient lighting](dashboard/ambient-light.md)**
+
+    ---
+
+    Adjust white balance and audio sync, control compatible LG and Sonos soundbars, and switch Hue Sync or PicCap on and off.
+
+-   **[See what the TV is doing](dashboard/metrics.md)**
+
+    ---
+
+    Match spikes in CPU or memory use to what was on screen. The process list names individual apps when the TV can identify them. Check temperature, Wi-Fi signal, storage health, and [game FPS](https://youtu.be/FdG7ClMMm_8) on supported picture modes. On OLED TVs, track [panel hours and compensation cycles](dashboard/oled-care.md).
+
+-   **[Control firmware updates and protect root](dashboard/advanced.md#system-updates)**
+
+    ---
+
+    Block firmware updates that could remove root and still get app updates. Open the [service menu](dashboard/service-menu.md) without a service remote.
 
 </div>
+
+**Want a different look?** Prism 3D, Solstice and Meridian are official launchers you can download from the Home tab. Explore the [community catalogue](https://github.com/rorygallagher2024/glasshouse-catalog) for more launchers, screen savers and No Signal screens, or [build your own launcher](development/WRITING-LAUNCHERS.md).
+
+See [Performance](performance.md) for how it compares with LG's own software.
 
 ---
 
@@ -208,8 +206,8 @@ This project is intended to give a rooted webOS TV a useful local control surfac
 
 * **Root access and hardware.** This runs custom software with `root` privileges on an embedded TV OS. It is designed to be lightweight and to leave the read-only rootfs untouched, but the author accepts **no responsibility** for damage, bootloops, bricked devices, voided warranties, data loss or panel issues.
 * **Power and control commands.** Reboot, power off, screen blanking and Pixel Refresher scheduling issue low-level `luna-send` calls. Understand what each does before using it.
-* **Trademarks.** An independent, unofficial community project, not affiliated with or endorsed by LG Electronics. webOS is a trademark of LG Electronics.
-* **Fonts.** Bundles [Outfit](https://github.com/Outfitio/Outfit-Fonts) and [Manrope](https://github.com/sharanda/manrope) under the [SIL Open Font License 1.1](https://openfontlicense.org/); licence texts ship in `server/assets/fonts/`.
+* **Trademarks.** An independent, unofficial community project, not affiliated with or endorsed by LG Electronics. LG and webOS are trademarks of LG Electronics.
+* **Privacy and licences.** The [privacy policy](privacy-policy.md), and the [licences and trademarks](licences.md) of what Glasshouse includes.
 
 ## License
 

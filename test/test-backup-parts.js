@@ -28,13 +28,16 @@ function fakeTv(opts) {
     services: copy(opts.services || {}),
     pages: copy(opts.pages || []),
     keys: copy(opts.keys || {}),
+    selection: copy(opts.selection || { mode: 'auto' }),
     quick: copy(opts.quick || {}),
     savers: opts.savers || ['stock'],
     saver: { mode: 'stock', level: 'dim' },
     config: {},
     controls: [],
     alwaysOn: !!opts.alwaysOn,
-    scans: opts.scans
+    scans: opts.scans,
+    step: 10,
+    barStyle: 'lg'
   };
   var luna = function (uri, p, cb) {
     var r = { returnValue: true };
@@ -94,12 +97,23 @@ function fakeTv(opts) {
     },
     remoteKeys: {
       getRemoteKeys: function (cb) {
-        cb({ ok: true, supported: true, keys: Object.keys(tv.keys).map(function (k) {
+        cb({ ok: true, supported: true, brightnessStep: tv.step, brightnessBarStyle: tv.barStyle, keys: Object.keys(tv.keys).map(function (k) {
           var v = tv.keys[k];
-          return { key: k, action: v === null ? 'lg' : v === '' ? 'nothing' : 'open', id: v || '' };
-        }) });
+          var key = { key: k, action: v === null ? 'lg' : v === '' ? 'nothing' : 'open', id: v || '' };
+          if (tv.holds && tv.holds.hasOwnProperty(k)) key.hold = { id: tv.holds[k] || '', opens: '' };
+          return key;
+        }), remotes: { mode: tv.selection.mode } });
       },
-      setRemoteKey: function (key, action, id, cb) {
+      getVolumeSettings: function (cb) { cb({ ok: true, speakerBarOffered: false, speakerVolumeBar: false }); },
+      setRemoteSelection: function (mode, cb) {
+        tv.controls.push(['remoteSelection', mode]);
+        tv.selection = { mode: mode };
+        cb({ ok: true });
+      },
+      setBrightnessStep: function (n, cb) { tv.controls.push(['brightnessStep', n]); tv.step = n; cb({ ok: true }); },
+      setBrightnessBarStyle: function (v, cb) { tv.controls.push(['brightnessBarStyle', v]); tv.barStyle = v; cb({ ok: true }); },
+      setRemoteKey: function (key, action, id, cb, hold) {
+        if (hold) { tv.controls.push(['remoteHold', key, action, id]); tv.holds[key] = action === 'lg' ? null : id; return cb({ ok: true }); }
         tv.controls.push(['remoteKey', key, action, id]);
         if (id === 'missing.app') return cb({ ok: false, error: 'not installed' });
         tv.keys[key] = action === 'lg' ? null : action === 'nothing' ? '' : id;
@@ -115,7 +129,7 @@ function fakeTv(opts) {
     screensavers: {
       screensaverMode: function () { return tv.saver.mode; },
       screensaverLevel: function () { return tv.saver.level; },
-      screensaverList: function () { return tv.savers.map(function (id) { return { id: id, available: true }; }); }
+      screensaverList: function () { return { modes: tv.savers.map(function (id) { return { id: id, available: true }; }) }; }
     }
   };
   tv.use = function () {
@@ -142,11 +156,18 @@ var C2 = {
   savers: ['stock', 'aquarium'], alwaysOn: true, scans: false
 };
 
-var steps = [];
+var steps = [], finished = false;
+// A failed check inside a part's read is caught and logged by backup.js, and
+// the steps after it never run: that is a failure, not a pass.
+process.on('exit', function (code) {
+  if (code || finished) return;
+  console.error('test-backup-parts.js stopped before its last step');
+  process.exit(1);
+});
 function step(name, fn) { steps.push({ name: name, fn: fn }); }
 function next() {
   var s = steps.shift();
-  if (!s) return console.log('All backup parts tests passed.');
+  if (!s) { finished = true; return console.log('All backup parts tests passed.'); }
   s.fn(function () { console.log('  ✓ ' + s.name); next(); });
 }
 
@@ -156,6 +177,8 @@ step('a backup holds LG\'s own switches, privacy, apps, keys and the screen save
   var tv = fakeTv(C2);
   tv.saver = { mode: 'aquarium', level: 'bright' };
   tv.config.screensaverPowerOffMinutes = 120;
+  tv.step = 15;
+  tv.barStyle = 'horizontal';
   tv.use();
   backup.create(function (b) {
     saved = b;
@@ -168,12 +191,37 @@ step('a backup holds LG\'s own switches, privacy, apps, keys and the screen save
       deviceScans: false,
       savedPages: [{ title: 'home assistant', address: 'http://192.168.1.125:8123' }],
       remoteKeys: { netflix: 'youtube.leanback.v4', amazon: null, red: '' },
+      brightnessStep: 15,
+      brightnessBarStyle: 'horizontal',
+      remoteSelection: { mode: 'auto' },
       quickAccess: { 1: 'netflix', 2: '' },
       screensaver: { mode: 'aquarium', level: 'bright' },
-      screensaverPowerOff: 120
+      screensaverPowerOff: 120,
+      audioPauseHeadphones: false,
+      muteDim: false,
+      haBar: []
     });
     done();
   });
+});
+
+step('the controls chosen for Glasshouse Settings are carried once chosen, and only ones it has', function (done) {
+  var part = parts.PARTS.filter(function (p) { return p.id === 'settingsBarControls'; })[0];
+  var own = null;
+  fakeTv(C2).use();
+  assert.strictEqual(part.refuse(), 'absent');
+  parts.init({ settingsBar: {
+    hasChoice: function () { return !!own; }, chosen: function () { return own; },
+    validControls: require('../server/lib/settingsbar').validControls,
+    choose: function (v) { own = v; return { ok: true }; }
+  } });
+  part.read(function (v) { assert.strictEqual(v, undefined, 'none chosen'); });
+  assert.strictEqual(part.valid(['contrast', 'nosuch']), false);
+  assert.strictEqual(part.valid(['contrast', 'screenOff']), true);
+  part.write(['contrast', 'screenOff'], function (r) { assert.ok(r.ok); });
+  part.read(function (v) { assert.deepEqual(v, ['contrast', 'screenOff']); });
+  own = null;
+  done();
 });
 
 step('a TV without a setting leaves it out of its backup', function (done) {
@@ -199,6 +247,7 @@ step('a restore sets each through its control, only where this TV has it', funct
   });
   var wanted = copy(saved.settings);
   wanted.remoteKeys.amazon = 'missing.app';
+  wanted.remoteSelection = { mode: 'all' };
   wanted.savedPages.push({ title: 'Weather', address: 'https://example.com/weather' });
   tv.use();
   backup.restore({ format: 'glasshouse-backup', version: 1, settings: wanted }, function (r) {
@@ -216,11 +265,30 @@ step('a restore sets each through its control, only where this TV has it', funct
       ['http://192.168.1.125:8123', 'https://example.com/weather'], 'a page already saved is not added again');
     assert.deepEqual(tv.keys, { netflix: 'youtube.leanback.v4', amazon: null }, 'a key this TV lacks is left out');
     assert.deepEqual(r.lg.failed, [{ id: 'remoteKeys', error: 'amazon' }], 'an app this TV lacks is named');
+    assert.deepEqual(tv.selection, { mode: 'all' }, 'which remotes the Remote tab is for');
     assert.deepEqual(tv.quick, { 1: 'netflix', 2: '' });
     assert.strictEqual(tv.config.screensaverPowerOffMinutes, 120);
+    assert.strictEqual(tv.step, 15, 'the Brightness step comes back');
+    assert.strictEqual(tv.barStyle, 'horizontal', 'and the level bar style');
     assert.deepEqual(tv.custom, { mode: 'add', names: ['ads.example.com'], enabled: false }, 'the list, switched off as it was');
     assert.ok(!tv.controls.some(function (c) { return c[0] === 'acr'; }), 'ACR is never switched on');
     done();
+  });
+});
+
+step('what holding a button does comes back, for the buttons this TV can hold', function (done) {
+  var tv = fakeTv(C2);
+  tv.keys = { netflix: 'youtube.leanback.v4', red: '' };
+  tv.holds = { netflix: 'com.webos.app.hdmi1', red: null };
+  tv.use();
+  backup.create(function (b) {
+    assert.deepEqual((b.settings || b).remoteHolds, { netflix: 'com.webos.app.hdmi1', red: null });
+    tv.holds = { netflix: null };
+    backup.restore({ format: 'glasshouse-backup', version: 1, settings: { remoteHolds: { netflix: 'com.webos.app.hdmi1', red: 'netflix' } } }, function (r) {
+      assert.deepEqual(r.lg.applied, ['remoteHolds']);
+      assert.deepEqual(tv.holds, { netflix: 'com.webos.app.hdmi1' });
+      done();
+    });
   });
 });
 
@@ -228,6 +296,8 @@ step('the same settings restored again change nothing', function (done) {
   var tv = fakeTv(C2);
   tv.saver = { mode: 'aquarium', level: 'bright' };
   tv.config.screensaverPowerOffMinutes = 120;
+  tv.step = 15;
+  tv.barStyle = 'horizontal';
   tv.use();
   backup.restore({ format: 'glasshouse-backup', version: 1, settings: saved.settings }, function (r) {
     assert.deepEqual(r.lg.applied, []);

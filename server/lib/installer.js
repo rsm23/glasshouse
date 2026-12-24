@@ -19,6 +19,7 @@ var path = require('path');
 var zlib = require('zlib');
 var crypto = require('crypto');
 var childProcess = require('child_process');
+var children = require('./children');
 
 var DEFAULT_CAPS = {
   controlBytes: 1024 * 1024,
@@ -38,6 +39,7 @@ var UNFINISHED = { downloading: 1, verifying: 1, 'awaiting-confirm': 1, installi
 // work in progress.
 var WORKING = { downloading: 1, verifying: 1, installing: 1, elevating: 1 };
 var GZIP_MIN = 18;
+var LONG_NAME_MAX = 4096;
 var NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
 var VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9.+~:_-]{0,63}$/;
 var ELF_MACHINES = { 3: 'x86', 8: 'mips', 40: 'arm', 62: 'x86_64', 183: 'aarch64', 243: 'riscv' };
@@ -187,6 +189,7 @@ function tarWalker(maxEntries, onEntry, onFile) {
   var mode = 'header';          // header | body | pad | end
   var entries = 0;
   var entry = null, left = 0, padLeft = 0, keep = null, keepLen = 0, junk = false;
+  var longName = null, longLink = null;   // from GNU 'L' and 'K' entries, for the next entry
 
   function zeroBlock() {
     for (var i = 0; i < 512; i++) if (hdr[i] !== 0) return false;
@@ -194,7 +197,13 @@ function tarWalker(maxEntries, onEntry, onFile) {
   }
 
   function header() {
-    if (zeroBlock()) { mode = 'end'; return; }
+    if (zeroBlock()) {
+      if (longName !== null || longLink !== null) {
+        throw reject(msg('srv.install.ipk.badTar', 'the ipk holds a damaged package archive'));
+      }
+      mode = 'end';
+      return;
+    }
     var sum = 0, i;
     for (i = 0; i < 512; i++) sum += (i >= 148 && i < 156) ? 32 : hdr[i];
     if (sum !== octal(hdr, 148, 156)) {
@@ -204,22 +213,41 @@ function tarWalker(maxEntries, onEntry, onFile) {
       throw reject(msg('srv.install.ipk.tooMany', 'the ipk holds too many files'));
     }
     var type = String.fromCharCode(hdr[156] || 48);
-    // Long names and extended attributes would need parsing that decides
-    // which path an entry really has; refusing them is safer than guessing.
-    if (type === 'L' || type === 'K' || type === 'x' || type === 'g' || type === 'X' ||
-        (hdr[124] & 0x80)) {
+    // pax headers can rewrite an entry's path, size and more; refusing them
+    // is safer than guessing which of those LG's installer honours.
+    if (type === 'x' || type === 'g' || type === 'X' || (hdr[124] & 0x80)) {
       throw reject(msg('srv.install.ipk.unsupported', 'the ipk uses a file format this installer does not read'));
     }
     var size = octal(hdr, 124, 136);
     if (isNaN(size)) {
       throw reject(msg('srv.install.ipk.badTar', 'the ipk holds a damaged package archive'));
     }
+    // GNU tar writes a path over 100 characters (Fruit Ninja has two of 101)
+    // as an 'L' entry whose body is the next entry's whole path, and a long
+    // link target as a 'K' entry. The next entry then goes through the same
+    // checks under that path, as LG's installer will unpack it there.
+    if (type === 'L' || type === 'K') {
+      if (size < 2 || size > LONG_NAME_MAX || (type === 'L' ? longName : longLink) !== null) {
+        throw reject(msg('srv.install.ipk.badTar', 'the ipk holds a damaged package archive'));
+      }
+      entry = { type: type, meta: true };
+      keepLen = 0;
+      keep = allocBuffer(size);
+      left = size;
+      padLeft = (512 - size % 512) % 512;
+      mode = 'body';
+      return;
+    }
     var name = cString(hdr, 0, 100);
     if (cString(hdr, 257, 262) === 'ustar') {
       var prefix = cString(hdr, 345, 500);
       if (prefix) name = prefix + '/' + name;
     }
-    entry = { name: name, type: type, size: size, link: cString(hdr, 157, 257) };
+    var link = cString(hdr, 157, 257);
+    if (longName !== null) name = longName;
+    if (longLink !== null) link = longLink;
+    longName = longLink = null;
+    entry = { name: name, type: type, size: size, link: link };
     var want = onEntry(entry);
     keepLen = 0;
     keep = want > 0 ? allocBuffer(want) : null;
@@ -229,7 +257,11 @@ function tarWalker(maxEntries, onEntry, onFile) {
   }
 
   function bodyDone() {
-    if (keep) onFile(entry, keep);
+    if (entry.meta) {
+      var text = cString(keep, 0, keep.length);
+      if (!text) throw reject(msg('srv.install.ipk.badTar', 'the ipk holds a damaged package archive'));
+      if (entry.type === 'L') longName = text; else longLink = text;
+    } else if (keep) onFile(entry, keep);
     keep = null;
     mode = padLeft ? 'pad' : 'header';
   }
@@ -271,7 +303,8 @@ function tarWalker(maxEntries, onEntry, onFile) {
       if (junk) {
         throw reject(msg('srv.install.ipk.badTar', 'the ipk holds a damaged package archive'));
       }
-      if (mode === 'body' || mode === 'pad' || (mode === 'header' && hdrLen > 0)) {
+      if (mode === 'body' || mode === 'pad' || (mode === 'header' && hdrLen > 0) ||
+          longName !== null || longLink !== null) {
         throw reject(msg('srv.install.ipk.truncated', 'the ipk is truncated'));
       }
     }
@@ -419,8 +452,12 @@ function linkInsideOwnId(segs, type, target) {
   return true;
 }
 
-function inspectData(file, member, cb) {
-  var apps = {}, appOrder = [], services = [], machines = [];
+/*
+ * opts.addon: also reads each app's addon.json, and looks for native code in
+ * every file of an app rather than only under bin/, as an add-on may have none.
+ */
+function inspectData(file, member, opts, cb) {
+  var apps = {}, appOrder = [], services = [], machines = [], addonJson = {};
 
   function addApp(id) {
     if (!apps[id]) { apps[id] = { id: id, title: id, version: '', icon: null }; appOrder.push(id); }
@@ -469,7 +506,15 @@ function inspectData(file, member, cb) {
       e.appId = segs[3];
       return e.size;
     }
-    if (regular && segs.length >= 6 && segs[4] === 'bin' && e.size >= 20) { e.tag = 'elf'; return 20; }
+    if (opts.addon && regular && segs.length === 5 && segs[4] === 'addon.json') {
+      if (e.size > caps.appinfoBytes) {
+        throw reject(msg('srv.install.ipk.badAddonJson', 'the ipk holds an unreadable addon.json for {id}', { id: segs[3] }));
+      }
+      e.tag = 'addonjson';
+      e.appId = segs[3];
+      return e.size;
+    }
+    if (regular && e.size >= 20 && (opts.addon || (segs.length >= 6 && segs[4] === 'bin'))) { e.tag = 'elf'; return 20; }
     return 0;
   }, function (e, body) {
     if (e.tag === 'elf') {
@@ -485,20 +530,26 @@ function inspectData(file, member, cb) {
       a.title = short(j.title) || e.appId;
       a.version = short(j.version, 64);
       a.icon = short(j.icon) || null;
+    } else if (e.tag === 'addonjson') {
+      addonJson[e.appId] = body.toString('utf8');
     }
   });
 
   streamTar(file, member.start, member.size, caps.dataBytes, walker, function (err) {
     if (err) return cb(err);
-    cb(null, { apps: appOrder.map(function (id) { return apps[id]; }), services: services, machines: machines });
+    cb(null, { apps: appOrder.map(function (id) { return apps[id]; }), services: services, machines: machines, addonJson: addonJson });
   });
 }
 
 /**
- * Reads what an ipk contains without unpacking it.
- * cb(errText|null, { package, version, apps, services, machines, cpuMismatch })
+ * Reads what an ipk contains without unpacking it. opts is optional; see
+ * inspectData for opts.addon, which adds addonJson, the text of each app's
+ * addon.json by app id.
+ * cb(errText|null, { package, version, apps, services, machines, cpuMismatch[, addonJson] })
  */
-function inspectIpk(file, cb) {
+function inspectIpk(file, opts, cb) {
+  if (typeof opts === 'function') { cb = opts; opts = {}; }
+  opts = opts || {};
   var closed = false, fd = null;
   function finish(err, info) {
     if (closed) return;
@@ -530,7 +581,7 @@ function inspectIpk(file, cb) {
           if (!control || !NAME_RE.test(control.Package || '') || !VERSION_RE.test(control.Version || '')) {
             return finish(reject(msg('srv.install.ipk.noControl', 'the ipk has no usable control file')));
           }
-          inspectData(file, members['data.tar.gz'], function (err5, data) {
+          inspectData(file, members['data.tar.gz'], opts, function (err5, data) {
             if (err5) return finish(err5);
             if (!data.apps.length && !data.services.length) {
               return finish(reject(msg('srv.install.ipk.empty', 'the ipk contains no app or service')));
@@ -540,14 +591,16 @@ function inspectIpk(file, cb) {
             if (tv && data.machines.length > 0) {
               mismatch = data.machines.indexOf(tv) < 0;
             }
-            finish(null, {
+            var info = {
               package: control.Package,
               version: control.Version,
               apps: data.apps,
               services: data.services,
               machines: data.machines,
               cpuMismatch: mismatch
-            });
+            };
+            if (opts.addon) info.addonJson = data.addonJson;
+            finish(null, info);
           });
         });
       });
@@ -564,10 +617,24 @@ function selfUpdating(name) {
   return false;
 }
 
+// LG ships a placeholder for a store app that is not installed (YouTube,
+// youtube.leanback.v4, is one on webOS 4): an appinfo.json of "type": "stub"
+// and version 0.0.1. It is not an app on the TV, so it does not block the real
+// one, such as YouTube Foxtended, from being installed over it.
+function isStub(dir) {
+  try {
+    var info = JSON.parse(fs.readFileSync(path.join(dir, 'appinfo.json'), 'utf8'));
+    return !!info && info.type === 'stub';
+  } catch (e) {
+    return false;
+  }
+}
+
 function systemHas(id) {
   var bases = (appsMod && appsMod.APP_BASES) || [];
   for (var i = 0; i < bases.length; i++) {
-    if (fs.existsSync(path.join(bases[i], id))) return true;
+    var dir = path.join(bases[i], id);
+    if (fs.existsSync(dir) && !isStub(dir)) return true;
   }
   return false;
 }
@@ -590,7 +657,7 @@ function checkIds(info) {
       return msg('srv.install.id.prefix', '{id} does not begin with the package name {package}', { id: id, package: pkg });
     }
     if (selfUpdating(id)) {
-      return msg('srv.install.id.self', '{id} must be updated from the Homebrew Channel', { id: id });
+      return msg('srv.install.id.self', '{id} updates itself, so it cannot be installed from here', { id: id });
     }
     var sys = (appsMod && appsMod.isProtected(id)) || false;
     for (var p = 0; p < SYSTEM_PREFIXES.length; p++) {
@@ -633,7 +700,7 @@ function parseDf(out) {
 }
 
 function freeBytes(cb) {
-  childProcess.execFile(dfPath, ['-k', stagingDir], { timeout: 5000 }, function (err, stdout) {
+  children.execFile(dfPath, ['-k', stagingDir], { timeout: 5000 }, function (err, stdout) {
     cb(err ? null : parseDf(stdout));
   });
 }
@@ -1128,7 +1195,7 @@ function elevateAll(services, cb) {
   (function next() {
     if (!services.length) return cb({ done: done, failed: failed });
     var name = services.shift();
-    childProcess.execFile(elevatePath, [name], { timeout: elevateTimeoutMs }, function (err, stdout, stderr) {
+    children.execFile(elevatePath, [name], { timeout: elevateTimeoutMs }, function (err, stdout, stderr) {
       if (err) {
         failed.push({
           service: name,
@@ -1264,6 +1331,48 @@ function installOwnPackage(file, version, cb) {
     });
 }
 
+/*
+ * A package already checked by its caller - an add-on, by lib/addons.js - put
+ * in place without a preview, as installOwnPackage does. info is
+ * inspectIpk's answer. cb(errText|null).
+ *
+ * The TV's installer is given a copy in the staging directory, named
+ * <package>.ipk, as for every other install: a webOS 10 TV answered "IPK
+ * Extraction Failure" to an add-on handed over from Glasshouse's own state
+ * directory under another name (#2376).
+ */
+function installPackage(file, info, cb) {
+  if (isBusy()) return cb(busyText());
+  if (updaterBusy()) return cb(busyText());
+  if (!info || !NAME_RE.test(String(info.package || ''))) return cb(installFailed(unknownError()));
+  ownPackageInstalling = true;
+  var staged = path.join(stagingDir, info.package + '.ipk');
+  function done(err) {
+    if (path.resolve(staged) !== path.resolve(file)) unlinkQuiet(staged);
+    ownPackageInstalling = false;
+    cb(err || null);
+  }
+  stageCopy(file, staged, function (copyErr) {
+    if (copyErr) return done(installFailed(errText(copyErr)));
+    runInstall({ file: staged, info: info }, done);
+  });
+}
+
+// file copied to dest, which is replaced. cb(err|null).
+function stageCopy(file, dest, cb) {
+  if (path.resolve(file) === path.resolve(dest)) return cb(null);
+  var settled = false;
+  function end(err) { if (!settled) { settled = true; cb(err || null); } }
+  try { mkdirp(path.dirname(dest)); } catch (e) { return end(e); }
+  unlinkQuiet(dest);
+  var from = fs.createReadStream(file);
+  var to = fs.createWriteStream(dest);
+  from.on('error', function (e) { to.destroy(); unlinkQuiet(dest); end(e); });
+  to.on('error', function (e) { from.destroy(); unlinkQuiet(dest); end(e); });
+  to.on('close', function () { end(null); });
+  from.pipe(to);
+}
+
 function init(opts) {
   opts = opts || {};
   if (job && job.timer) clearTimeout(job.timer);
@@ -1306,6 +1415,7 @@ module.exports = {
   touchUpload: touchUpload,
   recover: recover,
   installOwnPackage: installOwnPackage,
+  installPackage: installPackage,
   SELF_UPDATING: SELF_UPDATING,
   NAME_RE: NAME_RE,
   cmpVer: cmpVer,

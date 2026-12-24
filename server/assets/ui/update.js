@@ -7,6 +7,18 @@ const REPO = 'https://github.com/rorygallagher2024/glasshouse';
 // 0.80.1+55e51e5.dirty; releases and the updater know only the part before it.
 const bareVersion = v => String(v || '').split('+')[0];
 
+// The Server tab's About, from any tab's footer.
+function openAbout() {
+  q('about-modal-body').innerHTML = q('srv-about').innerHTML;
+  aboutHouse(q('about-modal-body').querySelector('.srv-about-art'));
+  setModalOpen(q('about-modal'), q('about-modal-close'));
+}
+
+function closeAbout() {
+  setModalClose(q('about-modal'));
+  q('about-modal-body').innerHTML = '';
+}
+
 function setVersion(v) {
   const el = q('version');
   if (!v || el.dataset.v === v) return;   // static between restarts, so set it once
@@ -37,7 +49,11 @@ function renderUpdate(d) {
   const inst = q('upd-install'), roll = q('upd-rollback'), chk = q('upd-check');
   updInstalled = d.installed;
   updViaHomebrewChannel = !!d.viaHomebrewChannel;
-  q('upd-title').textContent = t('server.version', 'Version {version}', { version: d.installed });
+  // The release, large; a local build's own part (after +) small beside it.
+  const plus = String(d.installed || '').indexOf('+');
+  q('upd-title').textContent = plus < 0 ? (d.installed || '\u2014') : d.installed.slice(0, plus);
+  q('upd-build').textContent = plus < 0 ? '' : d.installed.slice(plus);
+  q('upd-build').hidden = plus < 0;
 
   const working = d.state === 'checking' || d.state === 'downloading' || d.state === 'installing';
   pill.className = 'pill ' + (d.state === 'error' ? 'bad'
@@ -67,6 +83,16 @@ function renderUpdate(d) {
     disabled: !d.writable
   });
 
+  if (typeof d.askOnTv === 'boolean') {
+    updateToggle('upd-asktv', {
+      cls: d.askOnTv ? 'good' : 'idle',
+      label: d.askOnTv ? t('common.on', 'On') : t('common.off', 'Off'),
+      on: d.askOnTv,
+      disabled: !d.writable
+    });
+    q('upd-asktv-row').hidden = !d.autoCheck;
+  }
+
   // Answers from actions that predate the setting leave it as it was.
   if (typeof d.tvUpdatesBlocked === 'boolean') {
     updateToggle('upd-tvblock', {
@@ -75,6 +101,32 @@ function renderUpdate(d) {
       on: d.tvUpdatesBlocked,
       disabled: !d.writable
     });
+  }
+
+  // LG's updater itself: only beside blocked updates, and where the TV has it. An action's answer may leave it out.
+  const lgu = q('upd-lgupdater-row');
+  if (lgu && d.tvUpdaterStopped !== undefined) {
+    lgu.hidden = typeof d.tvUpdaterStopped !== 'boolean' || !(d.tvUpdatesBlocked || d.tvUpdaterStopped);
+    updateToggle('upd-lgupdater', {
+      cls: d.tvUpdaterStopped ? 'good' : 'idle',
+      label: d.tvUpdaterStopped ? t('common.on', 'On') : t('common.off', 'Off'),
+      on: !!d.tvUpdaterStopped,
+      disabled: !d.writable
+    });
+  }
+
+  // LG's switch for store apps updating by themselves: only where the TV has it.
+  const appRow = q('upd-appauto-row');
+  if (appRow && d.appAutoUpdate !== undefined) {
+    appRow.hidden = typeof d.appAutoUpdate !== 'boolean';
+    if (typeof d.appAutoUpdate === 'boolean') {
+      updateToggle('upd-appauto', {
+        cls: d.appAutoUpdate ? 'good' : 'idle',
+        label: d.appAutoUpdate ? t('common.on', 'On') : t('common.off', 'Off'),
+        on: d.appAutoUpdate,
+        disabled: !d.writable
+      });
+    }
   }
 
   // null until the server's first attempt ends; absent from older servers.
@@ -90,8 +142,8 @@ function renderUpdate(d) {
     updateToggle('srv-devtools', {
       cls: isOff ? 'idle' : isOpen ? (d.devtools === 'open' ? 'bad' : 'warn') : 'good',
       label: isOff ? t('server.devtools.off', 'Not running')
-        : isOpen ? t('server.devtools.open', 'Open to the network')
-        : t('server.devtools.closed', 'Closed to the network'),
+        : isOpen ? t('server.devtools.open', 'Open')
+        : t('server.devtools.closed', 'Closed'),
       on: isOpen,
       disabled: !d.writable || isOff
     });
@@ -113,6 +165,19 @@ function renderUpdate(d) {
       on: d.prometheusEnabled,
       disabled: !d.writable
     });
+  }
+  if (typeof d.screenGlowAllowed === 'boolean') {
+    // A TV with no capture service has nothing to switch: the row says so.
+    const none = d.screenGlowSupported === false;
+    q('srv-glow').hidden = none;
+    q('srv-glow-none').hidden = !none;
+    updateToggle('srv-glow', {
+      cls: d.screenGlowAllowed ? 'good' : 'idle',
+      label: d.screenGlowAllowed ? t('common.on', 'On') : t('common.off', 'Off'),
+      on: d.screenGlowAllowed,
+      disabled: !d.writable
+    });
+    glowAllowed(d.screenGlowAllowed && !none, !none);
   }
   if (d.watchHistory) {
     updateToggle('srv-watch', {
@@ -162,7 +227,66 @@ function renderUpdate(d) {
     }
   }
 
-  msg.textContent = (d.state === 'error' || d.state === 'offline') ? (d.error || t('server.checkFailed', 'the check failed'))
+  renderExpFast(d.screen120, d.writable);
+
+  const pbRow = q('exp-palmbus-row');
+  if (pbRow) {
+    const pb = d.palmbus;
+    const showPb = !!(pb && pb.available && (pb.standing !== 'tried' || pb.off || pb.setting === false));
+    pbRow.hidden = !showPb;
+    if (showPb) {
+      updateToggle('exp-palmbus', {
+        cls: pb.on ? 'good' : 'idle',
+        label: pb.on ? t('common.on', 'On') : t('common.off', 'Off'),
+        on: pb.on,
+        disabled: !d.writable
+      });
+      const parts = [];
+      // The reason, and what goes the usual way, are for a report (pb.report.details), not this line.
+      if (pb.off) parts.push(t('server.experimental.palmbus.off', 'It switched itself off after problems on this TV. Switch it on to try again.'));
+      else if (pb.setting === null) parts.push(pb.byDefault
+        ? t('server.experimental.palmbus.defaultOn', 'On by default for this TV\u2019s webOS version.')
+        : t('server.experimental.palmbus.defaultOff', 'Off by default for this TV\u2019s webOS version.'));
+      else parts.push(pb.setting
+        ? t('server.experimental.palmbus.switchedOn', 'Switched on.')
+        : t('server.experimental.palmbus.switchedOff', 'Switched off.'));
+      const note = q('exp-palmbus-note');
+      note.textContent = parts.join(' ');
+      if (pb.setting !== null && d.writable) {
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.className = 'link-btn';
+        back.textContent = t('server.experimental.palmbus.useDefault', 'Use the default');
+        back.onclick = () => setExpPalmbus('default');
+        note.appendChild(document.createTextNode(' '));
+        note.appendChild(back);
+      }
+      q('exp-palmbus-compat').innerHTML = pb.standing === 'untried' && pb.report
+        ? homeCompatNote(t('server.experimental.palmbus.untried', 'Not yet reported working on webOS {version}. If anything stops working while it is on, switch it off, and let us know either way.', { version: pb.webos || '?' }), pb.report)
+        : '';
+    }
+  }
+
+  const pointerRow = q('srv-touchpad');
+  if (pointerRow && d.pointer) {
+    pointerRow.hidden = !d.pointer.supported;
+    updateToggle('exp-pointer', {
+      cls: d.pointer.enabled ? 'good' : 'idle',
+      label: d.pointer.enabled ? t('common.on', 'On') : t('common.off', 'Off'),
+      on: d.pointer.enabled,
+      disabled: !d.writable
+    });
+    q('exp-pointer-settings').hidden = !d.pointer.enabled;
+    q('exp-pointer-transport').value = d.pointer.transport;
+    q('exp-pointer-transport').disabled = !d.writable;
+    const rate = q('exp-pointer-rate');
+    if (!rate.options.length) [60, 120, 240].forEach(n => rate.add(new Option(t('server.experimental.pointer.rate.value', '{n} updates per second', { n }), String(n))));
+    rate.value = String(d.pointer.updatesPerSecond);
+    rate.disabled = !d.writable;
+    applyPointerSettings(Object.assign({ allowControl: !!d.writable }, d.pointer));
+  }
+
+  msg.textContent = (d.state === 'error' || d.state === 'offline') ? sentence(d.error || t('server.checkFailed', 'the check failed'))
     : d.state === 'installed' ? t('server.installed', 'Installed. The server is restarting - this page reconnects on its own.')
     : updArrival;
 
@@ -188,23 +312,40 @@ function renderUpdate(d) {
   }
 }
 
-// What each release since the installed one brings: the summary at the top of
-// its notes. Older releases have none, and are counted instead.
+// Release notes: what each release since the installed one brings, while an
+// update is out, then the installed release and those before it. Each shows
+// the summary at the top of its notes. Newer releases without one are counted.
 function renderWhatsNew(d) {
-  const box = q('upd-new');
+  const box = q('upd-new'), row = q('upd-notes-row');
   if (!box) return;
-  const list = (d.available && d.whatsNew) || [];
-  box.hidden = !list.length;
-  if (!list.length) { box.innerHTML = ''; return; }
-  const more = d.whatsNewMore || 0;
-  box.innerHTML = `<div class="upd-new-h">${esc(t('server.whatsNew', 'What\u2019s new'))}</div>` +
-    list.map(r => `<div class="upd-new-r">
-      <p><span class="upd-new-v">v${esc(r.version)}</span>${esc(r.summary)}</p>
+  const newer = (d.available && d.whatsNew) || [];
+  const recent = d.recent || [];
+  const installed = bareVersion(d.installed);
+  const list = newer.map(r => Object.assign({ tag: 'new' }, r))
+    .concat(recent.map(r => Object.assign({ tag: r.version === installed ? 'installed' : '' }, r)));
+  if (row) row.hidden = !list.length;
+  if (!list.length) { setNotesHtml(box, ''); return; }
+  const more = (d.available && d.whatsNewMore) || 0;
+  const tag = r => r.tag === 'new' ? `<span class="app-badge warn">${esc(t('server.notes.new', 'New'))}</span>`
+    : r.tag === 'installed' ? `<span class="app-badge good">${esc(t('community.installed', 'Installed'))}</span>` : '';
+  setNotesHtml(box, `<div class="upd-new-h">${esc(t('server.releaseNotes', 'Release notes'))}</div>` +
+    list.map(r => `<div class="upd-new-r${r.tag ? ' ' + r.tag : ''}">
+      <div class="upd-new-top"><span class="upd-new-v">v${esc(r.version)}</span>${tag(r)}</div>
+      <p>${esc(r.summary)}</p>
       ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(t('server.fullNotes', 'Full release notes'))}</a>` : ''}
     </div>`).join('') +
-    (more ? `<div class="upd-new-r"><a href="${esc(REPO + '/releases')}" target="_blank" rel="noopener">${esc(more === 1
+    `<div class="upd-new-more">` + (more ? `<a href="${esc(REPO + '/releases')}" target="_blank" rel="noopener">${esc(more === 1
       ? t('server.whatsNew.moreOne', 'And 1 more release')
-      : t('server.whatsNew.more', 'And {n} more releases', { n: more }))}</a></div>` : '');
+      : t('server.whatsNew.more', 'And {n} more releases', { n: more }))}</a>`
+      : `<a href="${esc(REPO + '/releases')}" target="_blank" rel="noopener">${esc(t('server.allReleases', 'All releases'))}</a>`) + `</div>`);
+}
+
+// The notes are drawn again on every answer: set only when changed, so a
+// link being hovered or a selection is not lost.
+function setNotesHtml(el, html) {
+  if (el.updHtml === html) return;
+  el.innerHTML = html;
+  el.updHtml = html;
 }
 
 function renderServerHealth(dm) {
@@ -221,7 +362,7 @@ function renderServerHealth(dm) {
   if (bMem) {
     if (dm.rss) {
       const rssMb = Math.round(dm.rss / 1048576);
-      bMem.textContent = t('server.health.memBadge', '{n} MB RAM', { n: rssMb });
+      bMem.textContent = t('server.health.memory', '{n} MB of memory', { n: rssMb });
       bMem.title = t('server.health.memTooltip', 'Memory (RSS)');
       bMem.hidden = false;
     } else {
@@ -236,7 +377,7 @@ function renderServerHealth(dm) {
       const upStr = dd ? t('metrics.uptime.days', '{d}d {h}h {m}m', { d: dd, h: hh, m: mm })
         : (hh ? t('metrics.uptime.hours', '{h}h {m}m', { h: hh, m: mm })
         : t('server.health.uptimeMins', '{m}m', { m: mm || 1 }));
-      bUp.textContent = t('server.health.up', 'Up {time}', { time: upStr });
+      bUp.textContent = t('server.health.running', 'Running for {time}', { time: upStr });
       bUp.title = t('server.health.uptimeTooltip', 'Process uptime');
       bUp.hidden = false;
     } else {
@@ -448,10 +589,33 @@ async function toggleTvUpdates() {
   if (r && r.ok) renderUpdate(r); else loadUpdate();
 }
 
+async function toggleTvUpdater() {
+  const b = q('upd-lgupdater');
+  const stop = !b.dataset.on;
+  if (stop && !confirm(t('server.tvUpdater.confirm', "Stop LG's updater? LG's Software Update page and updates from USB won't work until this is switched off again."))) return;
+  b.disabled = true;
+  const r = await sendCommand('stopTvUpdater', stop);
+  if (r && r.ok) renderUpdate(r); else loadUpdate();
+}
+
+async function toggleAppAutoUpdate() {
+  const b = q('upd-appauto');
+  b.disabled = true;
+  const r = await sendCommand('appAutoUpdate', !b.dataset.on);
+  if (r && r.ok) renderUpdate(r); else loadUpdate();
+}
+
 async function toggleAutoCheck() {
   const b = q('upd-auto');
   b.disabled = true;
   const r = await sendCommand('updateAutoCheck', !b.dataset.on);
+  if (r && r.ok) renderUpdate(r); else loadUpdate();
+}
+
+async function toggleAskOnTv() {
+  const b = q('upd-asktv');
+  b.disabled = true;
+  const r = await sendCommand('updateAskOnTv', !b.dataset.on);
   if (r && r.ok) renderUpdate(r); else loadUpdate();
 }
 
@@ -706,14 +870,30 @@ async function saveDashboardPort() {
   }
 }
 
-// Advanced stays open in this browser once opened.
-(function rememberServerAdvanced() {
-  const adv = q('srv-adv');
-  if (!adv) return;
-  try { if (localStorage.getItem('srvAdvOpen') === '1') adv.open = true; } catch (e) {}
-  adv.addEventListener('toggle', () => {
-    try { localStorage.setItem('srvAdvOpen', adv.open ? '1' : '0'); } catch (e) {}
+// The Server tab's sub-tabs: 'general' or 'advanced'. The one last chosen in
+// this browser is shown again; Advanced used to be a section left open here.
+let serverSubView = 'general';
+
+function setServerSubView(view, keep) {
+  serverSubView = view === 'advanced' ? 'advanced' : 'general';
+  const pane = q('serverpane');
+  if (pane) pane.setAttribute('data-server-view', serverSubView);
+  document.querySelectorAll('#server-subnav button[data-server-view]').forEach(b => {
+    b.classList.toggle('on', b.getAttribute('data-server-view') === serverSubView);
   });
+  if (typeof syncSubtabs === 'function') syncSubtabs(q('server-subnav'));
+  if (keep === false) return;
+  try { localStorage.setItem('serverView', serverSubView); } catch (e) {}
+}
+
+(function restoreServerSubView() {
+  let view = null;
+  try {
+    view = localStorage.getItem('serverView');
+    if (!view && localStorage.getItem('srvAdvOpen') === '1') view = 'advanced';
+    localStorage.removeItem('srvAdvOpen');
+  } catch (e) {}
+  if (view) setServerSubView(view, false);
 })();
 
 async function togglePrometheus() {
@@ -727,6 +907,13 @@ async function toggleWatchTime() {
   const b = q('srv-watch');
   b.disabled = true;
   const r = await sendCommand('setHistoryEnabled', !b.dataset.on);
+  if (r && r.ok) renderUpdate(r); else loadUpdate();
+}
+
+async function toggleScreenGlowAllowed() {
+  const b = q('srv-glow');
+  b.disabled = true;
+  const r = await sendCommand('setScreenGlowAllowed', !b.dataset.on);
   if (r && r.ok) renderUpdate(r); else loadUpdate();
 }
 
@@ -868,6 +1055,61 @@ async function toggleExpScreensaver() {
   if (r && r.ok) renderUpdate(r); else loadUpdate();
 }
 
+// 120 frames a second (lib/fastscreen.js): only on a TV it was found possible on.
+function renderExpFast(fast, writable) {
+  const row = q('exp-fast-row'), note = q('exp-fast-note');
+  if (!row) return;
+  row.hidden = !(fast && fast.offered);
+  if (row.hidden) return;
+  updateToggle('exp-fast', {
+    cls: fast.on ? 'good' : 'idle',
+    label: fast.on ? t('common.on', 'On') : t('common.off', 'Off'),
+    on: fast.on,
+    disabled: !writable
+  });
+  note.textContent = fast.stopped ? t('server.experimental.fast.stopped', 'Left off, as the TV restarted soon after it was last switched on. Switch it on to try again.')
+    : fast.pending === 'failed' ? t('server.experimental.fast.failed', "The TV's software did not allow the change.")
+    : fast.pending === 'standby' ? t('server.experimental.fast.standby', 'To finish, put the TV in standby for two minutes. This is needed after each restart of the TV.')
+    : fast.pending === 'restart' ? t('server.experimental.fast.restart', 'Restart the TV to finish switching it off.')
+    : '';
+  note.hidden = !note.textContent;
+}
+
+async function toggleExpFast() {
+  const b = q('exp-fast'), on = !b.dataset.on;
+  if (on && !confirm(t('server.experimental.fast.confirm', 'Switch on 120 frames a second? It has been tried on few TVs so far. If anything goes wrong, restart the TV.'))) return;
+  b.disabled = true;
+  const r = await sendCommand('setScreen120Hz', on);
+  if (r && r.ok) renderUpdate(r); else loadUpdate();
+}
+
+async function setExpPalmbus(value) {
+  const b = q('exp-palmbus');
+  b.disabled = true;
+  const r = await sendCommand('setLunaViaPalmbus', value);
+  if (r && r.ok) renderUpdate(r); else loadUpdate();
+}
+
+function toggleExpPalmbus() { setExpPalmbus(!q('exp-palmbus').dataset.on); }
+
+async function toggleExpPointer() {
+  const b = q('exp-pointer');
+  b.disabled = true;
+  const r = await sendCommand('setPointerEnabled', !b.dataset.on);
+  if (r && r.ok) renderUpdate(r); else loadUpdate();
+}
+
+async function savePointerSettings() {
+  const transport = q('exp-pointer-transport'), rate = q('exp-pointer-rate');
+  transport.disabled = rate.disabled = true;
+  const r = await sendCommand('setPointerSettings', {
+    transport: transport.value, updatesPerSecond: Number(rate.value)
+  });
+  if (r && r.ok) renderUpdate(r); else loadUpdate();
+}
+q('exp-pointer-transport').addEventListener('change', savePointerSettings);
+q('exp-pointer-rate').addEventListener('change', savePointerSettings);
+
 async function toggleNetworkDebugger() {
   const b = q('srv-devtools');
   b.disabled = true;
@@ -915,7 +1157,7 @@ async function toggleTvApp() {
   btn.textContent = adding ? t('server.tvApp.adding', 'Adding\u2026') : t('server.tvApp.removing', 'Removing\u2026');
   const r = await sendCommand(adding ? 'tvAppInstall' : 'tvAppRemove');
   tvAppBusy = false;
-  if (!r || !r.ok) q('upd-msg').textContent = (r && r.error) || t('server.tvApp.failed', 'Could not change it.');
+  if (!r || !r.ok) q('upd-msg').textContent = sentence((r && r.error) || t('server.tvApp.failed', 'Could not change it.'));
   loadTvApp();
 }
 
@@ -932,5 +1174,5 @@ async function rollbackUpdate() {
   updBusy = false;
   updProg.show(false);
   await loadUpdate();
-  q('upd-msg').textContent = r.error || t('server.rollbackFailed', 'The rollback failed.');
+  q('upd-msg').textContent = sentence(r.error || t('server.rollbackFailed', 'The rollback failed.'));
 }

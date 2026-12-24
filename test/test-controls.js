@@ -2,6 +2,7 @@
  * test/test-controls.js - Unit tests for TV control dispatching and validation
  */
 
+require('./fake-clock').install();
 var assert = require('assert');
 var controls = require('../server/lib/controls');
 var INPUTS = require('../server/lib/names').INPUTS;
@@ -158,6 +159,31 @@ console.log('Running test-controls.js ...');
   console.log('  ✓ Action parameters and power safety validations enforce strict rules');
 })();
 
+// Screen off among the energy saving steps leaves the chosen step alone, and
+// another step brings the screen back.
+(function () {
+  var calls = [], power = 'Active', canTurnOff = true;
+  function names() { return calls.map(function (c) { return c.uri.split('/').pop() + (c.payload.settings ? ':' + c.payload.settings.energySaving : ''); }); }
+  controls.init({ config: { allowControl: true }, inputs: INPUTS, luna: function (uri, payload, cb) {
+    calls.push({ uri: uri, payload: payload });
+    if (/turnOffScreen$/.test(uri)) { if (canTurnOff) power = 'Screen Off'; return cb({ returnValue: canTurnOff }); }
+    if (/turnOnScreen$/.test(uri)) power = 'Active';
+    cb(/getPowerState$/.test(uri) ? { returnValue: true, state: power } : { returnValue: true });
+  } });
+  var ok = 0;
+  function send(v) { calls = []; controls.doControl('energySaving', v, function (res) { if (res.ok) ok++; }); return names(); }
+  assert.deepEqual(send('screen_off'), ['turnOffScreen'], 'the step is not written over');
+  assert.deepEqual(send('min'), ['setSystemSettings:min', 'getPowerState', 'turnOnScreen']);
+  assert.deepEqual(send('max'), ['setSystemSettings:max'], 'only once');
+  send('screen_off');
+  power = 'Active';
+  assert.deepEqual(send('max'), ['setSystemSettings:max', 'getPowerState'], 'nothing to bring back once woken');
+  canTurnOff = false;
+  assert.deepEqual(send('screen_off'), ['turnOffScreen', 'setSystemSettings:screen_off'], 'LG\'s step where the TV cannot turn the screen off by itself');
+  assert.strictEqual(ok, 6);
+})();
+console.log('  \u2713 Screen off among the energy saving steps keeps the step chosen');
+
 // 4. Execution and Luna service dispatch
 (function testLunaDispatch() {
   var lastCall = null;
@@ -220,6 +246,14 @@ console.log('Running test-controls.js ...');
     assert.strictEqual(res.ok, true);
     assert.strictEqual(lastCall.uri, 'com.webos.applicationManager/launch');
     assert.strictEqual(lastCall.payload.id, 'com.webos.app.hdmi2');
+  });
+
+  // Sound test
+  controls.doControl('soundTest', null, function (res) {
+    assert.strictEqual(res.ok, true);
+    assert.strictEqual(lastCall.uri, 'com.webos.applicationManager/launch');
+    assert.strictEqual(lastCall.payload.id, 'com.webos.app.customersupport');
+    assert.deepEqual(lastCall.payload.params, { target: 'soundTest' });
   });
 
   // Launch app by title resolution
@@ -519,6 +553,46 @@ console.log('Running test-controls.js ...');
   console.log('  ✓ homeAutoLaunch and quickBoot coordinate with Glasshouse Home');
 })();
 
+(function testNightlyRefreshControl() {
+  var written = null;
+  var setEnabledVal = null;
+  var cacheCleared = 0;
+  var mockResettime = {
+    _supported: false,
+    supported: function () { return this._supported; },
+    setEnabled: function (val, cb) { setEnabledVal = val; cb({ ok: true }); }
+  };
+
+  controls.init({
+    config: { allowControl: true },
+    resettime: mockResettime,
+    writeSettings: function (patch, cb) { written = patch; cb(null); },
+    telemetry: { clearCache: function () { cacheCleared++; } }
+  });
+
+  // Unsupported TV
+  controls.doControl('nightlyRefresh', true, function (res) {
+    assert.strictEqual(res.ok, false);
+    assert.strictEqual(res.error.indexOf('not supported') !== -1, true);
+  });
+
+  // Supported TV
+  mockResettime._supported = true;
+  controls.doControl('nightlyRefresh', true, function (res) {
+    assert.strictEqual(res.ok, true);
+    assert.deepEqual(written, { nightlyRefresh: true });
+    assert.strictEqual(setEnabledVal, true);
+    assert.strictEqual(cacheCleared, 1);
+  });
+
+  controls.doControl('nightlyRefresh', false, function (res) {
+    assert.strictEqual(res.ok, true);
+    assert.deepEqual(written, { nightlyRefresh: false });
+    assert.strictEqual(setEnabledVal, false);
+  });
+  console.log('  ✓ nightlyRefresh control enforces support and toggles settings');
+})();
+
 // A notification's type is LG's toast type, and ":icon:" opening its text an icon
 (function testToastIcon() {
   var fs = require('fs');
@@ -621,6 +695,33 @@ console.log('Running test-controls.js ...');
   assert.ok(/^rcu right: queued \d+ ms, luna 31 ms, ok$/.test(debugs[0]), debugs[0]);
   assert.ok(/^rcu home: queued \d+ ms, luna 31 ms, ok$/.test(debugs[1]), debugs[1]);
   console.log('  ✓ remote keys and Home use the urgent luna path and log their timing');
+
+  // With Glasshouse Bar chosen, Home opens the Bar, with a press of its own (#1537).
+  // Its timing is logged as Home's is; node 0.10 has no console.debug.
+  var debugBefore = console.debug;
+  console.debug = function () {};
+  var barOn = true, beside = '';
+  urgent.length = 0;
+  controls.init({ homeBar: { APP: 'com.tvweb.homebar', enabled: function () { return barOn; }, besideHome: function () { return beside; } } });
+  controls.doControl('rcu', 'home', function (res) { assert.strictEqual(res.ok, true); });
+  var opened = JSON.parse(urgent[0].split(' ').slice(1).join(' '));
+  assert.strictEqual(opened.id, 'com.tvweb.homebar');
+  assert.strictEqual(opened.params.glasshouse, 'bar');
+  assert.ok(opened.params.press > 0, 'a press id of its own');
+  assert.strictEqual(opened.params.home, undefined);
+  barOn = false;
+  urgent.length = 0;
+  controls.doControl('rcu', 'home', function () {});
+  assert.deepEqual(urgent, ['com.webos.applicationManager/launch {"id":"com.webos.app.home"}'], 'LG\'s Home with the Bar not chosen');
+  // Beside Glasshouse Home, where its Home button opens the Bar (#1699).
+  beside = 'com.webos.app.home';
+  urgent.length = 0;
+  controls.doControl('rcu', 'home', function () {});
+  opened = JSON.parse(urgent[0].split(' ').slice(1).join(' '));
+  assert.strictEqual(opened.id, 'com.tvweb.homebar');
+  assert.strictEqual(opened.params.home, 'com.webos.app.home', 'the Home a further press opens');
+  console.debug = debugBefore;
+  console.log('  ✓ with Glasshouse Bar chosen, Home opens the Bar rather than LG\'s Home');
 })();
 
 // With LG's on-screen keyboard up, the D-pad, OK and Back go to the remote's
@@ -638,7 +739,8 @@ console.log('Running test-controls.js ...');
       telemetry: { clearCache: function () {} },
       luna: function (uri, payload, cb) { cb({ returnValue: true }); },
       lunaUrgent: function (uri, payload, cb) { urgent.push(uri + ' ' + JSON.stringify(payload)); cb({ returnValue: true }); },
-      keyboardVisible: function () { return keyboardUp; }
+      keyboardVisible: function () { return keyboardUp; },
+      guideSwapped: function () { return true; }
     });
   }
   fs.openSync = function () { return 99; };
@@ -651,15 +753,19 @@ console.log('Running test-controls.js ...');
   ['up', 'down', 'left', 'right', 'ok', 'back'].forEach(function (k) {
     controls.doControl('rcu', k, function (r) { answers.push(r); });
   });
+  // Guide, for a remote whose Guide button sends List pressed.
+  keyboardUp = false;
+  controls.doControl('rcu', 'guide', function (r) { answers.push(r); });
+  keyboardUp = true;
   // After the releases, which follow each press by 50 ms.
   setTimeout(function () {
     fs.openSync = realOpen;
     fs.writeSync = realWrite;
     fs.closeSync = realClose;
     console.debug = realDebug;
-    assert.deepEqual(pressed, [103, 108, 105, 106, 28, 412], 'evdev presses on the remote device');
+    assert.deepEqual(pressed, [103, 108, 105, 106, 28, 412, 787], 'evdev presses on the remote device');
     assert.deepEqual(urgent, [], 'no network input key while the keyboard is up');
-    assert.strictEqual(answers.length, 6);
+    assert.strictEqual(answers.length, 7);
     assert.ok(answers.every(function (r) { return r.ok === true; }));
 
     // The power-off test below runs meanwhile with its own luna; only the
@@ -766,6 +872,56 @@ console.log('Running test-controls.js ...');
   console.log('  ✓ Play / Pause sends pause or play from the pipe, and in turn with no pipe');
 })();
 
+// 5b. screensaverEntities control validation and delegation
+(function testScreensaverEntities() {
+  var savedArgs = null;
+  var cleared = 0;
+  controls.init({
+    config: { allowControl: true },
+    telemetry: { clearCache: function () { cleared++; } },
+    screensavers: {
+      setSaverEntities: function (id, ents, cb) {
+        savedArgs = { id: id, ents: ents };
+        cb({ ok: true });
+      }
+    }
+  });
+  controls.doControl('screensaverEntities', { saver: 'ambient' }, function (res) {
+    assert.strictEqual(res.ok, false);
+    assert.ok(/requires saver and entities/.test(res.error));
+  });
+  controls.doControl('screensaverEntities', { saver: 'ambient', entities: { climate: 'sensor.temp' } }, function (res) {
+    assert.strictEqual(res.ok, true);
+  });
+  assert.deepEqual(savedArgs, { id: 'ambient', ents: { climate: 'sensor.temp' } });
+  assert.strictEqual(cleared, 1);
+  console.log('  ✓ screensaverEntities validates arguments and delegates to screensavers');
+})();
+
+(function testOpenChannel() {
+  var calls = [];
+  controls.init({
+    config: { allowControl: true },
+    luna: function (uri, payload, cb) {
+      calls.push({ uri: uri, payload: payload });
+      cb({ returnValue: true });
+    },
+    clearLunaCache: function () {},
+    telemetry: { clearCache: function () {} }
+  });
+  controls.doControl('openChannel', '', function (res) {
+    assert.strictEqual(res.ok, false);
+  });
+  assert.strictEqual(calls.length, 0);
+  controls.doControl('openChannel', '7_141_101_101_2050_6943_2', function (res) {
+    assert.strictEqual(res.ok, true);
+  });
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].uri, 'com.webos.service.apiadapter/tv/openChannel');
+  assert.deepEqual(calls[0].payload, { channelId: '7_141_101_101_2050_6943_2' });
+  console.log('  ✓ openChannel validates channelId and calls apiadapter/tv/openChannel');
+})();
+
 console.log('ALL test-controls.js assertions passed!\n');
 
 // 6. A powerOff answered with a failure is read back before trying again
@@ -780,7 +936,10 @@ console.log('ALL test-controls.js assertions passed!\n');
   function next(i) {
     if (i === cases.length) {
       done = i;
-      return console.log('  ✓ a powerOff answered with a failure counts as done once the TV is switching off');
+      console.log('  ✓ a powerOff answered with a failure counts as done once the TV is switching off');
+      assert.strictEqual(done, cases.length, 'every powerOff case answered');
+      process.exit(0);
+      return;
     }
     var c = cases[i], calls = [];
     controls.init({

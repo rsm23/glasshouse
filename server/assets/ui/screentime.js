@@ -1,4 +1,5 @@
 // Screen-time limits, on the Advanced tab. Counted by watch time (history.js).
+// Also power off when the remote isn't used (lib/idlepoweroff), in the same section.
 
 const ST_DAILY_MINUTES = [0, 30, 60, 90, 120, 180, 240, 300, 360, 480];
 const ST_APP_MINUTES = [15, 30, 45, 60, 90, 120, 180, 240];
@@ -56,7 +57,13 @@ function renderScreenTime(d) {
   stOptions(q('st-daily'), ST_DAILY_MINUTES, s.dailyMinutes, stMinutesLabel);
   for (const [id, v] of [['st-bed-from', s.bedtimeStart], ['st-bed-to', s.bedtimeEnd]]) {
     const el = q(id);
-    if (document.activeElement !== el) el.value = v;
+    if (!v || !el.contains(document.activeElement)) el.value = v;
+  }
+  const hasBedAny = Boolean(s.bedtimeStart || s.bedtimeEnd);
+  const hasBedBoth = Boolean(s.bedtimeStart && s.bedtimeEnd);
+  if (q('st-bed-clear')) {
+    q('st-bed-clear').hidden = !hasBedAny;
+    q('st-bed-clear').disabled = off;
   }
   const actions = (sel, list, v) => {
     sel.innerHTML = list.map(a => `<option value="${a}">${esc(stActionLabel(a))}</option>`).join('');
@@ -97,10 +104,17 @@ function renderScreenTime(d) {
     free.map(c => `<option value="${esc(c.key)}">${esc(stName(c))}</option>`).join('');
   q('st-add').disabled = off || !free.length;
 
+  q('st-daily-row').hidden = !s.enabled;
+  q('st-bed-row').hidden = !s.enabled;
+  q('st-apps-row').hidden = !s.enabled;
+  q('st-action-row').hidden = !s.enabled || (!s.dailyMinutes && !hasBedBoth);
+  q('st-app-action-row').hidden = !s.enabled || !limited.length;
+
   for (const id of ['st-daily', 'st-bed-from', 'st-bed-to', 'st-action', 'st-app-action']) q(id).disabled = off;
 }
 
 async function loadScreenTime() {
+  loadIdleOff();
   try {
     const d = await (await fetch(api('/api/screentime'), { cache: 'no-store' })).json();
     if (d.ok) renderScreenTime(d);
@@ -130,4 +144,66 @@ function toggleScreenTime() {
 function addScreenTimeApp(key) {
   if (!key || !screenTime) return;
   saveScreenTime({ apps: Object.assign({}, screenTime.settings.apps, { [key]: 60 }) });
+}
+
+function clearBedtime() {
+  if (q('st-bed-from')) q('st-bed-from').value = '';
+  if (q('st-bed-to')) q('st-bed-to').value = '';
+  saveScreenTime({ bedtimeStart: '', bedtimeEnd: '' });
+}
+
+// Power off when the remote isn't used.
+let idleOff = null;
+
+function renderIdleOff(d) {
+  idleOff = d;
+  const off = !d.writable || !d.supported || !d.allowPower;
+  const sel = q('idle-off');
+  stOptions(sel, [0].concat(d.choices), d.minutes,
+    m => !m ? t('common.off', 'Off')
+      : m < 60 ? watchDuration(m * 60)
+      : t('metrics.watch.hours', '{h}h', { h: m % 60 ? hrs(m / 60) : m / 60 }));
+  sel.disabled = off;
+  const note = q('idle-off-note');
+  let text = '';
+  if (!d.supported) text = t('adv.idleOff.unsupported', 'This TV’s remote cannot be read, so Glasshouse cannot tell when it is in use.');
+  else if (!d.allowPower) text = t('adv.idleOff.noPower', 'Power actions are turned off in the server’s config, so the TV cannot be switched off.');
+  note.textContent = text;
+  note.hidden = !text;
+  for (const [id, key] of [['idle-off-volume', 'volumeCounts'], ['idle-off-game', 'skipGame']]) {
+    updateToggle(id, {
+      cls: d[key] ? 'good' : 'idle',
+      label: d[key] ? t('common.on', 'On') : t('common.off', 'Off'),
+      on: d[key],
+      disabled: off
+    });
+    q(id + '-row').hidden = !d.minutes;
+  }
+}
+
+async function loadIdleOff() {
+  try {
+    const d = await (await fetch(api('/api/idlepoweroff'), { cache: 'no-store' })).json();
+    if (d.ok) renderIdleOff(d);
+    else q('idle-off-table').hidden = true;
+  } catch (e) { /* the section keeps what it showed */ }
+}
+
+async function saveIdleOff(patch) {
+  try {
+    const r = await fetch(api('/api/idlepoweroff'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch)
+    });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || t('common.actionFailed', 'Action failed'));
+    clearErr();
+    renderIdleOff(d);
+  } catch (e) {
+    showErr(e.message);
+    loadIdleOff();
+  }
+}
+
+function toggleIdleOff(key) {
+  if (idleOff) saveIdleOff({ [key]: !idleOff[key] });
 }

@@ -20,6 +20,18 @@ var GAP_MS = 50;
 // Not wider: a stats read makes about a dozen calls, and at 400ms apart it ran
 // past its 4.5s limit and came back incomplete during start-up.
 var STARTUP_GAP_MS = 150;
+/*
+ * Both hazards are of the node LG shipped with webOS 4 to 6: 0.12's inherited
+ * lock and 8.12's fork handler (below). Neither has been seen on a later node,
+ * where the gaps only held the start back: a C2 (webOS 9.2, node 16) answered
+ * its start-up calls in 27 ms each, started 150 ms apart, 131 of them. There a
+ * start waits only a little, so starts still come from a timer, one by one.
+ */
+var OLD_NODE = /^v(0|[1-9])\./.test(process.version);
+if (!OLD_NODE) {
+  GAP_MS = 10;
+  STARTUP_GAP_MS = 25;
+}
 var STARTUP_MS = 30000;
 /*
  * Monotonic, not Date.now(): the wall clock can step back, and a start due
@@ -27,10 +39,13 @@ var STARTUP_MS = 30000;
  * with it, while the heartbeat carried on.
  */
 var monotonicMs = require('./util').monotonicMs;
+var fs = require('fs');
+var childProcess = require('child_process');
+var palmbus = require('./palmbus');
 var bornAt = monotonicMs();
+// { fn, level }: urgent starts (a remote key press, 2) wait at the front, then
+// the first ones (what the start needs soonest, 1), then the rest, each in turn.
 var launches = [];
-// Urgent starts, a remote key press, wait at the front of launches, in turn.
-var urgentCount = 0;
 var launchTimer = null;
 var nextLaunchAt = 0;
 
@@ -44,20 +59,33 @@ function drainLaunches() {
     return;
   }
   nextLaunchAt = now + gap;
-  if (urgentCount) urgentCount--;
-  launches.shift()();
+  /*
+   * Always from a timer. LG's node 8.12.0 (webOS 5 and 6) runs a fork handler
+   * in the child that calls uv_close on the default loop's handles, and aborts
+   * the child (see diedEarly) when one is already closing: the process handle
+   * of a child that just exited is, until the loop's closing phase. The luna
+   * queue starts its next call from an exit, so starts often came then. A
+   * timer runs after that phase; setImmediate runs before it and does not help.
+   * Of 900 starts, three at a time, on an OLED55CX3LA: 9 aborted started at
+   * once, 8 from setImmediate, none from setTimeout.
+   */
+  setTimeout(launches.shift().fn, 0);
   drainLaunches();
 }
 
 /**
- * Calls fn once it is this start's turn. An urgent start goes ahead of the
- * others waiting, behind earlier urgent ones; the gap still applies.
+ * Calls fn once it is this start's turn, from a timer of its own. An
+ * urgent start goes ahead of the others waiting, behind earlier urgent ones,
+ * and a first one ahead of the rest; the gap still applies.
  * @param {function(): void} fn starts the child
  * @param {boolean} [urgent]
+ * @param {boolean} [first]
  */
-function launch(fn, urgent) {
-  if (urgent) launches.splice(urgentCount++, 0, fn);
-  else launches.push(fn);
+function launch(fn, urgent, first) {
+  var level = urgent ? 2 : first ? 1 : 0;
+  var at = launches.length;
+  while (at > 0 && launches[at - 1].level < level) at--;
+  launches.splice(at, 0, { fn: fn, level: level });
   drainLaunches();
 }
 
@@ -73,6 +101,43 @@ function diedEarly(err) {
   return !!(err && err.signal && !err.killed);
 }
 
+/**
+ * child_process.execFile, for a program that runs, answers and ends: started
+ * from a timer, for the fork handler described in drainLaunches, and started
+ * once more if it still aborted before running. It does not wait for a turn
+ * in the queue, so a page that asks for a dozen at once is no slower.
+ * @param {string} file
+ * @param {Array<string>} args
+ * @param {*} opts options, or the callback where there are none
+ * @param {function(*, *, *): void} [cb]
+ * @returns {{kill: function(string=): void}} stops it, started or not
+ */
+function execFile(file, args, opts, cb) {
+  if (typeof opts === 'function') { cb = opts; opts = {}; }
+  var done = cb || function () {};
+  var child = null, stopped = false;
+  function start(last) {
+    setTimeout(function () {
+      if (stopped) return;
+      try {
+        child = childProcess.execFile(file, args, opts || {}, function (err, stdout, stderr) {
+          if (!last && !stopped && diedEarly(err) && err.signal === 'SIGABRT') return start(true);
+          done(err, stdout, stderr);
+        });
+      } catch (e) {
+        done(e, '', '');
+      }
+    }, 0);
+  }
+  start(false);
+  return {
+    kill: function (signal) {
+      stopped = true;
+      if (child) child.kill(signal);
+    }
+  };
+}
+
 /*
  * The gaps, for the fake TV the browser checks start: its luna-send is a node
  * script with no lock to inherit, and the start-up gap held each tab's 59
@@ -83,8 +148,54 @@ function setGaps(gap, startupGap) {
   STARTUP_GAP_MS = startupGap;
 }
 
+/*
+ * palmbus's sockets are opened without close-on-exec, so every child started
+ * while a handle is open holds copies of them. When the handle is retired
+ * (lib/palmbus) the server closes its own, but a closed socket stays in the
+ * event loop's epoll set while a copy is open elsewhere, under a number the
+ * server no longer owns. Once it turns readable, as with a late answer to the
+ * call that timed out, epoll wakes the loop without end: an OLED65B4AUA
+ * (webOS 10.3.2) ran at 95% of a core for 50 minutes, with 15 such sockets
+ * held by luna-send subscriptions and remotebuttons.py (#2340). A child that
+ * stays running is started through sh, which closes all but stdin, stdout and
+ * stderr and then becomes the program, with the same pid. Short-lived children
+ * let go of their copies as they exit.
+ */
+var CLOSE_INHERITED = 'for f in /proc/$$/fd/*; do n=${f##*/}; [ "$n" -gt 2 ] 2>/dev/null && eval "exec $n>&-"; done; exec "$0" "$@"';
+
+// The program's path, looked up in PATH as spawn would, or '' where it is not found.
+function whereIs(cmd) {
+  if (cmd.indexOf('/') !== -1) return fs.existsSync(cmd) ? cmd : '';
+  var dirs = String(process.env.PATH || '').split(':');
+  for (var i = 0; i < dirs.length; i++) {
+    if (dirs[i] && fs.existsSync(dirs[i] + '/' + cmd)) return dirs[i] + '/' + cmd;
+  }
+  return '';
+}
+
+/**
+ * The command and arguments to start a long-lived child with, so it holds
+ * none of the server's sockets. Unchanged where no palmbus handle can be
+ * retired (no palmbus, or Node 0.x), and where the program or sh is missing,
+ * so spawn reports that as before.
+ * @param {string} cmd
+ * @param {Array<string>} args
+ * @param {boolean} [always] for tests
+ * @returns {{cmd: string, args: Array<string>}}
+ */
+function withoutInherited(cmd, args, always) {
+  var unchanged = { cmd: cmd, args: args };
+  if (!always && !palmbus.retires()) return unchanged;
+  var full = whereIs(cmd);
+  if (!full || !fs.existsSync('/bin/sh')) return unchanged;
+  return { cmd: '/bin/sh', args: ['-c', CLOSE_INHERITED, full].concat(args) };
+}
+
 module.exports = {
+  OLD_NODE: OLD_NODE,
+  withoutInherited: withoutInherited,
   launch: launch,
+  execFile: execFile,
   diedEarly: diedEarly,
   setGaps: setGaps
 };

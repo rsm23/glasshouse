@@ -5,7 +5,9 @@
 const ROWS = [
   { k: 'cpu',   label: t('metrics.processor', 'Processor'), warn: 85 },
   { k: 'mem',   label: t('metrics.memory', 'Memory'),       warn: 90 },
-  { k: 'swap',  label: t('metrics.swap', 'Swap'),           warn: 70 },
+  /* No threshold either: these TVs keep a compressed swap mostly full in
+     ordinary use, so a high figure is not a fault. */
+  { k: 'swap',  label: t('metrics.swap', 'Swap'),           warn: 101, flat: true },
   /* Throughput has no threshold to cross - warn: 101 was the tell. A level
      hue on it would be a lie, and the fixed blue it used to carry read as
      level anyway, sitting in a column where every other bar meant exactly
@@ -24,6 +26,13 @@ const FLAT = Object.fromEntries(ROWS.map(r => [r.k, !!r.flat]));
  * use, so amber means "worth a look" rather than "business as usual".
  */
 var TEMP_WARN = 75, TEMP_CRIT = 85;
+// The picture mode's name in the page's language. mode is the server's
+// English; the list of modes carries the translated label.
+function picModeName(pic) {
+  const m = (pic.modes || []).find(x => x.value === pic.mode_raw);
+  return (m && m.label) || pic.mode || '';
+}
+
 function thermal(deg) {
   if (deg >= TEMP_CRIT) return 'var(--red)';
   if (deg >= TEMP_WARN) return 'var(--cand)';
@@ -35,20 +44,46 @@ function headroom(pct, warn) {
   return 'var(--green)';
 }
 
+function toggleSourceMenu(e) {
+  if (e) e.stopPropagation();
+  const btn = q('source'), menu = q('source-menu');
+  if (!btn || !menu || !btn.classList.contains('has-menu')) return;
+  const open = !menu.hidden;
+  menu.hidden = open;
+  btn.setAttribute('aria-expanded', String(!open));
+}
+
+function closeSourceMenu() {
+  const btn = q('source'), menu = q('source-menu');
+  if (menu && !menu.hidden) menu.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function pickSourceInput(k) {
+  closeSourceMenu();
+  sendCommand('input', k);
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', e => {
+    const menu = q('source-menu'), btn = q('source');
+    if (menu && !menu.hidden && !menu.contains(e.target) && (!btn || !btn.contains(e.target))) {
+      closeSourceMenu();
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeSourceMenu();
+  });
+}
+
 q('readouts').innerHTML = ROWS.map(r =>
   `<div class="r" id="row-${r.k}">
      <div><div class="lbl">${r.label}</div><div class="sub" id="sub-${r.k}"></div></div>
      <div class="track"><b id="bar-${r.k}" style="width:0%"></b></div>
      <div class="v num" id="val-${r.k}">—</div>
-   </div>`).join('') +
-  /* The TV's address and DNS name have a row of their own, without a bar: a
-     name is too long for the narrow column the other rows' details sit in. */
-  `<div class="r r-text" id="row-addr" hidden>
-     <div class="lbl">${t('metrics.addresses', 'Addresses')}</div>
-     <div class="sub" id="sub-addr"></div>
-   </div>`;
+   </div>`).join('');
 
-let hist = [], lastOk = 0, muted = false, installedApps = [], lastAppId = '';
+let hist = [], lastOk = 0, muted = false, installedApps = [], lastAppId = '', lastMemTotalMb = 0;
 
 const POPULAR_APPS = [
   'youtube.leanback.v4', 'netflix', 'amazon', 'com.apple.appletv',
@@ -98,6 +133,26 @@ function renderApps(currentAppId) {
     const isCur = currentAppId && (a.id === currentAppId || a.id === ('com.webos.app.' + currentAppId));
     return `<button id="${btnId}" class="${isCur ? 'on' : ''}" title="${esc(a.title)}" onclick="sendCommand('launchApp','${jsq(a.id)}')">${esc(clean)}</button>`;
   }).join('');
+  renderRemoteApps(sorted, currentAppId);
+}
+
+// The apps along the foot of the remote. Drawn again only when the list changes, so the icons are not fetched over and over.
+let remoteAppsHtml = '';
+function renderRemoteApps(sorted, currentAppId) {
+  const row = q('rp-apps');
+  if (!row) return;
+  const html = sorted.map(a => {
+    const name = cleanAppTitle(a.title, a.id);
+    return `<button type="button" class="rp-app" data-app="${esc(a.id)}" title="${esc(a.title)}" onclick="sendCommand('launchApp','${jsq(a.id)}')"><span class="rp-app-ico"><b aria-hidden="true">${esc(name.charAt(0))}</b><img src="${esc(api('/api/apps/icon?id=' + encodeURIComponent(a.id)))}" alt="" loading="lazy" onload="this.previousElementSibling.hidden=true" onerror="this.remove()"></span><span class="rp-app-name">${esc(name)}</span></button>`;
+  }).join('');
+  if (html !== remoteAppsHtml) {
+    row.innerHTML = remoteAppsHtml = html;
+    row.hidden = !sorted.length;
+  }
+  row.querySelectorAll('.rp-app').forEach(b => {
+    b.classList.toggle('on', !!currentAppId && (b.dataset.app === currentAppId || b.dataset.app === 'com.webos.app.' + currentAppId));
+    b.disabled = remoteAsleep();
+  });
 }
 
 const SLOTS = 56;
@@ -216,11 +271,56 @@ function hdmiKey(d) {
           diag.chroma || '', diag.hdcp || '', d.colorimetry || pe.colorimetry || '', pe.hdr_mode || ''].join('|');
 }
 
+function renderRemoteBattery(rem) {
+  const hasBattery = !!(rem && Number.isFinite(rem.battery) && rem.battery >= 0 && rem.battery <= 100);
+  const readRow = q('remote-read-row'), readVal = q('remote-read-val');
+  if (hasBattery) {
+    q('remoteblock').hidden = false;
+    q('remote-pct').textContent = rem.battery;
+    const gFill = q('remote-gauge-fill');
+    gFill.style.width = Math.max(0, Math.min(100, rem.battery)) + '%';
+    gFill.style.background = rem.battery <= 15 ? 'var(--red)' : rem.battery <= 30 ? 'var(--cand)' : 'var(--green)';
+    if (readRow && readVal) {
+      readRow.hidden = !rem.batteryUpdatedAt;
+      readVal.textContent = rem.batteryUpdatedAt ? new Date(rem.batteryUpdatedAt).toLocaleString() : '';
+    }
+    q('remote-model-val').textContent = rem.model ? rem.model.replace(/^LGE\s*/i, '') : t('metrics.remote.name', 'Magic Remote');
+    q('remote-fw-val').textContent = rem.firmware || '—';
+    if (q('remote-fw-row')) q('remote-fw-row').hidden = !rem.firmware;
+    if (q('remote-signal-row')) {
+      q('remote-signal-row').hidden = !rem.signal;
+      if (rem.signal) {
+        const isWeak = rem.signal === 'weak';
+        q('remote-signal-val').textContent = isWeak ? t('metrics.remote.signalWeak', 'Weak') : t('metrics.remote.signalGood', 'Good');
+        q('remote-signal-val').style.color = isWeak ? 'var(--cand)' : '';
+      }
+    }
+    const rPill = q('remote-pill');
+    if (rPill) {
+      const isConn = !!rem.connected;
+      rPill.className = 'pill ' + (isConn ? 'good' : 'idle');
+      rPill.textContent = isConn ? t('metrics.remote.connected', 'Connected') : t('metrics.remote.standby', 'Standby');
+      rPill.title = rem.mac ? t('metrics.remote.bluetooth', 'Bluetooth: {address}', { address: rem.mac }) + ' · ' + (isConn ? t('metrics.remote.connected', 'Connected') : t('metrics.remote.standby', 'Standby')) : '';
+    }
+    q('remoteblock').title = [rem.model || t('metrics.remote.name', 'Magic Remote'),
+      rem.firmware ? t('metrics.remote.firmware', 'Firmware: {version}', { version: rem.firmware }) : '',
+      rem.mac ? t('metrics.remote.bluetooth', 'Bluetooth: {address}', { address: rem.mac }) : ''].filter(Boolean).join(' · ');
+  } else {
+    q('remoteblock').hidden = true;
+    if (readRow && readVal) {
+      readRow.hidden = true;
+      readVal.textContent = '';
+    }
+  }
+}
+
 async function tick() {
   try {
     const r = await fetch(api('/api/stats'), { cache: 'no-store' });
     if (!r.ok) throw new Error(r.status === 401 ? t('common.unauthorised', 'Unauthorised \u2014 token missing or wrong') : 'HTTP ' + r.status);
     const d = await r.json();
+    // A soundbar fault must not mark the whole dashboard offline.
+    try { soundbarTVPlayback(d); } catch (err) { console.error(err); }
     q('panels').classList.remove('stale');
     if (!errTimer) {
       q('offline').hidden = true;
@@ -231,6 +331,7 @@ async function tick() {
     lastOk = Date.now();
 
     renderKeyboardHint(d);
+    glowNoteStats(d);
     const hk = hdmiKey(d);
     if (lastHdmiKey !== null && hk !== lastHdmiKey && hdmiLoaded) loadHdmi();
     lastHdmiKey = hk;
@@ -252,12 +353,11 @@ async function tick() {
     const ps = d.powerState || {};
     const o = d.oled || {};
     pwStandby = ps.raw === 'Active Standby';
-    if (q('poff')) q('poff').textContent = pwStandby ? t('ctl.powerOn', 'Power on') : t('ctl.powerOff', 'Power off');
     const isComp = (o.comp_status === 'Running');
     const isStandby = !isComp && (ps.systemOn === false || ps.raw === 'Standby' || ps.raw === 'Active Standby');
     const isScreenOff = !isComp && !isStandby && ps.screenOn === false;
     const isOn = !isComp && !isStandby && !isScreenOff && ps.screenOn !== false && (ps.systemOn === true || ps.label === 'On');
-    const stEl = q('state');
+    const stEl = q('state'), srcEl = q('source').closest('.src');
     stEl.classList.toggle('comp', isComp);
     stEl.classList.toggle('standby', isStandby);
     stEl.classList.toggle('off', isScreenOff);
@@ -269,7 +369,7 @@ async function tick() {
       stEl.querySelector('span').textContent = ps.label || '—';
       q('source').textContent = d.display_title || d.app_name || d.app || '—';
     }
-    q('source').parentElement.classList.toggle('dim', ps.screenOn === false && !isComp);
+    srcEl.classList.toggle('dim', ps.screenOn === false && !isComp);
     // In standby the source and picture lines are the last ones seen, not what
     // the TV is doing, so they are labelled as such. With only the screen off
     // it is still playing them.
@@ -278,18 +378,16 @@ async function tick() {
     // started, the headline is the TV's own name.
     const nothingSeen = asleep && q('source').textContent === '—';
     if (nothingSeen) q('source').textContent = deviceName || '—';
-    q('source').parentElement.classList.toggle('last', asleep && !nothingSeen);
-    q('source').parentElement.classList.toggle('blank', nothingSeen);
-    const vol = q('hdr-volume');
-    if (vol) {
-      vol.hidden = asleep || typeof d.volume !== 'number';
-      vol.textContent = d.muted ? t('header.muted', 'Muted') : t('header.volume', 'Volume {n}', { n: d.volume });
-    }
+    srcEl.classList.toggle('last', asleep && !nothingSeen);
+    srcEl.classList.toggle('blank', nothingSeen);
     const sleepEl = q('hdr-sleep');
     if (sleepEl) {
       const sl = d.sleepTimer && d.sleepTimer !== 'off' ? d.sleepTimer : '';
       sleepEl.hidden = asleep || !sl;
-      if (sl) sleepEl.textContent = t('header.sleep', 'Sleep timer {n} min', { n: sl });
+      if (sl) {
+        sleepEl.title = t('header.sleep', 'Sleep timer {n} min', { n: sl });
+        sleepEl.querySelector('span').textContent = t('ctl.sleep.minutes', '{n} min', { n: sl });
+      }
     }
     const pic = d.picture || {};
 
@@ -309,6 +407,11 @@ async function tick() {
       // Each setting shows only where the TV has it; Display only when it has any.
       const qbVal = getLease('quickBoot', d.quickBoot);
       advPill('quickboot', 'btn_quickboot', qbVal !== undefined ? qbVal : d.quickBoot);
+      const btsVal = getLease('btStandby', d.btStandby);
+      advPill('btstandby', 'btn_btstandby', btsVal !== undefined ? btsVal : d.btStandby);
+      const usbVal = getLease('usbPower', d.usbPower);
+      renderUsbPower(usbVal !== undefined ? usbVal : d.usbPower);
+      usbPicksTick(d);
       const halVal = getLease('homeAutoLaunch', d.homeAutoLaunch);
       const halNow = halVal !== undefined ? halVal : d.homeAutoLaunch;
       if (typeof halNow === 'boolean' && typeof homeStatus === 'object' && homeStatus && homeStatus.homeAutoLaunch !== halNow) {
@@ -316,6 +419,10 @@ async function tick() {
         const hb = q('home-autolaunch');
         if (hb) updateToggle(hb, { cls: halNow ? 'good' : 'idle', label: halNow ? t('common.on', 'On') : t('common.off', 'Off'), on: halNow });
       }
+      // Before the times below, which are shown by it.
+      const clock12Val = getLease('clockHour12', d.clockHour12);
+      const clock12Now = clock12Val !== undefined ? clock12Val : d.clockHour12;
+      setClock12(clock12Now === true);
       lastArOff = d.alwaysReadyOff;
       const arLeased = getLease('alwaysReady', d.alwaysReady);
       const arVal = arLeased !== undefined ? arLeased : d.alwaysReady;
@@ -323,11 +430,18 @@ async function tick() {
       const arsVal = getLease('alwaysReadyScreen', d.alwaysReadyScreen);
       advPill('ars', 'btn_ars', arsVal !== undefined ? arsVal : d.alwaysReadyScreen);
       arOffRow(arVal ? d.alwaysReadyOff : undefined);
+      const nrRow = q('row-nightlyrefresh');
+      if (nrRow) {
+        const nrSupported = typeof d.nightlyRefresh === 'boolean';
+        nrRow.hidden = !(arVal && d.alwaysReadyOff && nrSupported);
+        if (!nrRow.hidden) {
+          const nrVal = getLease('nightlyRefresh', d.nightlyRefresh);
+          advPill('nightlyrefresh', 'btn_nightlyrefresh', nrVal !== undefined ? nrVal : d.nightlyRefresh);
+        }
+      }
       powerTimerRows(d.powerTimers);
       const wolVal = getLease('wakeOnLan', d.wakeOnLan);
       advPill('wol', 'btn_wol', wolVal !== undefined ? wolVal : d.wakeOnLan);
-      const clock12Val = getLease('clockHour12', d.clockHour12);
-      const clock12Now = clock12Val !== undefined ? clock12Val : d.clockHour12;
       advPill('clock12', 'btn_clock12', clock12Now);
       if (typeof clock12Now === 'boolean' && typeof homeStatus === 'object' && homeStatus && homeStatus.clockHour12 !== clock12Now) {
         homeStatus.clockHour12 = clock12Now;
@@ -343,56 +457,31 @@ async function tick() {
       if (q('adv-lights')) q('adv-lights').hidden = lights.standby === undefined && !lights.hasLogo;
       const pc = d.piccapCapture;
       const pcVal = getLease('piccap', pc ? pc.running : undefined);
-      advPill('piccap', 'btn_piccap', pc ? (pcVal !== undefined ? pcVal : pc.running) : undefined);
+      renderAmbientPower('piccap', pc ? (pcVal !== undefined ? pcVal : pc.running) : undefined);
+      for (const id of ['btn_piccap', 'ctl_piccap']) q(id).disabled = !!pc && pc.writable === false;
       const hs = d.huesyncStreaming;
+      renderHuesyncSettings(hs);
       const hsVal = getLease('huesync', hs ? hs.streaming : undefined);
-      advPill('huesync', 'btn_huesync', hs ? (hsVal !== undefined ? hsVal : hs.streaming) : undefined);
-      if (q('adv-piccap')) q('adv-piccap').hidden = !pc && !hs;
+      renderAmbientPower('huesync', hs ? (hsVal !== undefined ? hsVal : hs.streaming) : undefined);
+      q('ambient-huesync').hidden = !hs;
+      q('ambient-piccap').hidden = !pc;
+      q('ambient-empty').hidden = !!pc || !!hs;
+      q('control-ambient').hidden = !pc && !hs;
       const devVal = getLease('deviceDetection', d.deviceDetection);
       advPill('devdetect', 'btn_devdetect', devVal !== undefined ? devVal : d.deviceDetection);
       const scanVal = getLease('deviceScans', d.deviceScans);
       advPill('devscans', 'btn_devscans', scanVal !== undefined ? scanVal : d.deviceScans);
       if (q('adv-devices')) q('adv-devices').hidden = d.deviceDetection === undefined && d.deviceScans === undefined && !advLgsDevices;
+      if (typeof syncAdvSubTabs === 'function') syncAdvSubTabs();
       if (q('tl-cur')) {
         q('tl-cur').textContent = st === 'off' ? t('common.off', 'Off') : t('ctl.sleep.minutes', '{n} min', { n: st });
       }
 
-      q('ds-cur').textContent = pic.mode || '';
+      q('ds-cur').textContent = picModeName(pic);
       if (q('snd-cur')) q('snd-cur').textContent = d.audio_output || '';
     }
 
-    const rem = d.remote;
-    const hasBattery = !!(rem && typeof rem.battery === 'number');
-    if (hasBattery) {
-      q('remoteblock').hidden = false;
-      q('remote-pct').textContent = rem.battery;
-      const gFill = q('remote-gauge-fill');
-      gFill.style.width = Math.max(5, Math.min(100, rem.battery)) + '%';
-      gFill.style.background = rem.battery <= 15 ? 'var(--red)' : rem.battery <= 30 ? 'var(--cand)' : 'var(--green)';
-      q('remote-model-val').textContent = rem.model ? rem.model.replace(/^LGE\s*/i, '') : t('metrics.remote.name', 'Magic Remote');
-      q('remote-fw-val').textContent = rem.firmware || '—';
-      if (q('remote-fw-row')) q('remote-fw-row').hidden = !rem.firmware;
-      if (q('remote-signal-row')) {
-        q('remote-signal-row').hidden = !rem.signal;
-        if (rem.signal) {
-          const isWeak = rem.signal === 'weak';
-          q('remote-signal-val').textContent = isWeak ? t('metrics.remote.signalWeak', 'Weak') : t('metrics.remote.signalGood', 'Good');
-          q('remote-signal-val').style.color = isWeak ? 'var(--cand)' : '';
-        }
-      }
-      const rPill = q('remote-pill');
-      if (rPill) {
-        const isConn = !!rem.connected;
-        rPill.className = 'pill ' + (isConn ? 'good' : 'idle');
-        rPill.textContent = isConn ? t('metrics.remote.connected', 'Connected') : t('metrics.remote.standby', 'Standby');
-        rPill.title = rem.mac ? t('metrics.remote.bluetooth', 'Bluetooth: {address}', { address: rem.mac }) + ' · ' + (isConn ? t('metrics.remote.connected', 'Connected') : t('metrics.remote.standby', 'Standby')) : '';
-      }
-      q('remoteblock').title = [rem.model || t('metrics.remote.name', 'Magic Remote'),
-        rem.firmware ? t('metrics.remote.firmware', 'Firmware: {version}', { version: rem.firmware }) : '',
-        rem.mac ? t('metrics.remote.bluetooth', 'Bluetooth: {address}', { address: rem.mac }) : ''].filter(Boolean).join(' · ');
-    } else {
-      q('remoteblock').hidden = true;
-    }
+    renderRemoteBattery(d.remote);
 
     /* The badge names the format the source is sending, and the picture
        settings' family only where the TV reports no format: in standby, or
@@ -411,13 +500,15 @@ async function tick() {
       drClass = /dolby/i.test(dr) ? 'dv' : /hdr/i.test(dr) ? 'hdr' : 'sdr';
     }
     const drBadge = dr ? `<span class="stream-tag ${drClass}">${esc(dr)}</span>` : '';
-    const modeBadge = pic.mode ? `<span class="stream-mode">${esc(pic.mode)}</span>` : '';
-    const resStr = d.signal ? esc(d.signal) : '';
+    const modeName = picModeName(pic);
+    const modeBadge = modeName ? `<span class="stream-mode stream-pic">${esc(modeName)}</span>` : '';
+    const resStr = d.signal ? `<span class="stream-mode">${esc(d.signal)}</span>` : '';
     lastInputNames = d.inputs || {};
 
-    const primList = [resStr, drBadge, modeBadge].filter(Boolean);
-    q('stream-primary').innerHTML = primList.length ? primList.join('  ') : '&mdash;';
+    const primList = [drBadge, resStr, modeBadge].filter(Boolean);
+    q('stream-primary').innerHTML = primList.length ? primList.join('') : '';
 
+    if (typeof hdmiStats === 'function') hdmiStats(d);
     renderHdmiDiag(d.hdmi_diag, d.colorimetry || (d.picture_engine && d.picture_engine.colorimetry) || '');
 
     // temp is null in two different situations: the sensor is warming up
@@ -456,6 +547,7 @@ async function tick() {
       (parked ? '  ·  ' + t('metrics.cpu.parked', '{n} parked', { n: parked }) : '');
     row('cpu', d.load + '<small>%</small>', d.load, cores, 85);
 
+    lastMemTotalMb = d.mem.total ? d.mem.total / 1024 : 0;
     const mu = d.mem.total ? 100 * (d.mem.total - d.mem.avail) / d.mem.total : 0;
     row('mem', mu.toFixed(0) + '<small>%</small>', mu,
         mb(d.mem.total - d.mem.avail) + ' / ' + mb(d.mem.total) + ' MB', 90);
@@ -463,7 +555,7 @@ async function tick() {
     const su = d.swap.total ? 100 * (d.swap.total - d.swap.free) / d.swap.total : 0;
     row('swap', su.toFixed(0) + '<small>%</small>', su,
         mb(d.swap.total - d.swap.free) + ' / ' + mb(d.swap.total) + ' MB' +
-        (d.swap.backing ? ' ' + d.swap.backing : ''), 70);
+        (d.swap.backing ? ' ' + d.swap.backing : ''), 101);
 
     // Wired sets report no wlan0; hide rather than showing a blank signal.
     q('row-net').hidden = !(d.wifi || d.net);
@@ -480,56 +572,24 @@ async function tick() {
     row('net', rx.toFixed(0) + '<small>kB/s</small>', Math.min(100, rx / 20),
         netParts.join('  ·  ') || t('metrics.net.connected', 'Connected'), 101);
 
-    q('row-addr').hidden = !d.address;
-    q('sub-addr').innerHTML = [d.hostname, d.address, d.address6].filter(Boolean).map(esc).join('<br>');
-
-    // Hardware & System Specifications
-    let hasHw = false;
-    const osVer = (d.system && d.system.webos) || (d.hardware && d.hardware.webos);
-    if (osVer) {
-      q('spec-os-item').hidden = false;
-      q('spec-os').textContent = osVer;
-      hasHw = true;
-    } else {
-      q('spec-os-item').hidden = true;
-    }
-    const fwVer = (d.system && d.system.firmware) || (d.device && d.device.firmware);
-    if (fwVer) {
-      q('spec-fw-item').hidden = false;
-      q('spec-fw').textContent = fwVer;
-      hasHw = true;
-    } else {
-      q('spec-fw-item').hidden = true;
-    }
-    if (d.hardware && d.hardware.soc_arch) {
-      q('spec-arch-item').hidden = false;
-      q('spec-arch').textContent = d.hardware.soc_arch;
-      hasHw = true;
-    } else {
-      q('spec-arch-item').hidden = true;
-    }
-    if (d.panel_silicon && d.panel_silicon.cell && /[1-9a-zA-Z]/.test(d.panel_silicon.cell)) {
-      q('spec-silicon-item').hidden = false;
-      q('spec-silicon').textContent = d.panel_silicon.cell;
-      hasHw = true;
-    } else {
-      q('spec-silicon-item').hidden = true;
-    }
-    if (d.panel_silicon && d.panel_silicon.tcon_firmware) {
-      q('spec-tcon-item').hidden = false;
-      q('spec-tcon').textContent = d.panel_silicon.tcon_firmware;
-      hasHw = true;
-    } else {
-      q('spec-tcon-item').hidden = true;
-    }
-    // The remote has its own section now, so System info stands on its own.
-    if (q('disc-hwinfo')) q('disc-hwinfo').hidden = !hasHw;
+    // System info: what the TV is, what it runs and how it is connected.
+    if (typeof sysinfoStats === 'function') sysinfoStats(d);
 
     /* The ambient sensor is a reading rather than panel wear, so it stays on
        the System tab while the panel figures live with the protections. */
+    if (q('refreshblock')) q('refreshblock').hidden = !d.screen_refresh_hz;
+    if (d.screen_refresh_hz && q('refresh-hz')) q('refresh-hz').textContent = d.screen_refresh_hz;
     const lux = d.lightSensor;
     if (q('luxblock')) q('luxblock').hidden = !lux;
-    if (lux && q('lux')) q('lux').textContent = Math.round(lux.lux);
+    if (lux && q('lux')) {
+      const level = Math.max(0, Math.round(lux.lux));
+      q('lux').textContent = level;
+      // By tenfold steps, as eyes take light, up to a sunlit room's 1000 lux.
+      q('lux-fill').style.width = Math.min(100, Math.log10(level + 1) / 3 * 100).toFixed(0) + '%';
+      q('lux-sub').textContent = (level < 10 ? t('metrics.light.dark', 'Dark') : level < 50 ? t('metrics.light.dim', 'Dim')
+        : level < 200 ? t('metrics.light.moderate', 'Moderate') : t('metrics.light.bright', 'Bright')) +
+        ' \u00b7 ' + t('metrics.light.from', 'approximate, from the TV\u2019s light sensor');
+    }
 
     const st_ = d.appStorage;
     q('appstore-cell').hidden = !st_;
@@ -568,11 +628,14 @@ async function tick() {
     const mLeased = getLease('mute', d.muted);
     muted = mLeased !== undefined ? mLeased : !!d.muted;
     if (!volDragging) {
-      const vLeased = getLease('volume', d.volume);
-      const v = vLeased !== undefined ? vLeased : (typeof d.volume === 'number' ? d.volume : 0);
+      // A sound system's own level over ARC (Show the sound system's volume): shown in
+      // place of the TV's count, which setting a level would move instead, so it is stepped.
+      const system = typeof d.sound_system_volume === 'number' ? d.sound_system_volume : null;
+      const vLeased = system !== null ? undefined : getLease('volume', d.volume);
+      const v = system !== null ? system : vLeased !== undefined ? vLeased : (typeof d.volume === 'number' ? d.volume : 0);
       // The server says how the volume can be changed: set, stepped (a
       // receiver on HDMI ARC/eARC takes only up and down), or not at all.
-      const ctl = d.volume_control || (d.volume === null ? 'none' : 'level');
+      const ctl = system !== null && d.volume_control === 'level' ? 'steps' : d.volume_control || (d.volume === null ? 'none' : 'level');
       const level = ctl === 'level';
       const settling = Date.now() < volSettleUntil;
       /* On HDMI ARC the slider sets the TV's own level, which a receiver that
@@ -598,8 +661,19 @@ async function tick() {
       // support mute"), and passed on where up and down are.
       if (q('mute')) q('mute').disabled = ctl === 'none' || settling;
       if (q('vol-fill')) q('vol-fill').style.width = (level ? v : 0) + '%';
-      q('vol').textContent = muted ? t('ctl.muted', 'MUTED') : level ? v : '—';
+      q('vol').textContent = muted ? t('ctl.muted', 'MUTED') : level || system !== null ? v : '—';
       if (q('vol-wrap')) q('vol-wrap').classList.toggle('muted', muted);
+      const hdrVol = q('hdr-vol'), hdrVolVal = q('hdr-vol-val'), hdrVolFill = q('hdr-vol-fill');
+      if (hdrVol && hdrVolVal) {
+        const showHdrVol = !asleep && ctl !== 'none' && (level || muted || system !== null);
+        hdrVol.hidden = !showHdrVol;
+        hdrVol.classList.toggle('muted', muted);
+        hdrVol.classList.toggle('can-slide', level && !settling);
+        hdrVol.disabled = settling;
+        hdrVol.setAttribute('aria-pressed', String(muted));
+        hdrVolVal.textContent = muted ? t('ctl.muted', 'MUTED') : String(v);
+        if (hdrVolFill) hdrVolFill.style.width = (level || system !== null ? v : 0) + '%';
+      }
     }
     q('mute').classList.toggle('on', muted);
 
@@ -615,6 +689,23 @@ async function tick() {
 
     const inLeased = getLease('input', d.app);
     const activeApp = inLeased !== undefined ? inLeased : d.app;
+    const srcBtn = q('source'), srcMenu = q('source-menu');
+    if (srcBtn && srcMenu) {
+      if (d.inputs && !srcMenu.dataset.built) {
+        const inKeys = Object.keys(d.inputs);
+        srcMenu.innerHTML = inKeys.map(k =>
+          `<button type="button" role="menuitem" data-src-in="${esc(k)}" onclick="pickSourceInput('${jsq(k)}')"><span>${esc(d.inputs[k])}</span></button>`
+        ).join('') +
+          `<button type="button" role="menuitem" data-src-in="livetv" onclick="pickSourceInput('livetv')"><span>${esc(t('ctl.liveTv', 'Live TV'))}</span></button>`;
+        srcMenu.dataset.built = '1';
+      }
+      const canSwitch = !!(d.inputs && !asleep && !isComp);
+      srcBtn.classList.toggle('has-menu', canSwitch);
+      if (!canSwitch) closeSourceMenu();
+      for (const b of srcMenu.querySelectorAll('button[data-src-in]')) {
+        b.classList.toggle('on', !!(activeApp && b.getAttribute('data-src-in') === activeApp));
+      }
+    }
     if (activeApp) {
       lastAppId = activeApp;
       const inBtns = q('inputs') ? q('inputs').querySelectorAll('button') : [];
@@ -623,16 +714,16 @@ async function tick() {
         const isCur = b.id === 'in_' + activeApp;
         b.classList.toggle('on', isCur);
         if (isCur) {
-          if (q('currapp-lbl')) q('currapp-lbl').textContent = b.textContent.toUpperCase();
+          if (q('currapp-lbl')) q('currapp-lbl').textContent = b.textContent;
           foundInBtn = true;
         }
       }
       if (!foundInBtn && q('currapp-lbl')) {
-        q('currapp-lbl').textContent = (d.app_name || d.display_title || activeApp).toUpperCase();
+        q('currapp-lbl').textContent = (d.app_name || d.display_title || activeApp);
       }
     } else {
-      if (q('currapp-lbl')) q('currapp-lbl').textContent = isComp ? t('ctl.app.maintenance', 'MAINTENANCE')
-        : (ps.label ? ps.label.toUpperCase() : t('ctl.app.standby', 'STANDBY'));
+      if (q('currapp-lbl')) q('currapp-lbl').textContent = isComp ? t('ctl.app.maintenance', 'Maintenance')
+        : (ps.label || t('ctl.app.standby', 'Standby'));
       const inBtns = q('inputs') ? q('inputs').querySelectorAll('button') : [];
       for (let b of inBtns) {
         b.classList.toggle('on', false);
@@ -656,13 +747,24 @@ async function tick() {
        rather than leaving a button that does nothing when pressed. */
     // The tab is about the panel, so an LCD set has no use for it.
     isOledSet = !!d.oled;
-    if (q('tab-btn-servicemenu')) q('tab-btn-servicemenu').hidden = false;
     if (q('tab-btn-oledcare')) q('tab-btn-oledcare').hidden = !isOledSet;
     // If it was showing when the set turned out not to be an OLED, leave it.
     if (!isOledSet && activeTab === 'oledcare') showTab('control');
 
+    // LG's signal info overlay, where the TV's hotkey app has it (not webOS 4).
+    const noSignalInfo = !!(d.capabilities && d.capabilities.signalInfo === false);
+    if (q('signalinfo-set')) q('signalinfo-set').hidden = noSignalInfo;
+
+    ambientAvailable = !!(d.huesyncStreaming || d.piccapCapture);
+    q('tab-btn-ambient').hidden = !ambientAvailable;
+    if (!ambientAvailable && activeTab === 'ambient') showTab('control');
+
     const ssOnInput = /^hdmi[1-4]$/.test(d.app || '') || d.app === 'livetv';
-    refuseScreensaver(q('btn_ss'), ssOnInput ? SS_ONLY_IN_APPS : '');
+    // In standby, with the screen off or during pixel compensation the TV
+    // refuses ("Invalid State change Request"), so the buttons say why first.
+    const ssTvOff = isStandby || isScreenOff || isComp;
+    if (typeof iptvPowerChanged === 'function') iptvPowerChanged(isStandby || isComp);
+    refuseScreensaver(q('btn_ss'), ssTvOff && !d.screenSaver ? SS_TV_OFF : ssOnInput ? SS_ONLY_IN_APPS : '');
     /* Same control on the Screensaver tab, where it says which way it will go:
        there is one command and the TV decides, so the label follows the TV. */
     if (q('ss-toggle')) {
@@ -673,9 +775,12 @@ async function tick() {
                    ssOn ? t('ss.dismiss', 'Dismiss screen saver') : t('ss.start', 'Start screen saver'));
       q('ss-toggle').classList.toggle('on', ssOn);
       // Dismissing works from anywhere; only starting one needs an app.
+      const ssBlocked = (typeof ssBlockedReason === 'string' && !ssOn) ? ssBlockedReason : '';
       refuseScreensaver(q('ss-toggle'),
         !ssWritable ? t('common.controlsOff', 'Controls are disabled in config.json.')
         : ssSwitching ? SS_SWITCHING
+        : (ssTvOff && !ssOn) ? SS_TV_OFF
+        : ssBlocked ? ssBlocked
         : (ssOnInput && !ssOn) ? SS_ONLY_IN_APPS : '');
     }
 
@@ -699,7 +804,8 @@ async function tick() {
         for (let b of box.querySelectorAll('button')) {
           const isCur = b.id.replace('pm_', '') === curPm;
           b.classList.toggle('on', isCur);
-          if (isCur && pmLeased && q('picmode-lbl')) q('picmode-lbl').textContent = b.textContent.toUpperCase();
+          // The button carries the mode's name in the page's language.
+          if (isCur && q('picmode-lbl')) q('picmode-lbl').textContent = b.textContent.toUpperCase();
         }
       }
 

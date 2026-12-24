@@ -2,6 +2,7 @@
  * test/test-dashboard-view.js - Unit tests for TV dashboard view builders
  */
 
+require('./fake-clock').install();
 var assert = require('assert');
 var fs = require('fs');
 var path = require('path');
@@ -80,7 +81,38 @@ var testPagingSnippet = [
 
 // runInNewContext rather than createContext and runInContext: node 0.10's
 // createContext returns a copy instead of the sandbox itself.
-vm.runInNewContext(scriptMatch[1] + '\n;' + testPagingSnippet, sandbox);
+// The scripts of its own the page loads first, as its <script src> tags do.
+var loaded = ['iptv-names.js', 'iptv-finder.js', 'dashboard-iptv.js'].map(function (name) {
+  assert.ok(html.indexOf('<script src="/assets/' + name + '"></script>') !== -1, name + ' is loaded by dashboard.html');
+  return fs.readFileSync(path.join(__dirname, '..', 'server', 'assets', name), 'utf8');
+}).join('\n;');
+// Run inside the context too: these scenarios set the page's own variables.
+var testCatalogSnippet = [
+  'var __testCatalog = (function () {',
+  '  var MAIN = "https://main/apps.json", OTHER = "https://other/repo.json", out = {}, posts = [];',
+  '  function pick(r) { return r.filter(function (x) { return !x.head; }).map(function (x) { return [x.key, x.act, x.repo]; }); }',
+  '  var realPost = installPost, realFetch = fetch;',
+  '  installPost = function (path, body) { posts.push([path, body]); };',
+  '  tab = tabIndex("apps"); sub = null; busy = false; inst = null;',
+  '  data.apps = { ok: true, installed: [{ id: "x.app", title: "X" }] };',
+  '  rows = appsRows(data.apps); sel = firstSel();',
+  '  out.before = pick(rows);',
+  '  cat.data = { ok: true, apps: [{ id: "a.b", title: "B", repo: MAIN, state: "none" }],',
+  '    others: [{ id: "yt", title: "A tube", repo: OTHER, state: "update", version: "2", installedVersion: "1" }] };',
+  '  refreshAppsUpdates();',
+  '  out.after = pick(rows); out.selected = rows[sel].key;',
+  '  out.catalog = pick(catalogRows());',
+  '  cat.data.ok = false; cat.data.apps = [];',
+  '  out.mainDown = pick(catalogRows());',
+  '  data.apps.writable = false;',
+  '  out.readOnly = pick(appsRows(data.apps));',
+  '  startInstall("yt", OTHER);',
+  '  out.sub = sub; out.posts = posts;',
+  '  installPost = realPost; sub = null; busy = false; inst = null; instOwn = false; cat.data = null; delete data.apps; rows = []; sel = 0; tab = 0;',
+  '  return JSON.stringify(out);',
+  '})();'
+].join('\n');
+vm.runInNewContext(loaded + '\n;' + scriptMatch[1] + '\n;' + testPagingSnippet + '\n;' + testCatalogSnippet, sandbox);
 
 // 1. sysRows omits eMMC health when emmcWear is false or health is unknown
 (function testEmmcHealthVisibility() {
@@ -146,6 +178,106 @@ vm.runInNewContext(scriptMatch[1] + '\n;' + testPagingSnippet, sandbox);
   console.log('  ✓ optionRows groups Power & standby and Timers with distinct headers');
 })();
 
+// 3b. The service menu is a part of System, above Power, and Audio lists only what can be changed
+(function testServiceMenuAndAudio() {
+  assert.strictEqual(sandbox.TABS.some(function (s) { return s.key === 'service'; }), false, 'no page of its own');
+  function heads(rows) { return rows.filter(function (r) { return r.head; }).map(function (r) { return r.label; }); }
+  var rows = sandbox.optionRows({ ok: true, quickBoot: true, allowControl: true,
+    serviceMenu: { ok: true, app: true, lockable: true, locked: false, writable: true } });
+  assert.ok(heads(rows).indexOf('Service menu') > heads(rows).indexOf('Power & standby'));
+  assert.strictEqual(rows.filter(function (r) { return r.act === 'lock' || r.act === 'menu'; }).length, 3);
+  if (heads(rows).indexOf('Power') !== -1) assert.strictEqual(heads(rows).pop(), 'Power', 'Power stays last');
+  rows = sandbox.optionRows({ ok: true, quickBoot: true, serviceMenu: { ok: true, app: false, lockable: false, writable: true } });
+  assert.strictEqual(heads(rows).indexOf('Service menu'), -1, 'left out where the TV has none');
+
+  var audio = { ok: true, writable: true, soundTestAvailable: true, identity: { model: 'X' }, live: { input: null }, receiver: { link: 'eARC' },
+    tv: { formats: [{ id: 'dts', name: 'DTS', advertised: false }], playbackDeclarations: [{ name: 'AC3', channels: 6 }] },
+    sonos: { id: 's1', device: { model: 'Arc', source: 'tv', format: 'Dolby Atmos', modes: { night: true } } },
+    override: { offered: false } };
+  rows = sandbox.audioRows(audio);
+  assert.deepEqual(heads(rows), ['Sound', 'Arc']);
+  assert.ok(rows.every(function (r) { return r.head || r.act; }), 'every row can be pressed');
+  audio.sonos.device = null;
+  audio.override = { offered: true, available: true, backend: 'native-apps' };
+  assert.deepEqual(heads(sandbox.audioRows(audio)), ['Sound', 'Experimental DTS forwarding']);
+  console.log('  ✓ the service menu is in System, and Audio lists only what can be changed');
+})();
+
+// Ambient Light keeps both integrations and every Hue Sync control directly accessible.
+(function testHuesyncRows() {
+  var settings = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/huesync-settings.json'), 'utf8')).settings;
+  var hs = { streaming: true, writable: true, settings: settings };
+  function options() { return sandbox.ambientRows({ ok: true, huesyncStreaming: hs }); }
+  function row(key) { return options().filter(function (r) { return r.key === key; })[0]; }
+  assert.strictEqual(options().filter(function (r) { return r.head && r.label === 'Hue Sync'; }).length, 1);
+  assert.strictEqual(row('streaming').label, 'Hue Sync Enabled');
+  assert.strictEqual(row('streaming').act, 'huesync');
+  assert.strictEqual(row('streaming').next, false);
+  assert.strictEqual(row('brightness').act, 'huesyncAdjust');
+  assert.strictEqual(row('brightness').min, 0);
+  assert.strictEqual(row('brightness').max, 100);
+  assert.strictEqual(row('intensity').next, 3, 'intensity stays numeric');
+  assert.strictEqual(row('sync_mode').next, '1', 'mode stays a string');
+  assert.strictEqual(row('current_ec').next, 'area-example-b', 'duplicate area names still use distinct IDs');
+  assert.strictEqual(row('auto_start').act, 'huesyncSetting', 'startup switches are on the main page');
+  assert.strictEqual(options().filter(function (r) { return r.act === 'huesyncSetting'; }).length, 7);
+  assert.strictEqual(options().some(function (r) { return r.act === 'open'; }), false, 'there is no settings submenu');
+  hs.writable = false;
+  assert.strictEqual(row('streaming').act, null);
+  assert.strictEqual(row('brightness').act, null);
+  assert.strictEqual(options().filter(function (r) { return r.act; }).length, 0, 'all controls respect read-only mode');
+  hs.writable = true;
+  hs.diagnostics = { busy: true };
+  assert.strictEqual(row('intensity').act, null);
+  hs.diagnostics = { bridge: { Authorized: false } };
+  assert.strictEqual(row('streaming').act, null);
+  hs.diagnostics = {};
+  settings._stale = ['brightness', 'ec_list'];
+  assert.strictEqual(row('brightness').act, null);
+  assert.strictEqual(row('current_ec').act, null);
+  assert.strictEqual(row('intensity').act, 'huesyncSetting');
+  delete settings._stale;
+  var partial = sandbox.ambientRows({ ok: true, huesyncStreaming: { streaming: false, writable: true, settings: { brightness: 20 } } });
+  assert.strictEqual(partial.filter(function (r) { return r.key === 'auto_start'; }).length, 0, 'unsupported switches are omitted');
+  var empty = sandbox.ambientRows({ ok: true });
+  assert.strictEqual(empty.filter(function (r) { return r.key === 'huesyncMore' || r.act === 'huesync'; }).length, 0);
+  assert.strictEqual(empty.length, 0, 'there are no rows without an ambient light integration');
+  assert.strictEqual(sandbox.optionRows({ ok: true, huesyncStreaming: hs }).some(function (r) { return r.act === 'huesync'; }), false, 'System contains no ambient light controls');
+  console.log('  \u2713 Hue Sync ambient rows, native values and write permissions');
+})();
+
+(function testAmbientIntegrations() {
+  var keys = sandbox.TABS.map(function (section) { return section.key; });
+  var ambient = sandbox.TABS[keys.indexOf('ambient')];
+  assert.strictEqual(keys.indexOf('ambient'), keys.indexOf('audio') + 1, 'Ambient Light follows Audio');
+  assert.strictEqual(keys.indexOf('saver'), keys.indexOf('ambient') + 1, 'Screen Saver follows Ambient Light');
+  assert.strictEqual(ambient.url, '/api/stats', 'ambient controls need no unrelated LG settings');
+  assert.strictEqual(ambient.build, sandbox.ambientRows);
+  assert.strictEqual(ambient.optional, true, 'the menu is omitted when neither integration is available');
+  var pc = { running: true, writable: true };
+  var hs = { streaming: true, writable: true };
+  var combined = sandbox.ambientRows({ ok: true, piccapCapture: pc, huesyncStreaming: hs });
+  var capture = combined.filter(function (r) { return r.key === 'piccap'; })[0];
+  assert.deepEqual(combined.filter(function (r) { return r.head; }).map(function (r) { return r.label; }), ['Hue Sync', 'PicCap'], 'each available integration has its own category, Hue Sync first');
+  assert.strictEqual(capture.label, 'PicCap Enabled');
+  assert.ok(capture.hint.indexOf('Hyperion or HyperHDR') !== -1);
+  assert.strictEqual(capture.act, 'piccap');
+  assert.strictEqual(capture.next, false);
+  assert.strictEqual(combined.filter(function (r) { return r.key === 'streaming'; })[0].next, false,
+    'both integrations can be on independently');
+  pc.running = false;
+  pc.writable = false;
+  var only = sandbox.ambientRows({ ok: true, piccapCapture: pc });
+  assert.strictEqual(only.length, 2, 'PicCap has a category and switch without Hue Sync');
+  assert.strictEqual(only[0].label, 'PicCap');
+  assert.strictEqual(only[0].head, true);
+  assert.strictEqual(only[1].value, 'Off', 'an installed but stopped integration stays visible');
+  assert.strictEqual(only[1].next, true);
+  assert.strictEqual(only[1].act, null, 'PicCap respects read-only mode');
+  assert.strictEqual(sandbox.SUBLISTS.huesyncMore, undefined, 'no ambient submenu remains');
+  console.log('  \u2713 top-level Ambient Light menu, independent integrations and empty state');
+})();
+
 // 4. page() jumps through rows skipping headers and clamps to bounds
 (function testPagePaging() {
   assert.strictEqual(typeof sandbox.page, 'function', 'page function exists');
@@ -164,6 +296,20 @@ vm.runInNewContext(scriptMatch[1] + '\n;' + testPagingSnippet, sandbox);
   // Page up again: stays at 0
   assert.strictEqual(res[5], 0, 'stays at first row when already at top');
   console.log('  ✓ page() jumps 6 rows, skips headers, and respects list bounds');
+})();
+
+// 4b. Added catalogs' apps are on the TV too, and updates are first on the Apps tab
+(function testOtherCatalogs() {
+  var r = JSON.parse(sandbox.__testCatalog), other = 'https://other/repo.json';
+  assert.strictEqual(r.before[0][0], 'catalog', 'no updates are shown before the catalog is in');
+  assert.deepEqual(r.after[0], ['yt', 'catalogInstall', other], 'the update comes first, naming its catalog');
+  assert.strictEqual(r.selected, 'catalog', 'the selection stays on its row as the update appears');
+  assert.deepEqual(r.catalog.slice(1), [['yt', 'catalogInstall', other], ['a.b', 'catalogInstall', 'https://main/apps.json']]);
+  assert.deepEqual(r.mainDown.slice(1).map(function (x) { return x[0]; }), ['retry', 'yt'], 'shown without the main catalog');
+  assert.ok(r.readOnly.every(function (x) { return x[1] !== 'catalogInstall'; }), 'no updates with controls off');
+  assert.strictEqual(r.sub, 'catalog', 'progress is shown on the catalog screen');
+  assert.deepEqual(r.posts, [['/api/apps/install/fetch', { id: 'yt', auto: true, repo: other }]]);
+  console.log('  \u2713 added catalogs are listed, with updates first on the Apps tab');
 })();
 
 // 5. updateRows includes server health info when provided
@@ -238,7 +384,7 @@ vm.runInNewContext(scriptMatch[1] + '\n;' + testPagingSnippet, sandbox);
   };
   webos2Sandbox.window = webos2Sandbox;
 
-  vm.runInNewContext(scriptMatch[1], webos2Sandbox);
+  vm.runInNewContext(loaded + '\n;' + scriptMatch[1], webos2Sandbox);
   assert.strictEqual(typeof webos2Sandbox.window.Promise, 'function', 'polyfilled window.Promise');
   assert.strictEqual(typeof webos2Sandbox.window.fetch, 'function', 'polyfilled window.fetch');
 
@@ -255,6 +401,7 @@ vm.runInNewContext(scriptMatch[1] + '\n;' + testPagingSnippet, sandbox);
       clearTimeout(safetyTimer);
       console.log('  ✓ Promise and fetch polyfills support webOS 2 WebKit without native ES6');
       console.log('ALL test-dashboard-view.js assertions passed!\n');
+      process.exit(0);
     }
   }
 

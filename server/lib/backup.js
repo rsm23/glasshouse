@@ -9,7 +9,7 @@
  * - LG's game settings, which LG keeps per input and genre: restoring them
  *   would change whichever is current.
  * - What decides who can reach or change this server (port, host, token,
- *   allowControl and the like), so a file cannot open a TV up.
+ *   readToken, allowControl and the like), so a file cannot open a TV up.
  * - MQTT, whose topic prefix and device id must differ between TVs.
  * - The experimental switches, Glasshouse Home's among them: its layout is
  *   carried, but not whether it is on, nor the settings it would put back.
@@ -27,12 +27,14 @@ var fs = require('fs');
 var path = require('path');
 var util = require('./util');
 var screentime = require('./screentime');
+var idlePowerOff = require('./idlepoweroff');
+var browsers = require('./browsers');
 
 var msg = require('./say').msg;
 
 var FORMAT = 'glasshouse-backup';
 var VERSION = 1;
-var SECTIONS = ['promotions', 'uploads', 'sound', 'devices', 'hdmi'];
+var SECTIONS = ['promotions', 'uploads', 'sound', 'devices', 'hdmi', 'pointer', 'timers', 'accessibility', 'subtitles', 'equaliser', 'hbbtv', 'aiPicture'];
 // lgsettings.js's other sections, kept per input, genre or picture mode.
 var SECTIONS_NOT_CARRIED = ['game', 'picture'];
 
@@ -57,10 +59,15 @@ var GLASSHOUSE = {
   },
   ntp: { server: isString, port: isPort, enabled: isBool },
   history: { enabled: isBool },
+  screenGlow: { allowed: isBool },
+  savedPages: { browser: browsers.isPageBrowser },
   backup: { daily: isBool },
+  inputs: { closeBanner: isBool, hideBanner: isBool },
   screenTime: screentime.VALID,
+  idlePowerOff: idlePowerOff.VALID,
   prometheus: { enabled: isBool },
-  update: { check: isBool }
+  update: { check: isBool, askOnTv: isBool },
+  screenshots: { maxMiB: function (v) { return typeof v === 'number' && v > 0 && isFinite(v * 1024 * 1024); } }
 };
 
 /** @type {typeof import('./lgsettings')} */
@@ -150,6 +157,14 @@ function rowSetting(row) {
   return row.type === 'switch' ? row.on : row.value;
 }
 
+function homeLayout() {
+  if (!home) return undefined;
+  var layout = JSON.parse(JSON.stringify(home.layout()));
+  delete layout.widgetPlacement;
+  if (layout.widgets && Array.isArray(layout.widgets.custom)) layout.widgets.custom.forEach(function (widget) { delete widget.resolved; });
+  return layout;
+}
+
 /**
  * The backup, as an object to save as JSON.
  * @param {function(Object): void} cb
@@ -172,7 +187,7 @@ function create(cb) {
         lg: lg,
         settings: settings,
         glasshouse: pickGlasshouse(config),
-        home: home ? home.layout() : undefined,
+        home: homeLayout(),
         apps: apps
       });
      });

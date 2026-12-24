@@ -19,7 +19,7 @@
  * first 4096 bytes of a downloaded tvweb.js for this line (up to 0.82.2), and
  * refuses a release where it is further down (#586).
  */
-var TVWEB_VERSION = '0.141.0';
+var TVWEB_VERSION = '0.196.0';
 
 var http = require('http');
 var fs = require('fs');
@@ -28,6 +28,7 @@ var readTrimmed = require('./lib/util').readTrimmed;
 var readJson = require('./lib/util').readJson;
 var writeJsonAtomic = require('./lib/util').writeJsonAtomic;
 var existsQuiet = require('./lib/util').existsQuiet;
+var browsers = require('./lib/browsers');
 var listenDualStack = require('./lib/util').listenDualStack;
 var hostPort = require('./lib/util').hostPort;
 var url = require('url');
@@ -37,7 +38,7 @@ var child_process = require('child_process');
 var os = require('os');
 var crypto = require('crypto');
 var path = require('path');
-var execFile = child_process.execFile;
+var execFile = require('./lib/children').execFile;
 var zlib = require('zlib');
 var MiniMQTT = require('./lib/mqtt');
 var ha = require('./lib/ha');
@@ -45,19 +46,69 @@ var updater = require('./lib/updater');
 var fetchLib = require('./lib/fetch');
 var children = require('./lib/children');
 var repo = require('./lib/repo');
+var catalogModule = require('./lib/catalog');
+var addons = require('./lib/addons');
 var installer = require('./lib/installer');
 var privacy = require('./lib/privacy');
 var devtools = require('./lib/devtools');
 var oled = require('./lib/oled');
 var screensavers = require('./lib/screensavers');
+var audioLevels = require('./lib/audiolevels');
+var haEntity = require('./lib/haentity');
 var idlesaver = require('./lib/idlesaver');
+var nosignal = require('./lib/nosignal');
 var appsModule = require('./lib/apps');
+var pushedApps = require('./lib/pushedapps');
+var btStandby = require('./lib/btstandby');
+var usbPower = require('./lib/usbpower');
+var fastScreen = require('./lib/fastscreen');
+var evenRate = require('./lib/evenrate');
+var inputType = require('./lib/inputtype');
+var signin = require('./lib/signin');
 var iconServer = require('./lib/iconserver');
 var samrescan = require('./lib/samrescan');
 var servicesModule = require('./lib/services');
+var haVoice = require('./lib/havoice');
+var tvSpeaker = require('./lib/tvspeaker');
+var nowPlaying = require('./lib/nowplaying');
 var preload = require('./lib/preload');
+var appDns = require('./lib/appdns');
+var appHosts = require('./lib/apphosts');
+var localConnectivity = require('./lib/local-connectivity');
+var doh = require('./lib/doh');
 var quickAccess = require('./lib/quickaccess');
 var remoteKeys = require('./lib/remotekeys');
+var cecVolume = require('./lib/cecvolume');
+var speakerBar = require('./lib/speakerbar');
+var sonosVolume = require('./lib/sonosvolume');
+var volumeOverlay = require('./lib/volumeoverlay');
+var inputBar = require('./lib/inputbar');
+var askQuestion = require('./lib/ask');
+var haCamera = require('./lib/hacamera');
+var updateAsk = require('./lib/updateask');
+var inputBanner = require('./lib/inputbanner');
+var inputApps = require('./lib/inputapps');
+var compat = require('./lib/compat');
+
+/*
+ * This TV, for lib/compat's table and the report links it gives where a
+ * feature is untried here. The model reads "webOS TV" until it is detected.
+ */
+function compatTv() {
+  var dev = CONFIG.device || {};
+  return {
+    webos: telemetry.detectWebosVersion(),
+    model: dev.model && dev.model !== 'webOS TV' ? dev.model : null,
+    firmware: dev.sw_version || null,
+    glasshouse: TVWEB_DISPLAY_VERSION
+  };
+}
+var homebar = require('./lib/homebar');
+var barPress = require('./lib/barpress');
+var haBar = require('./lib/habar');
+var settingsBar = require('./lib/settingsbar');
+var overlayRetire = require('./lib/overlay-retire');
+var recommended = require('./lib/recommended');
 var clockFormat = require('./lib/clock');
 var homeScreen = require('./lib/homescreen');
 /*
@@ -71,9 +122,11 @@ var glasshouseHome = null;
 var homePicture = null;
 /** @type {typeof import('./lib/home-launcher')} */
 var homeLauncher = null;
-// Internet TV on Glasshouse Home (lib/iptv): where Home runs, and nowhere else.
+// IPTV on Glasshouse Home (lib/iptv): where Home runs, and nowhere else.
 /** @type {typeof import('./lib/iptv')} */
 var iptv = null;
+var iptvLineupChanged = function () { mqttBridge.onIptvLineupChanged(); };
+var iptvFrontChanged = function () { mqttBridge.onIptvFrontChanged(); };
 try {
   glasshouseHome = require('./lib/home');
   homePicture = require('./lib/home-picture');
@@ -87,34 +140,53 @@ try {
   console.error('home: Glasshouse Home could not be loaded, running without it: ' + e.message);
 }
 var telemetry = require('./lib/telemetry');
+var signal = require('./lib/signal');
+var scopes = require('./lib/scopes');
 var controls = require('./lib/controls');
+var pointer = require('./lib/pointer');
 var routes = require('./lib/routes');
 var prometheus = require('./lib/prometheus');
 var stateModule = require('./lib/state');
 var mqttStateModule = require('./lib/mqtt-state');
+var mqttBridge = require('./lib/mqtt-bridge');
+var reconnectStatus = require('./lib/reconnect-status');
 var topics = require('./lib/topics');
 var notifications = require('./lib/notifications');
 var lunaTransport = require('./lib/luna');
 var say = require('./lib/say');
 var lgSettings = require('./lib/lgsettings');
+var soundKey = require('./lib/soundkey');
+var savedPictures = require('./lib/saved-pictures');
+var pictureTimes = require('./lib/picture-times');
+var bootHook = require('./lib/boothook');
 var game = require('./lib/game');
 var piccapTransport = require('./lib/piccap');
 var audioCapabilities = require('./lib/audio');
 var btAudio = require('./lib/btaudio');
 var huesyncTransport = require('./lib/huesync');
 var remotebuttons = require('./lib/remotebuttons');
+var homerelay = require('./lib/homerelay');
+var remoteDetect = require('./lib/remotedetect');
 var logsModule = require('./lib/logs');
 var syslogForwarder = require('./lib/syslog');
 var ntpClient = require('./lib/ntp');
 var history = require('./lib/history');
+var perfHistory = require('./lib/perfhistory');
+var storageScan = require('./lib/storagescan');
+var sysinfo = require('./lib/sysinfo');
+var screenColour = require('./lib/screencolour');
 var sshKeys = require('./lib/sshkeys');
 var screentime = require('./lib/screentime');
 var saverPowerOff = require('./lib/saverpoweroff');
+var idlePowerOff = require('./lib/idlepoweroff');
+var muteDim = require('./lib/mutedim');
 var remoteBattery = require('./lib/remotebattery');
 var backup = require('./lib/backup');
 var backupParts = require('./lib/backup-parts');
+var resettime = require('./lib/resettime');
 var power = require('./lib/power');
 var names = require('./lib/names');
+var screenshots = require('./lib/screenshots');
 var msg = say.msg;
 var luna = lunaTransport.call;
 
@@ -132,7 +204,7 @@ function getActiveLogLevel() {
 }
 
 function logStamp(fn, levelTag, args) {
-  var activeLevel = getActiveLogLevel();
+  var activeLevel = levelTag === 'DBG' && logsModule.debugRemaining(Date.now()) ? 'debug' : getActiveLogLevel();
   if (!logsModule.shouldLog(levelTag, activeLevel)) {
     return;
   }
@@ -210,14 +282,24 @@ var CONFIG = {
   // ?k=<token>. Keeps casual LAN devices out.
   token: '',
 
+  // A second token that may only read (GET/HEAD on a short list of /api/
+  // paths): monitoring needs the TV's state, not its power switch. File-only,
+  // like token, and ignored without one (normalizeReadToken).
+  readToken: '',
+
   // Custom screen savers are held back on webOS 12 and later, where they are
   // untried (#366, #768). Set here or from the Server tab. It was named
   // allowOnWebos10 until 0.105, and migrateConfigFile() renames that.
   allowExperimentalScreensavers: false,
-
-  // Glasshouse Home is offered on webOS 9 and 10, where it has been tried.
-  // This lets it be switched on on webOS 11 too, untried there. File-only.
-  allowExperimentalHome: false,
+  // Experimental: 120 frames a second, "all", or true without the pages (lib/fastscreen.js).
+  screen120Hz: false,
+  // The TV moved from 50 to 60 frames a second before a radio station's drawing (lib/evenrate.js).
+  radio60Hz: false,
+  // One-shot luna calls through LG's palmbus binding rather than a luna-send
+  // process each (lib/palmbus.js): true or false, or null for the default,
+  // on where lib/compat lists the TV's webOS version as tried.
+  lunaViaPalmbus: null,
+  pointer: { enabled: true, transport: 'websocket', updatesPerSecond: 120 },
 
   // Hiding built-in system tiles is experimental: restarting the app manager
   // mid-boot can lock up the display engine on some TVs, leaving the picture
@@ -233,6 +315,10 @@ var CONFIG = {
   // http://<tv>:<port + 2>/icons/<appId>.png, for a launcher on another
   // device. Also switched from the MQTT tab.
   iconServer: false,
+
+  // Nightly refresh reboot: align tvpowerd's 24-hour reboot with the nightly
+  // power-down window to avoid the 4-hour drop to cold Power Off (#1288).
+  nightlyRefresh: false,
 
   // For testing the first-run setup wizard UI without touching TV settings or restarting.
   emulateSetup: false,
@@ -262,12 +348,21 @@ var CONFIG = {
     topicPrefix: 'lgtv',
     discoveryPrefix: 'homeassistant',
     telemetryIntervalMs: 10000,
+    // A real media_player card, through a separate custom integration
+    // (grzegorz914/homeassistant-mqtt-media-player) most owners do not have
+    // installed - see docs/HOME-ASSISTANT.md. The MQTT tab's Media player switch.
+    universalMediaPlayer: false,
     entities: {
       controls: true,
       oled: true,
       video: true,
       system: true,
       diagnostics: true,
+      // The advanced settings categories stay off until turned on on the MQTT tab.
+      picture_settings: false,
+      sound_settings: false,
+      input_settings: false,
+      other_settings: false,
       disabled: []
     }
   },
@@ -304,6 +399,15 @@ var CONFIG = {
    */
   history: {
     enabled: false
+  },
+
+  /*
+   * The dashboard's screen glow: whether a dashboard may read the colours on
+   * screen (lib/screencolour.js) to light its page. Each browser switches the
+   * glow on for itself; off here, none can.
+   */
+  screenGlow: {
+    allowed: true
   },
 
   /*
@@ -354,7 +458,10 @@ var CONFIG = {
      * in the usual places. Set it when a rooted client lives somewhere else.
      */
     client: ''
-  }
+  },
+
+  // Screenshot retention target in MiB; the newest capture is always kept.
+  screenshots: { enabled: false, maxMiB: 32 }
 };
 
 /* Scanned before loadConfig so --config can point at an alternative file:
@@ -374,17 +481,54 @@ function argvConfigPath() {
  */
 var CONFIG_FILE = '/var/lib/tvweb/config.json';
 
+var configUnavailable = false;
+
+function configObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Only a missing default file means a fresh install. In particular, existsSync
+// also returns false for permission errors. A broken link is still a saved choice.
+function readStartupConfig(file, optional) {
+  try { fs.lstatSync(file); } catch (err) {
+    if (optional && err.code === 'ENOENT') return null;
+    throw err;
+  }
+  var cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!configObject(cfg) ||
+      (cfg.host !== undefined && (typeof cfg.host !== 'string' || !cfg.host.trim())) ||
+      (cfg.token !== undefined && typeof cfg.token !== 'string') ||
+      (cfg.allowControl !== undefined && typeof cfg.allowControl !== 'boolean') ||
+      (cfg.allowPower !== undefined && typeof cfg.allowPower !== 'boolean') ||
+      (cfg.web !== undefined && (!configObject(cfg.web) ||
+        (cfg.web.enabled !== undefined && typeof cfg.web.enabled !== 'boolean')))) {
+    throw new Error('invalid access settings');
+  }
+  return cfg;
+}
+
+function normalizeReadToken(cfg) {
+  var reason = null;
+  if (typeof cfg.readToken !== 'string') reason = 'not a string';
+  else if (!cfg.readToken) return null;
+  else if (cfg.readToken.length < 16) reason = 'shorter than 16 characters';
+  else if (cfg.readToken === cfg.token) reason = 'same as token';
+  if (!reason) return null;
+  cfg.readToken = '';
+  console.warn('security: readToken ignored: ' + reason);
+  return reason;
+}
+
 function loadConfig() {
   var override = argvConfigPath();
   var paths = override ? [override] : ['/var/lib/tvweb/config.json', './config.json'];
   if (override) CONFIG_FILE = override;
   for (var i = 0; i < paths.length; i++) {
     try {
-      if (fs.existsSync(paths[i])) {
-        var raw = fs.readFileSync(paths[i], 'utf8');
-        var userConf = JSON.parse(raw);
+      var userConf = readStartupConfig(paths[i], !override);
+      if (userConf) {
         for (var k in userConf) {
-          if (typeof userConf[k] === 'object' && userConf[k] !== null && !Array.isArray(userConf[k])) {
+          if (configObject(userConf[k])) {
             CONFIG[k] = CONFIG[k] || {};
             for (var sk in userConf[k]) {
               CONFIG[k][sk] = userConf[k][sk];
@@ -423,13 +567,19 @@ function loadConfig() {
         break;
       }
     } catch (e) {
-      console.warn('config: error reading ' + paths[i] + ': ' + e.message);
+      // A parser error can quote the file, including credentials.
+      CONFIG_FILE = paths[i];
+      configUnavailable = true;
+      console.error('config: cannot load ' + CONFIG_FILE + '. Dashboard restricted to this TV. Correct the file and restart Glasshouse.');
+      return;
     }
   }
+  normalizeReadToken(CONFIG);
 }
 loadConfig();
 // Old config keys folded or preserved on upgrade.
 (function migrateConfigFile() {
+  if (configUnavailable) return;
   var raw = readJson(CONFIG_FILE, null);
   if (!raw) return;
   try {
@@ -490,9 +640,27 @@ loadConfig();
     }
   }
 })();
+// Keep Home and the watchdog running, even if a preview supplied --host.
+if (configUnavailable) {
+  CONFIG.host = '127.0.0.1';
+  CONFIG.allowControl = false;
+  CONFIG.allowPower = false;
+}
 // At the debug level each luna call is logged as it starts and ends, flushed
 // to disk, for a TV that restarts itself (#746).
-lunaTransport.setDebug(getActiveLogLevel() === 'debug');
+lunaTransport.setDebug(getActiveLogLevel() === 'debug', logsModule.sampleDebugCall);
+// What the Server tab shows of it, with the links to report how it went where it is untried.
+function palmbusInfo() {
+  var st = lunaTransport.palmbusStatus();
+  var tv = compatTv();
+  tv.extra = 'Through luna-send instead: ' + (st.lunaSend.length ? st.lunaSend.map(function (e) { return e.method + ' (' + e.why + ')'; }).join('; ') : 'none') +
+             (st.off ? '\nSwitched off: ' + st.off : '');
+  var c = compat.info('palmbus', tv);
+  st.standing = c.standing;
+  st.webos = c.webos;
+  if (st.available && c.report) st.report = c.report;
+  return st;
+}
 
 /*
  * One-shot modes, behind `tvwebctl update` and `tvwebctl rollback`. They run
@@ -515,6 +683,25 @@ var CLI_FORCE = false;
 
 updater.init({ config: CONFIG, version: TVWEB_VERSION, displayVersion: TVWEB_DISPLAY_VERSION, installDir: __dirname });
 
+/*
+ * Not for a one-shot run such as --update, which exits 3 when there is nothing
+ * newer and would be taken for a server that stopped without exiting.
+ */
+if (!CLI_MODE) {
+  var palmbusOn = lunaTransport.configurePalmbus({
+    setting: typeof CONFIG.lunaViaPalmbus === 'boolean' ? CONFIG.lunaViaPalmbus : null,
+    tried: compat.standing('palmbus', telemetry.detectWebosVersion()) === 'tried',
+    stateDir: __dirname,
+    version: TVWEB_DISPLAY_VERSION,
+    boot: require('./lib/util').tvStartId()
+  });
+  if (palmbusOn) {
+    console.log('luna: one-shot calls through palmbus (' +
+                (typeof CONFIG.lunaViaPalmbus === 'boolean' ? 'switched on' : 'on by default on this webOS version') + ')');
+  }
+}
+
+
 // ---------------------------------------------------------------- helpers
 var TOAST_SOURCE = 'com.webos.app.home';
 var BROWSER_APP = 'com.webos.app.browser';
@@ -526,7 +713,37 @@ var BROWSER_APP = 'com.webos.app.browser';
  */
 var lunaCacheObj = lunaTransport.createCache(luna);
 
-function lunaCached(uri, payload, ttlMs, cb) { lunaCacheObj.get(uri, payload, ttlMs, cb); }
+function lunaCached(uri, payload, ttlMs, cb) { lunaCacheObj.get(uri, payload, liveTtl(uri, payload, ttlMs), cb); }
+
+/*
+ * Reads a live subscription reports in full, by cache key. While each named
+ * subscription is up, a change it reports clears the read (LIVE_STALE), so
+ * the read is kept a minute rather than asked again every few seconds. With
+ * MQTT on, telemetry asked these every 10 s: most of the 80 to 100 luna-send
+ * processes a minute an idle TV started (a B8 and a C2). The minute bounds
+ * what an event the TV never sends costs.
+ */
+var LIVE_KEPT_MS = 60000;
+var LIVE_COVERS = [
+  { key: 'com.webos.service.tvpower/power/getPowerState|{}', groups: ['power'] },
+  { key: 'com.webos.applicationManager/getForegroundAppInfo|{}', groups: ['application'] },
+  { key: 'com.webos.service.settings/getSystemSettings|{"category":"picture","keys":["backlight","pictureMode","energySaving","screenShift","logoLuminanceAdjust"]}', groups: ['picture'] },
+  // The modes on offer follow the source and its dynamic range, which moves
+  // the picture mode the picture subscription reports.
+  { key: 'com.webos.service.settings/getSystemSettingValues|{"category":"picture","key":"pictureMode"}', groups: ['picture', 'application'] },
+  { key: 'com.webos.audio/getSoundOut|{}', groups: ['audio'] },
+  { key: 'com.webos.service.audio/master/getVolume|{}', groups: ['audio'] }
+];
+
+function liveTtl(uri, payload, ttlMs) {
+  if (ttlMs >= LIVE_KEPT_MS || typeof liveState === 'undefined') return ttlMs;
+  var key = uri + '|' + JSON.stringify(payload || {});
+  for (var i = 0; i < LIVE_COVERS.length; i++) {
+    if (LIVE_COVERS[i].key !== key) continue;
+    return LIVE_COVERS[i].groups.every(liveState.isLive) ? LIVE_KEPT_MS : ttlMs;
+  }
+  return ttlMs;
+}
 
 function clearLunaCache(match) { lunaCacheObj.forget(match); }
 
@@ -537,48 +754,417 @@ function clearLunaCache(match) { lunaCacheObj.forget(match); }
  * and the source's frame rate, whose pipeline id can come back the same.
  */
 var LIVE_STALE = {
+  power: ['com.webos.service.tvpower/power/getPowerState'],
   audio: ['com.webos.audio/', 'com.webos.service.audio/', '"category":"sound"'],
-  application: ['getForegroundAppInfo', '"category":"picture"', 'getVRRInfo'],
-  picture: ['"category":"picture"']
+  application: ['getForegroundAppInfo', '"category":"picture"', '"category":"dimensionInfo"', 'getVRRInfo'],
+  picture: ['"category":"picture"', '"category":"dimensionInfo"']
 };
 
-lgSettings.init({ luna: luna, lunaCached: lunaCached, clearLunaCache: clearLunaCache, stateDir: __dirname });
+lgSettings.init({ luna: luna, lunaCached: lunaCached, clearLunaCache: clearLunaCache,
+  masterVolume: telemetry.masterVolume, stateDir: __dirname });
+savedPictures.init({ luna: luna, lunaCached: lunaCached, clearLunaCache: clearLunaCache, stateDir: __dirname });
 audioCapabilities.init({ luna: luna, lunaCached: lunaCached, clearLunaCache: clearLunaCache, hdmiReceiverMap: telemetry.hdmiReceiverMap });
 btAudio.init({ luna: luna, clearLunaCache: clearLunaCache });
 game.init({ lunaCached: lunaCached, inputKey: telemetry.inputKey });
-privacy.init({ luna: luna, lunaCached: lunaCached, config: CONFIG, lgSettings: lgSettings, services: servicesModule });
-oled.init({ luna: luna, config: CONFIG });
+appHosts.init({});
+privacy.init({ stateDir: __dirname, luna: luna, lunaCached: lunaCached, config: CONFIG, lgSettings: lgSettings, services: servicesModule, appHosts: CLI_MODE ? null : appHosts });
+oled.init({ luna: luna, lunaFirst: lunaTransport.callFirst, config: CONFIG });
+audioLevels.init({ webos: telemetry.detectWebosVersion() });
+screenColour.init({ luna: luna });
 samrescan.init({ luna: luna });
-appsModule.init({ luna: luna, config: CONFIG });
-iconServer.init({ config: CONFIG, apps: appsModule });
-servicesModule.init({ stateDir: __dirname });
+appsModule.init({ luna: luna, config: CONFIG, webosVersion: telemetry.detectWebosVersion() });
+iconServer.init({ config: CONFIG, apps: appsModule, iptv: iptv });
+
+// The IPTV channel playing full screen, as the media player shows it.
+// The last channel played, kept while IPTV stays in front after its stream stops.
+var lastPlayedChannel = null;
+function playingChannel(c) {
+  if (c) {
+    lastPlayedChannel = { id: c.id, name: c.name, logoUrl: iconServer.logoUrl(c.pl, c.logo), programme: c.programme, at: c.at, pausable: c.pausable };
+    return lastPlayedChannel;
+  }
+  if (!iptv || !iptv.inFront()) {
+    lastPlayedChannel = null;
+    return null;
+  }
+  /*
+   * IPTV in front with no stream on, its guide open or a channel
+   * stopped: still the source, with the channels to pick from. The last
+   * channel stays as the title and picture, without the programme it had,
+   * which has moved on.
+   */
+  var last = lastPlayedChannel;
+  return { id: last ? last.id : null, name: last ? last.name : null, logoUrl: last ? last.logoUrl : null,
+           programme: null, at: Date.now(), pausable: false };
+}
+servicesModule.init({ stateDir: __dirname, luna: luna,
+  // The remote's microphone stays on, with LG's voice assistant off, while a key is set to Home Assistant voice.
+  kept: function () { return remoteKeys.haVoiceOn() || haVoice.micOn() ? ['voiceinput.service'] : []; } });
 preload.init({ luna: luna, stateDir: __dirname });
-quickAccess.init({ luna: luna, inputNames: telemetry.inputNameMap });
-remoteKeys.init({ luna: luna, subscription: lunaTransport.Subscription, services: servicesModule, inputNames: telemetry.inputNameMap, stateDir: __dirname,
-  // The Guide key can open Glasshouse Home's Internet TV guide.
-  homeGuide: function () { return !!(glasshouseHome && iptv && glasshouseHome.enabled() && iptv.hasPlaylists()); },
-  homeAssistant: function () { return !!(CONFIG.mqtt && CONFIG.mqtt.enabled && CONFIG.mqtt.host); } });
+doh.init({});
+appDns.init({ luna: luna, stateDir: __dirname, doh: doh });
+quickAccess.init({
+  luna: luna,
+  inputNames: telemetry.inputNameMap,
+  haBarAllowed: function () { return haBar.available(); },
+  haBarApp: function (action, cb) { tvApp(action, cb, 'habar-app'); },
+  onHaBarKey: function () { haBar.keySet(); }
+});
+remoteDetect.init({ pairing: telemetry.remoteInfo, stateDir: __dirname });
+// The remotes in use (paired, or seen lately, as Automatic reads them) and what was found, for the Remote tab.
+function detectRemotes(cb) {
+  remoteDetect.detect(function (found) {
+    cb({ auto: remoteDetect.autoSelected(found, Date.now()), detected: found.remotes });
+  });
+}
+// The Sonos soundbar connected on the Audio tab, or null.
+function pairedSonos() {
+  return CONFIG.sonos && CONFIG.sonos.id ? CONFIG.sonos : null;
+}
+// Set up screenshot settings before the remote keys start following them.
+screenshots.init({
+  maxMiB: CONFIG.screenshots && CONFIG.screenshots.maxMiB,
+  enabled: !!(CONFIG.screenshots && CONFIG.screenshots.enabled === true),
+  luna: luna,
+  toast: function (message) {
+    doControl('toast', say.forLocale(message, clockFormat.qtLocale()), function () {});
+  },
+  writeSettings: routes.writeSettings,
+  onChange: remoteKeys.screenshotsChanged
+});
+remoteKeys.init({ cecLog: cecVolume.hasLog, sonosPaired: function () { return !!pairedSonos(); }, muteDim: function () { return CONFIG.muteDim === true; }, screenshots: function () { return screenshots.isEnabled(); }, detectRemotes: detectRemotes, pairedRemote: remoteDetect.pairedRemote, luna: luna, addons: addons, subscription: lunaTransport.Subscription, services: servicesModule, inputNames: telemetry.inputNameMap, stateDir: __dirname,
+  // Whether the picture is HDR, for Glasshouse's volume looks to be dimmed.
+  readPicture: telemetry.getPictureEngineInfo,
+  // The Appearance tab's colour, for the volume and Brightness displays.
+  surfaceTone: function () { return glasshouseHome ? glasshouseHome.surfaceTone() : 'graphite'; },
+  port: CONFIG.port,
+  injectKey: controls.injectKey,
+  webosVersion: telemetry.detectWebosVersion(),
+  takeScreenshot: screenshots.take,
+  watchScreenshotKeys: function (on) { remotebuttons.want('screenshots', on); },
+  lunaUrgent: lunaTransport.callUrgent,
+  colorButtonsSupported: function () { return remotebuttons.findRcuDevices().length > 0; },
+  watchColorButtons: function (on) { remotebuttons.want('remoteKeys', on); },
+  channelButtonsSupported: function () { return remotebuttons.findRcuDevices().length > 0; },
+  watchChannelButtons: function (on) { remotebuttons.want('remoteKeysChannel', on); },
+  // The Guide key can open Glasshouse's IPTV guide: on Glasshouse Home when it
+  // is active, or in the standalone Glasshouse IPTV app (com.tvweb.iptv) when
+  // Glasshouse Bar, Minimal, a custom launcher or LG's Home is active.
+  homeGuide: function () { return !!(glasshouseHome && iptv && iptv.hasPlaylists() && glasshouseHome.canOpenInternetTv()); },
+  homeGuideApp: function () {
+    if (!glasshouseHome) return '';
+    return glasshouseHome.homeViewInUse() ? '' : glasshouseHome.IPTV_APP;
+  },
+  prepareHomeGuide: function (cb) {
+    if (!glasshouseHome) return cb(false);
+    if (glasshouseHome.homeViewInUse()) return cb(true);
+    glasshouseHome.ensureIptvApp(cb);
+  },
+  homeIsGlasshouse: function () { return !!(glasshouseHome && glasshouseHome.enabled() && !glasshouseHome.isStandalone()); },
+  // PicCap capture on or off, offered where PicCap is installed on webOS 3+.
+  soundKey: soundKey,
+  piccap: function () { return !!(piccap && piccap.isInstalled()); },
+  togglePiccap: function (cb) { if (piccap) piccap.toggle(cb); },
+  // The compositor restarts for a change to LG's key handler: Glasshouse Home's view is opened afresh.
+  compositorRestarted: function () { if (glasshouseHome) glasshouseHome.reopenAfterCompositor(); },
+  homeAssistant: function () { return !!(CONFIG.mqtt && CONFIG.mqtt.enabled && CONFIG.mqtt.host); },
+  // The input bar: offered where lib/inputbar.js allows it, its app installed
+  // when a key is set to it, and preloaded from then on.
+  inputBarAllowed: function () { return inputBar.allowed(); },
+  inputBarPressCloses: function () { return !!glasshouseHome && glasshouseHome.inputBarPressCloses(); },
+  // Kept for the voice card on webOS 11 once no key needs it.
+  inputBarApp: function (action, cb) {
+    if (action === 'remove' && haVoice.micOn()) return cb({ ok: true });
+    tvApp(action, cb, 'inputbar-app');
+  },
+  onInputBarKey: function () { inputBar.poke(); },
+  // Glasshouse Bar on a key beside Glasshouse Home (#1499): offered where the
+  // Bar is, its app installed for the key unless the Bar is the launcher.
+  homeBarAllowed: function () { return inputBar.allowed(); },
+  homeBarApp: function (action, cb) { tvApp(action, cb, 'homebar-app'); },
+  homeBarLauncher: function () { return homebar.keepsApp(); },
+  homeOpensBar: function () { return !!glasshouseHome && glasshouseHome.opensBar(); },
+  homeTv: function () { return !!glasshouseHome && glasshouseHome.tvUp(); },
+  onHomeBarKey: function () { homebar.keySet(); },
+  haBarAllowed: function () { return haBar.available(); },
+  haBarApp: function (action, cb) { tvApp(action, cb, 'habar-app'); },
+  haBarKept: function () {
+    return quickAccess.opensHaBar() ||
+      !!(glasshouseHome && glasshouseHome.haBarInHomeBar() && (homebar.enabled() || remoteKeys.opensHomeBar()));
+  },
+  onHaBarKey: function () { haBar.keySet(); },
+  settingsBarAllowed: function () { return settingsBar.allowed(); },
+  settingsBarApp: function (action, cb) { tvApp(action, cb, 'settingsbar-app'); },
+  onSettingsBarKey: function () { settingsBar.poke(); },
+  // The receiver's volume bar switched on or off on the Audio tab.
+  speakerBarChanged: function () { speakerBar.refresh(); },
+  speakerOverlay: function (level, cb) { volumeOverlay.show(level, false, cb); },
+  // Home Assistant voice: offered where it can work, and the microphone kept on while a key is set to it.
+  haVoiceAvailable: function () { return haVoice.available(); },
+  haVoiceChanged: function (on) { servicesModule.applyKept(); return on; },
+  // A channel key set to Brightness, on webOS 11, while Glasshouse Home has a Home Assistant tile that steps in focus.
+  homeAdjustStep: function (id, dir, cb) {
+    haBar.act(id, 'step', dir, function (r) { cb(r && r.ok ? r.tile : null); });
+  } });
+// An ARC receiver's level, from LG's CEC log or a paired Sonos, drawn by the remote key filter's
+// bar in place of LG's, which over ARC shows only the first. Only while switched on.
+// On webOS 11, where that bar cannot be drawn, the input bar's app draws the
+// level in an overlay (lib/volumeoverlay.js), with LG's bar hidden for as long.
+volumeOverlay.init({ luna: luna, stateDir: __dirname, keySeen: speakerBar.keySeen,
+  surfaceTone: function () { return glasshouseHome ? glasshouseHome.surfaceTone() : 'graphite'; },
+  installApp: function (action, cb) { tvApp(action, cb, 'inputbar-app'); } });
+sonosVolume.init({ sonos: require('./lib/sonos'), subscription: lunaTransport.Subscription, target: pairedSonos });
+speakerBar.init({ cecVolume: cecVolume, sonosVolume: sonosVolume, subscription: lunaTransport.Subscription,
+  setLevel: function (level, muted, quiet) { remoteKeys.setSpeakerVolume(level, null, muted, quiet); },
+  enabled: remoteKeys.speakerBarWanted,
+  following: function (on) { volumeOverlay.following(on && remoteKeys.speakerOverlayOn()); },
+  muted: function (level, sonos) {
+    if (remoteKeys.speakerOverlayOn()) volumeOverlay.show(level, true);
+    else if (sonos) remoteKeys.setSpeakerVolume(level, null, true);
+  },
+  lost: volumeOverlay.lost,
+  // The overlay shows a key at once when the step is known: a Sonos Beam reports 0.3 to 0.5 s after it.
+  learnedWaitMs: function () { return remoteKeys.speakerOverlayOn() ? 0 : undefined; } });
+speakerBar.refresh();
+if (!CLI_MODE) {
+  // Whether this is webOS 11 is configd's to answer, so the overlay's setting is read again once it has;
+  // and LG's bar is put back where a server that was killed left it hidden.
+  // configd can refuse while the TV is still starting, which left the overlay off until
+  // the setting was switched off and on: asked again every 10 s until it answers.
+  var nativeTries = 0;
+  (function askNative() {
+    remoteKeys.hasNativeFilters(function () {
+      if (!remoteKeys.nativeFiltersKnown() && ++nativeTries < 30) return setTimeout(askNative, 10000);
+      speakerBar.refresh();
+    });
+  })();
+  setTimeout(function () { if (!volumeOverlay.isActive()) volumeOverlay.showLgBar(); }, 20000);
+}
+// A question on the screen from Home Assistant; the answer goes back to MQTT
+// once the bridge is up (onAskAnswer is set in setupHomeAssistant).
+var onAskAnswer = function (ev) { mqttBridge.onAskAnswer(ev); };
+askQuestion.init({
+  luna: luna,
+  tvApp: function (action, cb) { tvApp(action, cb, 'ask-app'); },
+  // A question opening closes the camera card's window: tell Home Assistant now.
+  onShow: function () { haCamera.replace(); },
+  publish: function (ev) {
+    console.log('ask: ' + ev.id + ' ' + ev.event_type + (ev.choice ? ' ' + ev.choice : ''));
+    // Glasshouse's own question about a release is not Home Assistant's.
+    if (updateAsk.onAskEvent(ev)) return;
+    if (onReminderAnswer(ev)) return;
+    if (onAskAnswer) onAskAnswer(ev);
+  }
+});
+
+// A Home Assistant camera on the screen, as for a doorbell; what became of
+// the card goes back to MQTT once the bridge is up (set in setupHomeAssistant).
+var onCameraEvent = function (ev) { mqttBridge.onCameraEvent(ev); };
+haCamera.init({
+  luna: luna,
+  Subscription: lunaTransport.Subscription,
+  busSubscribe: lunaTransport.busSubscribe,
+  tvApp: function (action, cb) { tvApp(action, cb, 'hacamera-app'); },
+  haReady: function () { return haEntity.configured(); },
+  webos: telemetry.detectWebosVersion(),
+  stateFile: path.join(__dirname, 'hacamera.json'),
+  software: function () { return CONFIG.device && CONFIG.device.sw_version; },
+  // A camera card opening closes the question's window: tell Home Assistant now.
+  onShow: function () { askQuestion.replace(); },
+  publish: function (ev) {
+    console.log('hacamera: ' + ev.id + ' ' + ev.event_type + (ev.choice ? ' ' + ev.choice : ''));
+    if (onCameraEvent) onCameraEvent(ev);
+  }
+});
+
+/*
+ * Whether the bars are to be kept loaded: the TV on, with no screen saver up.
+ * Short of memory under one, the TV closes them, and loading them again only
+ * has it close them again. Those it leaves alone stay loaded.
+ */
+var BARS_AFTER_SAVER_MS = 1000;
+var saverLaunched = false;
+function saverUp() {
+  return saverLaunched || power.isScreenSaver(power.mapState((liveState.state.snapshot().power || {}).state));
+}
+function barsWanted() {
+  if (!liveState) return true;
+  return (liveState.state.snapshot().power || {}).systemOn !== false && !saverUp();
+}
+function pokeBars(ms) {
+  inputBar.poke(ms);
+  homebar.poke(ms);
+  haBar.poke(ms);
+  settingsBar.poke(ms);
+}
+
+inputBar.init({
+  luna: luna,
+  webosVersion: telemetry.detectWebosVersion(),
+  wanted: remoteKeys.opensInputBar,
+  native: remoteKeys.nativeInputBar,
+  voice: function () { return haVoice.micOn(); },
+  tvInfo: compatTv,
+  // liveState is set up further on; the bar only asks once started.
+  on: barsWanted
+});
+
+settingsBar.init({
+  luna: luna,
+  game: game,
+  frameCounter: { get: remoteKeys.getFrameCounter, set: remoteKeys.setFrameCounter },
+  lgsettings: lgSettings,
+  controls: controls,
+  home: glasshouseHome,
+  webosVersion: telemetry.detectWebosVersion(),
+  wanted: remoteKeys.opensSettingsBar,
+  stateDir: __dirname,
+  signalInfo: require('./lib/util').signalInfoSupported,
+  tvInfo: compatTv,
+  clockHour12: clockFormat.hour12,
+  inputNames: telemetry.inputNameMap,
+  on: barsWanted
+});
+
+recommended.init({
+  stateDir: __dirname,
+  home: glasshouseHome,
+  homebar: homebar,
+  inputBar: inputBar,
+  settingsBar: settingsBar,
+  remoteKeys: remoteKeys,
+  privacy: privacy,
+  screensavers: screensavers,
+  controls: controls,
+  onDone: function () {
+    try { fs.unlinkSync(path.join(__dirname, '.setup-pending')); } catch (e) {}
+  }
+});
+homebar.init({
+  luna: luna,
+  stateDir: __dirname,
+  app: function (action, cb) { tvApp(action, cb, 'homebar-app'); },
+  setHomeKey: remoteKeys.setHome,
+  allowed: function () { return inputBar.allowed(); },
+  native: remoteKeys.nativeHomeBar,
+  nativeOn: remoteKeys.nativeHomeBarOn,
+  applyKeys: remoteKeys.ensure,
+  standing: function () { return inputBar.standing(); },
+  compat: function () { return compat.info('inputBar', compatTv(), 'Glasshouse Bar'); },
+  on: barsWanted,
+  byKey: remoteKeys.opensHomeBar,
+  homeInFront: function () { return !!(glasshouseHome && glasshouseHome.viewInFront()); },
+  lastCardApp: function () { return glasshouseHome ? glasshouseHome.lastCardApp() : ''; },
+  barHome: function () { return glasshouseHome ? glasshouseHome.barHome() : ''; },
+  // Glasshouse Home, or a launcher in its place, off first: LG's Home keeps its place.
+  homeOff: function (cb) {
+    if (!glasshouseHome || !glasshouseHome.enabled()) return cb({ ok: true });
+    glasshouseHome.disable(cb);
+  }
+});
 homeScreen.init({ luna: luna, config: CONFIG, inputNames: telemetry.inputNameMap, stateDir: __dirname, webosVersion: telemetry.detectWebosVersion() });
 // webOS 10's layout is an overlay mount, gone after a restart of the TV.
 homeScreen.reapply();
 // The TV's own 12 or 24 hour setting, for every clock Glasshouse draws. A
 // change restages a clock screen saver, which has it written into its file.
-clockFormat.init({ luna: luna, onChange: function () { screensavers.restageScreensaver(); } });
+clockFormat.init({ language: CONFIG.tvLanguage, luna: luna, onChange: function () { screensavers.restageScreensaver(); } });
+// The reads a screen saver's own values come from: the token stays here, in
+// config.json, and the saver only ever sees this server's address.
+haEntity.init({ config: CONFIG, stateDir: __dirname,
+  tvMqttId: function () { return (remoteKeys.haVoiceOn() || haVoice.micOn()) && CONFIG.mqtt && CONFIG.mqtt.enabled ? CONFIG.device && CONFIG.device.id : ''; } });
+haVoice.init({ luna: luna, subscription: lunaTransport.Subscription, ha: haEntity, remoteKeys: remoteKeys, stateDir: __dirname,
+  tvSpeaker: tvSpeaker,
+  // webOS 11, with no JS key filter: the microphone button from the remote's
+  // input device, and the card in the input bar's app (lib/havoice).
+  native: function () {
+    return parseInt(telemetry.detectWebosVersion(), 10) >= 11 && !remoteKeys.haVoiceKeyable() && remotebuttons.isSupported();
+  },
+  watchMic: function (on) { remotebuttons.want('havoice', on); servicesModule.applyKept(); },
+  openCard: openVoiceCard,
+  // Switched on: its app put on the TV now and loaded, not at the first press.
+  prepareCard: function () { tvApp('install', function (r) { if (r && r.ok) inputBar.appInstalled(); }, 'inputbar-app'); } });
+
+// The voice card on webOS 11: the input bar's app, put on the TV here if it is not there.
+function openVoiceCard() {
+  var params = { id: 'com.tvweb.inputbar', params: { glasshouse: 'voice' } };
+  luna('com.webos.applicationManager/launch', params, function (r) {
+    if (r && r.returnValue) return;
+    tvApp('install', function (i) {
+      if (i && i.ok) {
+        luna('com.webos.applicationManager/launch', params, function () {});
+        inputBar.appInstalled();
+      } else console.log('havoice: the card\'s app could not be put on the TV');
+    }, 'inputbar-app');
+  });
+}
+// Once at the start: the boot may have started the microphone without what it needs beside it.
+servicesModule.applyKept(null, true);
+haBar.init({
+  luna: luna,
+  stateDir: __dirname,
+  haEntity: haEntity,
+  hour12: clockFormat.hour12,
+  showClock: function () { return !glasshouseHome || glasshouseHome.barClock(); },
+  app: function (action, cb) { tvApp(action, cb, 'habar-app'); },
+  camera: haCamera,
+  on: barsWanted,
+  byKey: function () {
+    return remoteKeys.opensHaBar() || quickAccess.opensHaBar() ||
+      !!(glasshouseHome && glasshouseHome.haBarInHomeBar() && (homebar.enabled() || remoteKeys.opensHomeBar()));
+  }
+});
+// The Now playing card over the screen saver: written into it again when it is switched on or off.
+nowPlaying.init({ ha: haEntity, stateDir: __dirname, onChanged: function () { screensavers.restageScreensaver(); } });
+// Before the screen savers, which it changes as they are written out.
+fastScreen.init({ setting: CONFIG.screen120Hz, stateDir: __dirname, onChanged: function () { screensavers.restageScreensaver(); } });
+evenRate.init({ setting: CONFIG.radio60Hz });
 screensavers.init({
   luna: luna,
+  nowPlaying: nowPlaying,
   hour12: clockFormat.hour12,
+  qtLocale: clockFormat.qtLocale,
   webosVersion: telemetry.detectWebosVersion(),
   config: CONFIG,
   injectKey: controls.injectKey,
   KEY_BACK: controls.KEY_BACK,
   inputKey: telemetry.inputKey,
   watchKeys: function (on) { if (!on || remotebuttons.isSupported()) remotebuttons.want('screensaver', on); },
-  mediaState: telemetry.readMediaState
+  watchPointer: function (on) { if (!on || remotebuttons.isSupported()) remotebuttons.want('saverPointer', on); },
+  mediaState: telemetry.readMediaState,
+  homeVideoBackground: function () { return !!(glasshouseHome && glasshouseHome.videoBackgroundActive()); },
+  radio: function () { return !!(iptv && iptv.radioUnderSaver()); },
+  haEntity: haEntity,
+  installPreviewApp: function (runtime, cb) { tvApp('install', cb, 'saver-preview-' + runtime + '-app'); },
+  // The News saver's feeds are those on the Home tab.
+  newsFeeds: glasshouseHome ? function () { return glasshouseHome.newsFeeds(); } : undefined
 });
 idlesaver.init({ luna: luna, mediaState: telemetry.readMediaState,
-  watching: function () { return !!(iptv && iptv.watching()); } });
+  homeVideoBackground: function () { return !!(glasshouseHome && glasshouseHome.videoBackgroundActive()); },
+  watching: function () { return !!(iptv && iptv.watching()); },
+  radio: function () { return !!(iptv && iptv.radioUnderSaver()); } });
+// The Art screen saver's settings and the paintings it fetched ahead.
+require('./lib/art').init({
+  // The remote's left and right step the pictures on the No Signal screen.
+  watchKeys: function (on) { if (!on || remotebuttons.isSupported()) remotebuttons.want('art', on); }
+});
+// A mount does not outlive a reboot: the plain No Signal screen is mounted again.
+nosignal.init({ luna: luna, config: CONFIG, inputNames: telemetry.inputNameMap,
+  // A screen saver shown for No Signal is drawn at the level it is as the screen saver.
+  saverLevel: function () { return screensavers.tunedLevel(screensavers.screensaverBrightness()); },
+  // A folder an update left behind under an old name is not offered, as the Screensaver tab leaves it out.
+  skipSavers: Object.keys(screensavers.RENAMED).concat(screensavers.RETIRED_BUILTINS) });
+nosignal.apply();
+btStandby.init({ stateDir: __dirname, webosVersion: telemetry.detectWebosVersion() });
+usbPower.init({ stateDir: __dirname });
+inputType.init({ luna: luna, Subscription: lunaTransport.Subscription, stateDir: __dirname });
+signin.init({ stateDir: __dirname });
 telemetry.init({
+  btStandby: btStandby,
+  usbPower: usbPower,
+  // The sound system's own level in place of the TV's count, while it is followed.
+  soundSystemLevel: function () { return speakerBar.level(); },
   luna: luna,
+  lunaFirst: lunaTransport.callFirst,
   lunaCached: lunaCached,
   config: CONFIG,
   oled: oled,
@@ -586,12 +1172,16 @@ telemetry.init({
   screensavers: screensavers,
   game: game,
   power: power,
+  resettime: resettime,
   remoteBattery: remoteBattery,
   home: glasshouseHome,
+  onSiliconInfo: function () { republishDiscovery(); },
   tvwebVersion: TVWEB_DISPLAY_VERSION
 });
+resettime.init({ luna: luna, config: CONFIG, alwaysOnSupported: telemetry.alwaysOnSupported });
 
 var liveState = stateModule.init({
+  keepApplication: true,
   inputNameMap: telemetry.inputNameMap,
   inputKey: telemetry.inputKey,
   formatSoundOutput: telemetry.formatSoundOutput,
@@ -601,16 +1191,25 @@ var liveState = stateModule.init({
   },
   onTvChange: function (ev) {
     // Leaving an input drops game.js's bind, without waiting for someone to ask.
-    if (ev.group === 'application' && ev.key === 'app_id') game.appChanged(ev.value);
+    if (ev.group === 'application' && ev.key === 'app_id') {
+      game.appChanged(ev.value);
+      inputBanner.onAppChanged(ev.value, ev.snapshot);
+      inputApps.onAppChanged(ev.value);
+      remoteKeys.foregroundChanged(ev.value);
+    }
+    if (ev.group === 'power' && ev.key === 'state') {
+      screensavers.onPowerChange(ev.value);
+      pictureOnChanged(ev.value);
+    }
     tvChanged(ev);
   }
 });
 // Set once MQTT is up: publishes a change the TV reports without waiting.
 /** @type {function(Object): void} */
-var tvChanged = function () {};
+var tvChanged = function (ev) { mqttBridge.onTvChanged(ev); };
 
 // Set once MQTT is up: PicCap appearing or going changes the discovery.
-var piccapChanged = function () {};
+var piccapChanged = function () { mqttBridge.onPiccapChanged(); };
 /*
  * Asks PicCap only where it is installed, and for Home Assistant only while
  * its PicCap Capture entity is on: each check starts a luna-send.
@@ -629,7 +1228,7 @@ var piccap = piccapTransport.init({
 });
 
 // Set once MQTT is up: Hue Sync appearing or going changes the discovery.
-var huesyncChanged = function () {};
+var huesyncChanged = function () { mqttBridge.onHuesyncChanged(); };
 /*
  * Asks Hue Sync only where its app is installed, and for Home Assistant only
  * while its Hue Sync entity is wanted: each check starts a luna-send.
@@ -641,6 +1240,7 @@ function huesyncWanted() {
 }
 var huesync = huesyncTransport.init({
   luna: luna,
+  Subscription: lunaTransport.Subscription,
   pollIntervalMs: CONFIG.huesync && CONFIG.huesync.pollIntervalMs,
   wanted: huesyncWanted,
   onAvailableChange: function () { huesyncChanged(); }
@@ -656,30 +1256,62 @@ var notificationState = notifications.init({ luna: luna });
 // from there go without it.
 var TILE_HIDING_OFF = 'hiding home-screen tiles is not available when installed from the Homebrew Channel';
 
-var republishDiscovery = function () {};
-var onRemoteButton = function (button, code) {
-  console.log('remotebuttons: ' + button + ' button pressed (code ' + code + ')');
-};
+var republishDiscovery = function () { mqttBridge.republishDiscovery(); };
+var onRemoteButton = function (button, code) { mqttBridge.onRemoteButton(button, code); };
+
+// The Magic Remote's Home on webOS 2 and 3, taken before LG's ribbon (#1522).
+homerelay.init({
+  onHome: function (down) {
+    if (glasshouseHome) glasshouseHome.homeKey(down, 'relay');
+  }
+});
 
 remotebuttons.init({
+  onPhysicalKey: remoteKeys.handleScreenshotKey,
   onButton: function (button, code) {
+    if (remoteKeys.wasHandedBack(code)) return;
+    remoteKeys.handleColorButton(button, code);
+    remoteKeys.handleChannelButton(button, code);
     onRemoteButton(button, code);
   },
   onHomeKey: function (down) {
     if (glasshouseHome) glasshouseHome.homeKey(down);
   },
-  onAnyKey: function () {
-    screensavers.keyPressed();
+  onMicKey: function (down) { haVoice.micKey(down); },
+  onAnyKey: function (code) {
+    screensavers.keyPressed(code);
+    require('./lib/art').keyPressed(code);
+    idlePowerOff.keyPressed(code);
+  },
+  onWheel: function (step) {
+    idlePowerOff.used();
+    routes.homeWheel(step);
+  },
+  onPointer: function () {
+    screensavers.pointerUsed();
   }
 });
 
+if (!CLI_MODE) remoteKeys.startColorButtons();
+if (!CLI_MODE) haVoice.start();
+if (!CLI_MODE) remoteKeys.startChannelButtons();
+
 controls.init({
   luna: luna,
+  btStandby: btStandby,
+  usbPower: usbPower,
+  inputType: inputType,
+  relayHolds: function () { return homerelay.running(); },
+  guideSwapped: function () { return remoteKeys.pressSwapped('guide'); },
+  inputBar: inputBar,
+  homeBar: homebar,
   lunaUrgent: lunaTransport.callUrgent,
   piccap: piccap,
   huesync: huesync,
   clearLunaCache: clearLunaCache,
   config: CONFIG,
+  pointerChanged: function () { if (!pointer.isEnabled()) pointer.stop(); },
+  outputPreferenceChanged: audioCapabilities.refreshOutputPreference,
   telemetry: telemetry,
   oled: oled,
   privacy: privacy,
@@ -687,11 +1319,16 @@ controls.init({
   screensavers: screensavers,
   apps: appsModule,
   lgSettings: lgSettings,
+  savedPictures: savedPictures,
   updater: updater,
+  updateAsk: updateAsk,
+  inputBanner: inputBanner,
+  inputApps: inputApps,
   devtools: devtools,
   ntp: ntpClient,
   history: history,
   backup: backup,
+  resettime: resettime,
   home: glasshouseHome,
   republishDiscovery: function () { republishDiscovery(); },
   deviceNameChanged: function (name) { syslogForwarder.setHostname(name); },
@@ -711,6 +1348,20 @@ controls.init({
 });
 
 var doControl = controls.doControl;
+if (!CLI_MODE) audioCapabilities.initOutputPreference({
+  config: CONFIG,
+  state: liveState,
+  control: doControl,
+  onRestored: function (event) { mqttBridge.publishSoundOutputRestored(event); }
+});
+if (!CLI_MODE) soundKey.init({
+  config: CONFIG,
+  luna: luna,
+  control: doControl,
+  chosen: audioCapabilities.chooseOutput,
+  offered: function (cb) { telemetry.readSoundOutputs(null, cb); },
+  toast: function (text) { doControl('toast', say.forLocale(text, clockFormat.qtLocale()), function () {}); }
+});
 
 
 
@@ -828,10 +1479,21 @@ function checkHomebrewChannelApp() {
     if (!glasshouseHome) return console.error('uninstall: Glasshouse Home is not loaded; server kept for retry');
     glasshouseHome.uninstall(function (restored) {
       if (!restored.ok) return console.error('uninstall: Home restore failed: ' + restored.error);
+      // Quick Access keys as LG had them; one LG will not take is logged, as
+      // it leaves nothing of Glasshouse's behind.
+      quickAccess.restore(function (qaOk) {
+      if (!qaOk) console.error('uninstall: a Quick Access key could not be put back');
+      homebar.restoreLastApp(function () {
       // The live owner stops the guard and verifies recovery before any file disappears.
       remoteKeys.restore(function (keys) {
         if (!keys) return console.error('uninstall: remote key restore failed; server kept for retry');
-        forgetHomeAssistant(function () {
+        mqttBridge.forget(function () {
+        // Add-ons work only through this server, so they go with it.
+        addons.removeAll(function (gone, kept) {
+          if (kept.length) console.error('uninstall: could not remove add-ons ' + kept.join(', '));
+          // LG's block list outlives the server, so its entries come off it first.
+          localConnectivity.stop();
+          servicesModule.releaseBlocked();
           // A stub stays mounted over LG's program, even with its file deleted, until unmounted.
           var unstub = servicesModule.stubTargets().map(function (t) { return 'umount ' + JSON.stringify(t) + ' 2>/dev/null; '; }).join('');
           child_process.spawn('/bin/sh', ['-c',
@@ -842,6 +1504,9 @@ function checkHomebrewChannelApp() {
             'rm -f /var/lib/webosbrew/tvweb-boot.log /var/lib/webosbrew/tvweb-boot.log.old'
           ], { detached: true, stdio: 'ignore' }).unref();
         });
+        });
+      });
+      });
       });
     });
   });
@@ -860,7 +1525,12 @@ function tvApp(action, cb, appDir) {
     if (!dir) return cb({ ok: true, supported: false, installed: false });
     args.push(path.dirname(dir));
   }
-  execFile('/bin/sh', args, { timeout: 90000 }, function (err, stdout) {
+  // Spares the script a start of Node to read it from config.json.
+  /** @type {any} */
+  var env = {};
+  Object.keys(process.env).forEach(function (k) { env[k] = process.env[k]; });
+  env.TVWEB_PORT = String(CONFIG.port);
+  execFile('/bin/sh', args, { timeout: 90000, env: env }, function (err, stdout) {
     var out = String(stdout || '').trim();
     var last = out.split('\n').pop();
     try { return cb(JSON.parse(last)); }
@@ -917,9 +1587,74 @@ updater.init({
   afterPackage: function (ver) { hbcTried = ver; runHomebrewChannelInstaller(); }
 });
 
+// Whether the picture is on, not a screen saver, as tvpower last said.
+var pictureOn = false;
+// Off since the picture was last on: a screen saver ending is not a wake.
+var pictureOffSince = true;
+function pictureOnChanged(raw) {
+  var state = (raw && typeof raw === 'object') ? (raw.raw || raw.state || raw) : raw;
+  var mapped = power.mapState(state);
+  var saver = power.isScreenSaver(mapped);
+  var on = !!mapped.screenOn && !saver;
+  if (!mapped.screenOn && !saver) pictureOffSince = true;
+  if (on && !pictureOn && pictureOffSince) {
+    pictureOffSince = false;
+    updateAsk.onWake();
+  }
+  pictureOn = on;
+}
+// A new release asked about on the TV after a wake, where switched on on the Server tab.
+updateAsk.init({
+  config: CONFIG,
+  updater: updater,
+  ask: askQuestion,
+  writeSettings: routes.writeSettings,
+  install: function (cb) { doControl('update', null, cb); },
+  // In the TV's language: a toast has no page to translate it.
+  toast: function (text) {
+    doControl('toast', say.forLocale(text, clockFormat.qtLocale()), function (r) {
+      if (!r || !r.ok) console.error('update: toast failed: ' + ((r && r.error) || 'no answer'));
+    });
+  },
+  screenOn: function () { return pictureOn; }
+});
+// LG's input banner closed for the remote to reach an HDMI device at once (Inputs tab).
+inputBanner.init({ config: CONFIG, luna: luna, writeSettings: routes.writeSettings });
+inputBanner.apply();
+// LG's HDMI and Live TV apps closed once off screen a while, where switched on (Apps tab).
+inputApps.init({
+  config: CONFIG,
+  luna: luna,
+  writeSettings: routes.writeSettings,
+  tvInfo: compatTv,
+  tvOn: function () { return (liveState.state.snapshot().power || {}).systemOn !== false; },
+  channelsHere: function () { return !!iptv && iptv.tunerHere(); }
+});
+inputApps.start();
+
 // Bare in the user agent: a catalog has no use for the commit.
 fetchLib.init({ config: CONFIG, version: TVWEB_VERSION });
 repo.init({ config: CONFIG, luna: luna, fetch: fetchLib });
+addons.init({ luna: luna, installer: installer, stateDir: __dirname });
+// Add-on API level 2: the signal, and scopes for add-ons with the screen permission.
+signal.init({
+  stats: function (cb) { telemetry.collectStats(cb); },
+  // The picture details come from Glasshouse Home's reader, once that has started.
+  picture: function (kind, port, cb) {
+    if (!homePicture) return cb(null);
+    try { homePicture.picture(kind, port, cb); } catch (e) { cb(null); }
+  }
+});
+// No capture in game mode or beside PicCap's and Hue Sync's own (lib/scopes).
+var scopesGuard = null;
+scopes.init({
+  luna: luna,
+  blocked: function (cb) {
+    if (!scopesGuard) scopesGuard = scopes.guard({ piccap: piccap, huesync: huesync, luna: luna, signalFormat: telemetry.signalFormat });
+    scopesGuard(cb);
+  }
+});
+catalogModule.init({ config: CONFIG, fetch: fetchLib, screensavers: screensavers, homeLauncher: homeLauncher, nosignal: nosignal, audioLevels: audioLevels, addons: addons, version: TVWEB_VERSION, webosVersion: telemetry.detectWebosVersion(), stateDir: __dirname });
 installer.init({
   config: CONFIG,
   luna: luna,
@@ -938,17 +1673,51 @@ if (!CLI_MODE) installer.recover();
  * at the next minute's scan, and with MQTT on the next publish carries it to
  * Home Assistant's Launch App. publishNow is set once MQTT is up.
  */
-var publishNow = function () {};
+var publishNow = function () { mqttBridge.publishNow(); };
 function appsChanged() {
   telemetry.clearCache();
   telemetry.refreshInstalledApps(function () { publishNow(); });
 }
 
-routes.init({
+pushedApps.init({
+  luna: luna,
   config: CONFIG,
+  stateDir: __dirname,
+  uninstall: appsModule.uninstallApp,
+  isProtected: appsModule.isProtected,
+  onRemoved: function () { appsChanged(); }
+});
+
+pointer.init({ luna: luna, hasService: lunaTransport.hasService, config: CONFIG,
+  onActivity: function () { screensavers.pointerUsed(); },
+  authed: function (req) { return routes.authed(url.parse(req.url || '/', true).query, req); } });
+barPress.init({
+  luna: luna,
+  foreground: function () { return (liveState.state.snapshot().application || {}).app || ''; }
+});
+routes.init({
+  signal: signal,
+  scopes: scopes,
+  // Where the gzipped dashboard page is kept between starts.
+  stateDir: __dirname,
+  barPress: barPress,
+  palmbus: palmbusInfo,
+  config: CONFIG,
+  audioLevels: audioLevels,
+  saverUp: function () { return !!liveState && saverUp(); },
+  pointer: pointer,
+  inputBar: inputBar,
+  settingsBar: settingsBar,
+  recommended: recommended,
+  inputBanner: inputBanner,
+  inputApps: inputApps,
+  ask: askQuestion,
+  haCamera: haCamera,
   audio: audioCapabilities,
   btAudio: btAudio,
   clock: clockFormat,
+  // The News screen saver's reads; given their fetch with Home's, below.
+  news: require('./lib/news'),
   piccapStatus: piccap.status,
   huesyncStatus: huesync.status,
   keyboardUp: function () {
@@ -956,32 +1725,51 @@ routes.init({
     return kb && typeof kb.keyboard_visible === 'boolean' ? kb.keyboard_visible : null;
   },
   repo: repo,
+  catalog: catalogModule,
+  addons: addons,
   installer: installer,
   prometheus: prometheus,
   syslog: syslogForwarder,
   ntp: ntpClient,
   history: history,
+  perfHistory: perfHistory,
+  storageScan: storageScan,
+  sysinfo: sysinfo,
+  screenColour: screenColour,
+  power: power,
   sshKeys: sshKeys,
   screentime: screentime,
+  idlePowerOff: idlePowerOff,
   backup: backup,
   configFile: CONFIG_FILE,
+  configUnavailable: configUnavailable,
   controls: controls,
   telemetry: telemetry,
+  usbPower: usbPower,
+  inputType: inputType,
   oled: oled,
   privacy: privacy,
+  localConnectivity: localConnectivity,
   lgSettings: lgSettings,
+  savedPictures: savedPictures,
   game: game,
   apps: appsModule,
+  pushedApps: pushedApps,
   services: servicesModule,
   preload: preload,
+  appDns: appDns,
   quickAccess: quickAccess,
   remoteKeys: remoteKeys,
+  remoteDetect: remoteDetect,
   homeScreen: homeScreen,
   home: glasshouseHome,
   homePicture: homePicture,
   homeLauncher: homeLauncher,
+  homebar: homebar,
   iptv: iptv,
   screensavers: screensavers,
+  haEntity: haEntity,
+  haBar: haBar,
   updater: updater,
   tvApp: tvApp,
   restartSelf: restartSelf,
@@ -990,18 +1778,17 @@ routes.init({
   assetPath: assetPath,
   assetDirs: ASSET_DIRS,
   luna: luna,
-  getMqttStatus: function () {
-    if (activeMqttClient && activeMqttClient.connected && activeMqttClient.latencyMs != null) {
-      MQTT_STATUS.latencyMs = activeMqttClient.latencyMs;
-    } else {
-      MQTT_STATUS.latencyMs = null;
-    }
-    return MQTT_STATUS;
-  },
+  getMqttStatus: function () { return mqttBridge.getStatus(); },
+  // The Home Assistant tab's Try it: a notification or a question published to
+  // this TV's own command topic, so it comes back through the broker as one
+  // from Home Assistant would.
+  mqttTry: function (kind, cb) { mqttBridge.mqttTry(kind, cb); },
   appsChanged: appsChanged,
   logs: logsModule,
+  debugConfigured: getActiveLogLevel() === 'debug',
   version: TVWEB_VERSION,
-  displayVersion: TVWEB_DISPLAY_VERSION
+  displayVersion: TVWEB_DISPLAY_VERSION,
+  screenshots: screenshots
 });
 
 backupParts.init({
@@ -1015,6 +1802,10 @@ backupParts.init({
   screensavers: screensavers,
   apps: appsModule,
   home: glasshouseHome,
+  resettime: resettime,
+  haBar: haBar,
+  settingsBar: settingsBar,
+  addons: addons,
   alwaysOnSupported: telemetry.alwaysOnSupported
 });
 
@@ -1037,6 +1828,9 @@ if (!CLI_MODE) backup.startDaily();
 if (WEB_ENABLED && !CLI_MODE) routes.loadUI();   // otherwise nothing will serve it
 
 var server = http.createServer(routes.handleRequest);
+server.on('upgrade', function (req, socket, head) {
+  if (!pointer.handleUpgrade(req, socket, head)) socket.destroy();
+});
 
 var webEnabled = WEB_ENABLED;
 var mqttEnabled = !!(CONFIG.mqtt && CONFIG.mqtt.enabled && CONFIG.mqtt.host);
@@ -1052,13 +1846,22 @@ if (!CLI_MODE && !webEnabled && !mqttEnabled) {
 }
 
 privacy.checkBootAdBlock(CLI_MODE);
+if (!CLI_MODE) localConnectivity.start(luna);
+if (!CLI_MODE) {
+  // Put back the table where another tool took it off (#1716), and keep LG's
+  // update check off while TV updates are blocked (#1363).
+  setInterval(function () { privacy.keepTable(); }, 60000);
+  privacy.checkUpdateSetting();
+}
 if (!CLI_MODE) {
   if (CONFIG.allowNetworkDebugger) devtools.leaveOpen();
   else devtools.blockFromNetwork();
 }
 
 if (!CLI_MODE) servicesModule.startEnforcing();
+if (!CLI_MODE) appDns.start();
 if (!CLI_MODE) appsModule.syncLauncherPort(CONFIG.port);
+if (!CLI_MODE) pushedApps.start();
 // Discovery carries the icons' address once the server is listening.
 if (!CLI_MODE) iconServer.start(function (err, started) { if (started) republishDiscovery(); });
 // Late, so configd is up after a boot.
@@ -1067,9 +1870,12 @@ if (!CLI_MODE) {
   if (preloadTimer.unref) preloadTimer.unref();
   var keysTimer = setTimeout(function () { remoteKeys.ensure(); }, 60000);
   if (keysTimer.unref) keysTimer.unref();
-  var heldTimer = setTimeout(function () { lgSettings.reapply(); }, 60000);
+  var heldTimer = setTimeout(function () { lgSettings.reapply(); privacy.reapplyHeld(); }, 60000);
   if (heldTimer.unref) heldTimer.unref();
-  var heldRecheck = setInterval(function () { lgSettings.reapply(); }, 60 * 60000);
+  // LG's switch for store apps updating by themselves, for the Advanced tab.
+  var appUpdateTimer = setTimeout(function () { controls.readAppUpdateMode(); }, 5000);
+  if (appUpdateTimer.unref) appUpdateTimer.unref();
+  var heldRecheck = setInterval(function () { lgSettings.reapply(); privacy.reapplyHeld(); resettime.apply(); }, 60 * 60000);
   if (heldRecheck.unref) heldRecheck.unref();
   var keysRecheck = setInterval(function () { remoteKeys.recheckNative(); }, remoteKeys.RECHECK_MS);
   if (keysRecheck.unref) keysRecheck.unref();
@@ -1085,7 +1891,8 @@ if (CLI_MODE) {
                 (fellBack ? ' (IPv4 only, [::] gave ' + fellBack.code + ')' : '') +
                 ' (control: ' + (CONFIG.allowControl ? 'on' : 'off') +
                 ', power: ' + (CONFIG.allowPower ? 'on' : 'off') +
-                ', auth: ' + (CONFIG.token ? 'token' : 'none') + ')');
+                ', auth: ' + ([signin.on() && 'password', CONFIG.token && 'token', (CONFIG.token || signin.on()) && CONFIG.readToken && 'read token']
+                  .filter(Boolean).join(' + ') || 'none') + ')');
     if (CONFIG.apps && CONFIG.apps.sideload === true && !CONFIG.token) {
       console.warn('security: apps.sideload is on and no token is set; anyone who can reach port ' +
                     CONFIG.port + ' can install a package from a URL or a file');
@@ -1107,6 +1914,49 @@ if (CLI_MODE) {
         if (r && r.refreshed && r.ok) console.log('tvapp: refreshed to current release');
       });
     }
+    // The input bar's app carries its page, so it is brought up to this
+    // release however Glasshouse was updated. One that is not installed is
+    // left alone: it is installed when a key is set to it.
+    tvApp('refresh', function (r) {
+      if (r && r.refreshed && r.ok) console.log('inputbar: app refreshed to current release');
+      inputBar.poke();
+      // One at a time: the installer takes one job.
+      tvApp('refresh', function (r2) {
+        if (r2 && r2.refreshed && r2.ok) console.log('homebar: app refreshed to current release');
+        // A reinstall closes the copy kept loaded, so it is loaded again now
+        // rather than at the first press.
+        homebar.poke();
+        // The question app, installed at the first question.
+        tvApp('refresh', function (r3) {
+          if (r3 && r3.refreshed && r3.ok) console.log('ask: app refreshed to current release');
+          if (r3 && r3.refreshed) askQuestion.forgetInstalled();
+          tvApp('refresh', function (r4) {
+            if (r4 && r4.refreshed && r4.ok) console.log('habar: app refreshed to current release');
+            haBar.poke();
+            // The camera app, installed at the first camera card.
+            tvApp('refresh', function (r5) {
+              if (r5 && r5.refreshed && r5.ok) console.log('hacamera: app refreshed to current release');
+              if (r5 && r5.refreshed) haCamera.forgetInstalled();
+              tvApp('refresh', function (r6) {
+                if (r6 && r6.refreshed && r6.ok) console.log('home: blank window app refreshed to current release');
+                tvApp('refresh', function (r7) {
+                  if (r7 && r7.refreshed && r7.ok) console.log('iptv: standalone app refreshed to current release');
+                  tvApp('refresh', function (r8) {
+                    if (r8 && r8.refreshed && r8.ok) console.log('settingsbar: app refreshed to current release');
+                    settingsBar.poke();
+                    // Where a build put the bars in one shared app, theirs come back.
+                    overlayRetire.run({ luna: luna, app: tvApp, haBarWanted: remoteKeys.opensHaBar }, function (r) {
+                      if (!r.installed.length) return;
+                      pokeBars();
+                    });
+                  }, 'settingsbar-app');
+                }, 'iptv-app');
+              }, 'wakefocus-app');
+            }, 'hacamera-app');
+          }, 'habar-app');
+        }, 'ask-app');
+      }, 'homebar-app');
+    }, 'inputbar-app');
   });
 } else {
   console.log('server: web dashboard disabled (web.enabled: false) - mqtt bridge only');
@@ -1125,729 +1975,41 @@ if (!CLI_MODE) {
  * once at startup against the config as it was then, so this is the only way
  * to tell whether the broker settings on screen are the ones actually running.
  */
-var MQTT_STATUS = {
-  state: 'disabled',   // disabled | connecting | connected | error
-  broker: '',
-  tls: false,
-  detail: '',
-  since: Date.now(),
-  lastPublish: 0
-};
-var activeMqttClient = null;
-
-function mqttStatus(state, detail) {
-  if (MQTT_STATUS.state !== state) MQTT_STATUS.since = Date.now();
-  MQTT_STATUS.state = state;
-  MQTT_STATUS.detail = detail || '';
-}
-
-var forgetHomeAssistant = function (cb) { cb(); };
-
 function setupHomeAssistant() {
-  if (!CONFIG.mqtt || !CONFIG.mqtt.enabled || !CONFIG.mqtt.host) {
-    console.log('mqtt: disabled (no host configured)');
-    mqttStatus('disabled', CONFIG.mqtt && CONFIG.mqtt.enabled ? 'no broker address set' : '');
-    return;
-  }
-
-  var pfx = CONFIG.mqtt.topicPrefix || 'lgtv';
-  var discPfx = CONFIG.mqtt.discoveryPrefix || 'homeassistant';
-  var devId = (CONFIG.device && CONFIG.device.id) || 'lg_b8_tv';
-  console.log('mqtt: device id "' + devId + '", topic prefix "' + pfx + '"');
-  var mqttTopics = topics(pfx);
-
-  var devInfo = {
-    identifiers: [devId],
-    name: (CONFIG.device && CONFIG.device.name) || 'LG webOS TV',
-    model: (CONFIG.device && CONFIG.device.model) || 'webOS TV',
-    manufacturer: (CONFIG.device && CONFIG.device.manufacturer) || 'LG',
-    sw_version: (CONFIG.device && CONFIG.device.sw_version) || 'webOS (tvweb)'
-  };
-
-  var useTls = !!CONFIG.mqtt.tls;
-  var mqttClient = new MiniMQTT({
-    host: CONFIG.mqtt.host,
-    port: CONFIG.mqtt.port || (useTls ? 8883 : 1883),
-    tls: useTls,
-    tlsRejectUnauthorized: CONFIG.mqtt.tlsRejectUnauthorized !== false,
-    username: CONFIG.mqtt.username || null,
-    password: CONFIG.mqtt.password || null,
-    clientId: (CONFIG.mqtt.clientId || (devId + '_tvweb')),
-    will: {
-      topic: mqttTopics.status,
-      payload: 'offline',
-      retain: true
-    }
+  mqttBridge.init({
+    config: CONFIG,
+    version: TVWEB_VERSION,
+    luna: luna,
+    controls: controls,
+    doControl: doControl,
+    telemetry: telemetry,
+    liveState: liveState,
+    notificationState: notificationState,
+    oled: oled,
+    game: game,
+    lgSettings: lgSettings,
+    savedPictures: savedPictures,
+    history: history,
+    idlePowerOff: idlePowerOff,
+    power: power,
+    piccap: piccap,
+    huesync: huesync,
+    pointer: pointer,
+    remotebuttons: remotebuttons,
+    iconServer: iconServer,
+    updater: updater,
+    askQuestion: askQuestion,
+    haCamera: haCamera,
+    addons: addons,
+    glasshouseHome: glasshouseHome,
+    iptv: iptv,
+    playingChannel: playingChannel,
+    piccapWanted: piccapWanted,
+    huesyncWanted: huesyncWanted,
+    toInt: toInt,
+    hostPort: hostPort
   });
-  activeMqttClient = mqttClient;
-  piccap.attachMqtt({ client: mqttClient, prefix: pfx, allowControl: CONFIG.allowControl });
-  huesync.attachMqtt({ client: mqttClient, prefix: pfx, allowControl: CONFIG.allowControl });
-  piccapChanged = function () {
-    requestDiscoveryRepublish('PicCap status');
-  };
-  huesyncChanged = function () {
-    requestDiscoveryRepublish('Hue Sync status');
-  };
-  republishDiscovery = function () {
-    requestDiscoveryRepublish('configuration');
-  };
-  onRemoteButton = function (button, code) {
-    console.log('remotebuttons: ' + button + ' button pressed (code ' + code + ')');
-    if (!mqttClient || !mqttClient.connected) return;
-    var payload = JSON.stringify({
-      event_type: button,
-      button: button
-    });
-    mqttClient.publish(mqttTopics.eventsButton, payload, false);
-  };
-  if (remotebuttons.isSupported()) {
-    remotebuttons.want('mqtt', true);
-  }
-
-  MQTT_STATUS.broker = hostPort(CONFIG.mqtt.host, mqttClient.opts.port);
-  MQTT_STATUS.tls = useTls;
-  mqttStatus('connecting', '');
-
-  var stateMqtt = mqttStateModule.init({
-    client: mqttClient,
-    prefix: pfx
-  });
-  stateMqtt.attach(liveState.state);
-
-  // Every retained topic published, so an uninstall can clear them all:
-  // discovery, which is what Home Assistant's entities come from, and the
-  // state, update and status the broker would otherwise keep for good.
-  var retained = {};
-  var publishRaw = mqttClient.publish;
-  mqttClient.publish = function (topic, message, retain) {
-    if (retain) retained[topic] = message !== '';
-    return publishRaw.call(mqttClient, topic, message, retain);
-  };
-
-  var discoveryDebounceTimer = null;
-  var discoveryReasons = [];
-
-  function requestDiscoveryRepublish(reason) {
-    if (!mqttClient || !mqttClient.connected) return;
-    if (reason && discoveryReasons.indexOf(reason) === -1) {
-      discoveryReasons.push(reason);
-    }
-    if (discoveryDebounceTimer) clearTimeout(discoveryDebounceTimer);
-    discoveryDebounceTimer = setTimeout(function () {
-      discoveryDebounceTimer = null;
-      var reasons = discoveryReasons.slice();
-      discoveryReasons = [];
-      if (reasons.length) {
-        console.log('mqtt: ' + reasons.join(', ') + ' changed - republishing discovery');
-      }
-      publishDiscovery();
-    }, 400);
-  }
-
-  function publishDiscovery() {
-    // The Server tab renames the TV without a restart.
-    devInfo.name = (CONFIG.device && CONFIG.device.name) || devInfo.name;
-    ha.clearRetired(function (topic, payload, retain) {
-      mqttClient.publish(topic, payload, retain);
-    }, discPfx, devId);
-
-    var entities = ha.buildEntities({
-      pfx: pfx,
-      installedApps: telemetry.getInstalledApps(),
-      inputNames: telemetry.inputNameMap,
-      pictureModes: telemetry.getPictureModes(),
-      soundOutputs: telemetry.getSoundOutputs(),
-      lgRows: lgsRows,
-      allowPower: CONFIG.allowPower,
-      isOled: oled.getIsOled(),
-      piccap: piccapWanted() && piccap.getState() !== null,
-      huesync: huesyncWanted() && huesync.getState() !== null,
-      iconBaseUrl: iconServer.baseUrl()
-    });
-
-    entities = ha.filterWithholds(entities, {
-      discPfx: discPfx,
-      devId: devId,
-      publishFn: function (topic, payload, retain) {
-        mqttClient.publish(topic, payload, retain);
-      },
-      capabilities: telemetry.getCapabilities({
-        updateCheck: !!(CONFIG.update && CONFIG.update.check),
-        isOled: oled.getIsOled(),
-        hasRemoteButtons: remotebuttons.isSupported(),
-        watchHistory: history.status().running,
-        userEntities: (CONFIG.mqtt && CONFIG.mqtt.entities) || {}
-      })
-    });
-
-    for (var i = 0; i < entities.length; i++) {
-      var item = entities[i];
-      var conf = item.payload;
-      conf.unique_id = devId + '_' + item.id;
-      conf.default_entity_id = ha.defaultEntityId(item.type, devId, item.id);
-      conf.device = devInfo;
-      ha.withAvailability(item, mqttTopics.status);
-
-      var discTopic = discPfx + '/' + item.type + '/' + devId + '/' + item.id + '/config';
-      mqttClient.publish(discTopic, JSON.stringify(conf), true);
-    }
-    console.log('mqtt: published ' + entities.length + ' Home Assistant discovery entities');
-  }
-
-  /*
-   * Retained and on its own topic rather than folded into the telemetry
-   * payload: Home Assistant's update entity reads the whole message as its
-   * state, and this changes once a day at most while telemetry goes out every
-   * few seconds.
-   */
-  /*
-   * What the releases since the installed one bring, newest first, as whole
-   * summaries: Home Assistant caps release_summary at 255 characters and drops
-   * the message whole if it is longer.
-   */
-  function haReleaseSummary(whatsNew) {
-    var out = '';
-    for (var i = 0; i < whatsNew.length; i++) {
-      var line = (whatsNew.length > 1 ? 'v' + whatsNew[i].version + ': ' : '') + whatsNew[i].summary;
-      var next = out ? out + '\n\n' + line : line;
-      if (next.length > 255) return out || line.slice(0, 254) + '\u2026';
-      out = next;
-    }
-    return out;
-  }
-
-  function publishUpdate() {
-    if (!mqttClient.connected) return;
-    var upd = updater.UPDATE;
-    var state = {
-      // Bare: Home Assistant compares it with latest_version.
-      installed_version: TVWEB_VERSION,
-      title: 'Server',
-      in_progress: !!upd.busy
-    };
-    // Left out until known rather than null, which Home Assistant rejects with
-    // the whole message: before the first check, 2 minutes after start (#586).
-    if (upd.latest) state.latest_version = upd.latest;
-    if (upd.url) state.release_url = upd.url;
-    var summary = haReleaseSummary(upd.whatsNew || []);
-    if (summary) state.release_summary = summary;
-    mqttClient.publish(mqttTopics.update, JSON.stringify(state), true);
-  }
-  updater.setPublishHandler(publishUpdate, publishDiscovery);
-
-  // Empty retained messages remove the entities from Home Assistant, rather
-  // than leaving them unavailable, and clear the rest the broker keeps. The
-  // clean disconnect stops the broker publishing the "offline" will after.
-  // The client has no publish acknowledgement, so this waits a moment for the
-  // messages to leave.
-  forgetHomeAssistant = function (cb) {
-    remotebuttons.want('mqtt', false);
-    if (!mqttClient.connected) return cb();
-    var topics = Object.keys(retained).filter(function (t) { return retained[t]; });
-    topics.forEach(function (t) { mqttClient.publish(t, '', true); });
-    console.log('mqtt: cleared ' + topics.length + ' retained topics, removing this TV from Home Assistant');
-    setTimeout(function () { mqttClient.disconnect(); setTimeout(cb, 500); }, 1500);
-  };
-
-  var lastPicSig = '';
-  var lastSoundSig = '';
-  var lastSoundFormatCap = false;
-  publishNow = function () { publishTelemetry(); };
-
-  /*
-   * A change the TV reports itself - an input or app, the picture, the volume
-   * - goes to Home Assistant at once rather than at the next telemetry tick
-   * (#465). Changes close together go out as one, since holding the volume key
-   * sends many, and publishes stay 1.5s apart: each reads a few dozen things
-   * from the TV. A change during a publish goes out after it, as that publish
-   * may have read the value from before. Power has its own path, setTvOff.
-   */
-  var pusher = mqttStateModule.changePublisher({
-    settleMs: 300, gapMs: 1500, publish: function () { publishTelemetry(); }
-  });
-  tvChanged = function (ev) {
-    if (ev.group !== 'power' && mqttClient.connected) pusher.changed();
-  };
-  var lastAppSig = '';
-  // The input chosen from Home Assistant, { id, until }, while the TV switches.
-  var pendingInput = null;
-  // The last telemetry published, to say a chosen input in at once.
-  var lastPub = null;
-  var lastInputSig = '';
-  var lastCapSig = '';
-
-  /*
-   * Switched off is a state of the TV, not a loss of it. While the TV is off
-   * but still up (Active Standby, for Always-on or panel compensation) the
-   * status reads "off"; once it sleeps the broker publishes the will,
-   * "asleep". Readings stay available through both and show a switched-off
-   * TV. Controls stay available while "off", since the server can still act,
-   * and not while "asleep", when a command would reach nothing. While the TV
-   * is on, a dropped connection means the server died: the will is "offline".
-   */
-  var tvOff = false;
-  function statusPayload() { return tvOff ? 'off' : 'online'; }
-  function setTvOff(off) {
-    if (off === tvOff) return;
-    tvOff = off;
-    console.log('mqtt: TV switched ' + (off ? 'off' : 'on') + ' - status ' + statusPayload());
-    if (mqttClient.connected) {
-      mqttClient.publish(mqttTopics.status, statusPayload(), true);
-      publishTelemetry();
-      piccap.refreshAndPublishState();
-      huesync.refreshAndPublishState();
-    }
-    // After the publishes above: on a B8 the TV can be asleep within 5s.
-    mqttClient.setWill(off ? 'asleep' : 'offline');
-  }
-  liveState.state.onChange(function (ev) {
-    if (ev.group === 'power' && ev.key === 'systemOn' && typeof ev.value === 'boolean') setTvOff(!ev.value);
-  });
-  // The power group starts before the bridge, which waits for device
-  // detection, and its first answer can come before this listener: a server
-  // started in standby then reported the TV on, and missed the switch-on.
-  var startPower = liveState.state.snapshot().power;
-  if (startPower && typeof startPower.systemOn === 'boolean') setTvOff(!startPower.systemOn);
-
-  /*
-   * While the TV is off but still up, readings change little and nothing is
-   * watching them closely, so they go out once a minute rather than every
-   * telemetryIntervalMs. Switching on or off still publishes at once.
-   */
-  var OFF_INTERVAL_MS = 60000;
-  // Kept on disk as well, so a server started while the TV is off, after a
-  // deploy or a reboot into standby, still knows what was last on screen.
-  var LAST_APP_FILE = '/var/lib/tvweb/last_app.json';
-  var lastApp = null, lastAppId = null;
-  try {
-    var la = JSON.parse(fs.readFileSync(LAST_APP_FILE, 'utf8'));
-    lastApp = la.app || null;
-    lastAppId = la.app_id || null;
-  } catch (e) {}
-  var lastPublish = 0;
-  function tickTelemetry() {
-    if (!mqttClient.connected) return;
-    if (tvOff && Date.now() - lastPublish < OFF_INTERVAL_MS) return;
-    publishTelemetry();
-  }
-
-  /*
-   * LG's own settings for Home Assistant, from lgsettings.js. An HDMI input's
-   * are not published (see ha.js). The rows decide which entities exist and
-   * a select's options, so a change in them means republishing discovery.
-   */
-  var LGS_SECTIONS = ['sound', 'devices', 'game', 'promotions'];
-  var lgsRows = [];
-  var lastLgsSig = '';
-
-  function publishTelemetry() {
-    if (!mqttClient.connected) return;
-    lastPublish = Date.now();
-    pusher.started();
-    mqttClient.publish(mqttTopics.status, statusPayload(), true);
-    lgSettings.collect(LGS_SECTIONS, function (ls) {
-    telemetry.collectStats(function(s) {
-      // No collection has finished yet, as when the first after a cold boot
-      // runs past its limit. Retained, the stand-in would replace every
-      // reading Home Assistant has with an empty one, so the last stays.
-      if (s.ok === false) {
-        pusher.finished();
-        return;
-      }
-      // Over the whole interval since the last publish, whoever else reads.
-      var cpuOwn = telemetry.cpuSincePublish(s.coresTotal);
-      if (cpuOwn !== null) s.load = cpuOwn;
-      s.lgs = {};
-      ls.rows.forEach(function (r) { s.lgs[r.id] = r.type === 'switch' ? r.on : r.value; });
-      var lgsSig = ls.rows.map(function (r) {
-        return r.id + (r.choices ? ':' + r.choices.map(function (c) { return c.value; }).join('|') : '');
-      }).join(',');
-      if (lgsSig !== lastLgsSig) {
-        lastLgsSig = lgsSig;
-        lgsRows = ls.rows;
-        if (lastLgsSig) {
-          requestDiscoveryRepublish('LG settings');
-        }
-      }
-      liveState.reconcile(s);
-      s.tvOff = tvOff;
-      s.watch = history.summary();
-      /*
-       * Switched off, the TV has no foreground app, which left Input Source
-       * and Launch App reading unknown. They keep the last input and app
-       * instead, as the TV itself does when it comes back on. Only the
-       * published copy is filled in: the state cache above stays as reported.
-       */
-      var piccapState = piccap.getState();
-      if (piccapState) s.piccap = { power: piccapState.isRunning };
-      var huesyncState = huesync.getState();
-      if (huesyncState) s.huesync = { streaming: huesyncState.isStreaming };
-      if (!tvOff) {
-        if ((s.app && s.app !== lastApp) || (s.app_id && s.app_id !== lastAppId)) {
-          lastApp = s.app || lastApp;
-          lastAppId = s.app_id || lastAppId;
-          try {
-            fs.writeFileSync(LAST_APP_FILE, JSON.stringify({ app: lastApp, app_id: lastAppId }), 'utf8');
-          } catch (e) {}
-        }
-      } else {
-        if (!s.app && lastApp) s.app = lastApp;
-        if (!s.app_id && lastAppId) s.app_id = lastAppId;
-      }
-      /*
-       * Retained, so Home Assistant restarting reads the TV as it last was
-       * rather than every entity as unknown. Without the installed apps, the
-       * temperature history or the CPU times: no entity reads them, the app select's
-       * options travel in discovery, and Home Assistant runs every entity's
-       * template over the whole message, so its size is paid for once per
-       * entity on each publish.
-       */
-      var pub = {};
-      for (var pk in s) if (pk !== 'apps' && pk !== 'temps' && pk !== 'cpuTimes') pub[pk] = s[pk];
-      /*
-       * What Input Source shows: the input just chosen, until the TV reports it
-       * or 10 s have passed. A B8 (webOS 4.4) took about 4 s to switch and
-       * meanwhile reported the input it was leaving, so the select jumped back
-       * to that before showing the new one.
-       */
-      if (pendingInput && (s.app === pendingInput.id || Date.now() > pendingInput.until)) pendingInput = null;
-      pub.input_source = pendingInput ? pendingInput.id : s.app;
-      lastPub = pub;
-      mqttClient.publish(mqttTopics.telemetry, JSON.stringify(pub), true);
-      MQTT_STATUS.lastPublish = Date.now();
-      pusher.finished();
-      /*
-       * The picture modes a set will accept change with the source's dynamic
-       * range, and a select whose options cannot be applied is worse than no
-       * select - Home Assistant would offer SDR modes against Dolby Vision
-       * content and every one of them would be refused. The options live in
-       * the discovery payload, so a changed set means republishing it.
-       */
-      var sig = ((s.picture && s.picture.modes) || []).map(function (m) {
-        return m.value;
-      }).join(',');
-      if (sig && sig !== lastPicSig) {
-        lastPicSig = sig;
-        requestDiscoveryRepublish('picture modes');
-      }
-      // The Sound Output select's options are the outputs the TV offers, also
-      // in discovery: the first answer replaces the list of every output.
-      var soundSig = telemetry.getSoundOutputs().join(',');
-      if (soundSig && soundSig !== lastSoundSig) {
-        lastSoundSig = soundSig;
-        requestDiscoveryRepublish('sound outputs');
-      }
-      // The Sound Format sensor appears once the TV has answered the call.
-      var soundFormatCap = telemetry.hasSoundFormat();
-      if (soundFormatCap && !lastSoundFormatCap) {
-        lastSoundFormatCap = true;
-        requestDiscoveryRepublish('sound format');
-      }
-      // Input Source's options are the names the TV's settings give its HDMI
-      // inputs, also in discovery. A renamed input updates the selector.
-      var inNames = telemetry.inputNameMap;
-      var inputSig = Object.keys(inNames).sort().map(function (k) {
-        return k + '=' + inNames[k];
-      }).join(',');
-      if (inputSig !== lastInputSig) {
-        lastInputSig = inputSig;
-        requestDiscoveryRepublish('input names');
-      }
-      // Launch App's options are the installed apps, and live in discovery too.
-      var appSig = telemetry.getInstalledApps().map(function (a) { return a.id; }).sort().join(',');
-      if (appSig && appSig !== lastAppSig) {
-        var hadApps = lastAppSig;
-        lastAppSig = appSig;
-        if (hadApps) {
-          requestDiscoveryRepublish('installed apps');
-        }
-      }
-      /*
-       * The HDMI diagnostics and the play state only appear once a source has
-       * been active, so a set that started on the Home screen looks incapable
-       * at first connect. Publishing again each time one of them shows for the
-       * first time turns that entity on; nothing is ever unlatched, so this
-       * settles rather than flapping.
-       */
-      /*
-       * The network address goes into the device's own record, where Home
-       * Assistant shows it and its Wake-on-LAN integration can take it from:
-       * the one way to reach the TV once it is asleep. Discovery is sent
-       * again the first time it is known.
-       */
-      if (s.mac && !devInfo.connections) {
-        devInfo.connections = [['mac', s.mac]];
-        requestDiscoveryRepublish('network address');
-      }
-      var cap = telemetry.getCapabilitySignature();
-      if (cap !== lastCapSig) {
-        lastCapSig = cap;
-        requestDiscoveryRepublish('capabilities');
-      }
-    });
-    });
-  }
-
-  mqttClient.on('connect', function() {
-    mqttStatus('connected', '');
-    flushMqttErrorRepeats();
-    console.log('mqtt: connected to ' + hostPort(CONFIG.mqtt.host, mqttClient.opts.port) +
-                (useTls ? ' (tls)' : ' (plaintext)'));
-    mqttClient.publish(mqttTopics.status, statusPayload(), true);
-    // Republish the in-memory state because broker retention is not assumed.
-    stateMqtt.publishSnapshot();
-    // Do not assert a guessed screen state before the TV reports one.
-    // Resolve the panel type first: publishDiscovery filters on it, and on a
-    // first connect it would otherwise still be undetermined.
-    // The app select's options come from listApps, which on a first connect
-    // has not been scanned yet - without this it publishes the fallback list.
-    oled.detectOled(function () {
-      telemetry.detectLogoLight(function () {
-        telemetry.refreshInstalledApps(function () {
-          // The Input Source select's options are the names the TV gives its
-          // HDMI inputs, so read them before publishing its discovery.
-          telemetry.refreshInputNames(function () { publishDiscovery(); });
-        });
-      });
-    });
-    mqttClient.subscribe(mqttTopics.commands + '#');
-    publishTelemetry();
-    piccap.refreshAndPublishState(true);
-    huesync.refreshAndPublishState(true);
-    publishUpdate();
-  });
-
-  mqttClient.on('message', function(topic, payload) {
-    if (topic.indexOf(mqttTopics.commands) !== 0) return;
-    var action = topic.substring(mqttTopics.commands.length);
-    var val = payload ? payload.trim() : '';
-    // Typed text can be a password, so only its length is logged.
-    console.log('mqtt: command received: ' + action + ' -> ' +
-                (action === 'keyboardText' ? (payload || '').length + ' characters' : val));
-    if (action === 'input' && val) {
-      pendingInput = { id: val, until: Date.now() + 10000 };
-      /*
-       * Said at once, not at the next telemetry: Home Assistant shows the
-       * choice, then puts back the state it last heard until a new one comes,
-       * and while it shows the old input, choosing that again sends nothing.
-       */
-      if (lastPub) {
-        lastPub.input_source = val;
-        mqttClient.publish(mqttTopics.telemetry, JSON.stringify(lastPub), true);
-      }
-    }
-
-    if (piccap.handleMqttCommand(action, val)) return;
-    if (huesync.handleMqttCommand(action, val)) return;
-
-    // A held arrow sends a stream of keys, and a telemetry read after each one
-    // would queue a dozen luna calls per key. A key that changes the app
-    // reaches Home Assistant through the foreground-app subscription.
-    if (action === 'rcu' || action === 'keyboardKey') {
-      doControl(action, val, function () {});
-      return;
-    }
-
-    // Untrimmed: a space typed at either end is part of the text.
-    if (action === 'keyboardText') {
-      doControl(action, payload || '', function () {});
-      return;
-    }
-
-    if (action === 'screen') {
-      var turnOff = (val.toUpperCase() === 'OFF');
-      doControl(turnOff ? 'screenOff' : 'screenOn', null, function() {});
-      return;
-    }
-
-    if (action === 'reboot') {
-      doControl('reboot', null, function (r) {
-        if (!r || r.ok === false) {
-          console.error('mqtt: reboot failed: ' + ((r && (r.error || r.errorText)) || 'unknown error'));
-        } else {
-          console.log('mqtt: reboot initiated');
-        }
-      });
-      return;
-    }
-
-    if (action === 'powerOff') {
-      doControl('powerOff', null, function (r) {
-        if (!r || r.ok === false) {
-          console.error('mqtt: powerOff failed: ' + ((r && (r.error || r.errorText)) || 'unknown error'));
-        } else {
-          console.log('mqtt: powerOff initiated');
-        }
-      });
-      return;
-    }
-
-    if (action === 'powerOn') {
-      doControl('powerOn', null, function (r) {
-        if (!r || r.ok === false) {
-          console.error('mqtt: powerOn failed: ' + ((r && (r.error || r.errorText)) || 'unknown error'));
-        } else {
-          console.log('mqtt: powerOn initiated');
-        }
-      });
-      return;
-    }
-
-    if (action === 'mute') {
-      doControl('mute', val.toUpperCase() === 'ON', function (r) {
-        if (!r || r.ok === false) {
-          console.error('mqtt: mute change failed: ' + ((r && (r.error || r.errorText)) || 'unknown error'));
-        }
-        setTimeout(publishTelemetry, 400);
-      });
-      return;
-    }
-
-    if (action === 'volume') {
-      doControl('volume', toInt(val, 10), function (r) {
-        if (!r || r.ok === false) {
-          console.error('mqtt: volume change failed: ' + ((r && (r.error || r.errorText)) || 'unknown error'));
-        }
-        setTimeout(publishTelemetry, 400);
-      });
-      return;
-    }
-
-    if (action === 'input') {
-      doControl('input', val.toLowerCase().replace(/\s+/g, ''), function() {
-        setTimeout(publishTelemetry, 400);
-      });
-      return;
-    }
-
-    // LG's On or Off Timer, switched on or off: powerTimer/on or powerTimer/off.
-    if (action === 'powerTimer/on' || action === 'powerTimer/off') {
-      doControl('powerTimer', { timer: action.substring(11), enabled: val.toUpperCase() === 'ON' }, function (r) {
-        if (!r || !r.ok) {
-          console.error('mqtt: ' + action + ' failed: ' + ((r && (r.error || r.errorText)) || 'unknown error'));
-        }
-        setTimeout(publishTelemetry, 400);
-      });
-      return;
-    }
-
-    // One of LG's own settings: lgs/<row>, as ha.js publishes them.
-    if (action.indexOf('lgs/') === 0) {
-      var lgsRow = action.substring(4);
-      var lgsCur = lgsRows.filter(function (r) { return r.id === lgsRow; })[0];
-      if (!lgsCur) return;
-      var lgsVal = lgsCur.type === 'switch' ? { id: lgsRow, on: val.toUpperCase() === 'ON' }
-                 : lgsCur.type === 'number' ? { id: lgsRow, value: toInt(val, lgsCur.value) }
-                 : { id: lgsRow, value: val };
-      doControl('lgSetting', lgsVal, function (r) {
-        if (!r || !r.ok) {
-          console.error('mqtt: ' + lgsRow + ' failed: ' + ((r && (r.error || r.errorText)) || 'unknown error'));
-        }
-        setTimeout(publishTelemetry, 400);
-      });
-      return;
-    }
-
-    if (action === 'toast') {
-      doControl('toast', val, function() {});
-      return;
-    }
-
-    // notify/<type>, the text optionally opening with ":icon:".
-    if (action === 'notify' || action.indexOf('notify/') === 0) {
-      doControl('toast', { type: action.substring(7) || 'standard', text: val }, function (r) {
-        if (!r || !r.ok) console.error('mqtt: ' + action + ' failed: ' + ((r && r.error) || 'unknown error'));
-      });
-      return;
-    }
-
-    if (action === 'update') {
-      // Home Assistant's update entity sends `install`. Anything else on this
-      // topic is read as a request to look rather than to install, so an
-      // automation can refresh the entity without upgrading the TV.
-      if (val.toLowerCase() !== 'install') {
-        doControl('updateCheck', null, function () {});
-        return;
-      }
-      doControl('update', null, function (r) {
-        if (!r || !r.ok) {
-          console.error('mqtt: update failed: ' + ((r && (r.error || r.errorText)) || 'unknown error'));
-        } else {
-          console.log('mqtt: update initiated');
-        }
-      });
-      return;
-    }
-
-    if (action === 'refresher') {
-      var sch = (val.toLowerCase() === 'schedule' || val.toLowerCase() === 'on');
-      doControl(sch ? 'refresherSchedule' : 'refresherCancel', null, function() {
-        setTimeout(publishTelemetry, 400);
-      });
-      return;
-    }
-
-    doControl(action, val, function() {
-      setTimeout(publishTelemetry, 400);
-    });
-  });
-
-  /*
-   * A connection attempt fails every 5 seconds while the broker is
-   * unreachable, and each one arrives here with the same message. Logging all
-   * of them wrote ~17,000 identical lines a day to flash for as long as the
-   * outage lasted. Repeats are counted instead, and the total is reported once
-   * the message changes or the client connects - the fact worth having is how
-   * long it went on, not each attempt.
-   */
-  var lastMqttError = null;
-  var mqttErrorRepeats = 0;
-
-  function flushMqttErrorRepeats() {
-    if (mqttErrorRepeats) {
-      console.error('mqtt: last error repeated ' + mqttErrorRepeats + ' more time' +
-                    (mqttErrorRepeats === 1 ? '' : 's'));
-      mqttErrorRepeats = 0;
-    }
-    lastMqttError = null;
-  }
-
-  mqttClient.on('error', function(err) {
-    mqttStatus('error', err.message);
-    if (err.message === lastMqttError) { mqttErrorRepeats++; return; }
-    flushMqttErrorRepeats();
-    lastMqttError = err.message;
-    console.error('mqtt: ' + err.message);
-  });
-
-  /* A socket error destroys the socket, so 'close' follows it. The error text
-     is the part worth reporting, so it stands until the next connect. */
-  mqttClient.on('close', function() {
-    if (MQTT_STATUS.state !== 'error') mqttStatus('connecting', msg('srv.mqtt.dropped', 'connection dropped, retrying'));
-  });
-
-  process.on('SIGTERM', function() {
-    remotebuttons.stop();
-    iconServer.stop();
-    if (mqttClient) mqttClient.disconnect();
-    process.exit(0);
-  });
-  process.on('SIGINT', function() {
-    remotebuttons.stop();
-    iconServer.stop();
-    if (mqttClient) mqttClient.disconnect();
-    process.exit(0);
-  });
-
-  var intervalMs = CONFIG.mqtt.telemetryIntervalMs || 10000;
-  setInterval(tickTelemetry, intervalMs);
-
-  liveState.start();
-  liveState.startGroup('surface');
-  liveState.startGroup('focus');
-  liveState.startGroup('keyboard');
-  notificationState.start();
-  mqttClient.connect();
+  mqttBridge.start();
 }
 
 /*
@@ -1867,6 +2029,7 @@ var BEAT_FILE = '/var/run/tvweb.beat';
    32-bit, and a 13-digit millisecond stamp overflows it into nonsense. */
 function heartbeat() {
   fs.writeFile(BEAT_FILE, String(Math.floor(Date.now() / 1000)), function () {});
+  screenshots.cleanup();
 }
 
 /*
@@ -1878,11 +2041,85 @@ function heartbeat() {
 function releaseUnloadedHome() {
   var script = path.join(__dirname, 'lib', 'home-takeover.js');
   if (!fs.existsSync(script)) return console.error('home: lib/home-takeover.js is missing too; LG\'s Home not checked');
-  child_process.execFile(process.execPath, [script, '--release'], { timeout: 90000 }, function (err, out, errOut) {
+  execFile(process.execPath, [script, '--release'], { timeout: 90000 }, function (err, out, errOut) {
     var said = String(out || '').trim() || String(errOut || '').trim();
     if (err) console.error('home: could not give LG\'s Home its place back: ' + (said || err.message));
     else console.log(said || 'home: LG\'s Home is in its place');
   });
+}
+
+/*
+ * A programme the owner asked to be reminded of starts in a minute: asked on
+ * the TV, Watch playing its channel on Glasshouse Home. Not asked with the
+ * screen off; nor over another question, whose place it would take.
+ */
+var REMINDER_ASK = 'iptv-reminder';
+var reminderAsked = null;
+function askReminder(r) {
+  /*
+   * The TV on, as live state has it: pictureOn is known only from the first
+   * change of power state after the server starts, so a reminder after an
+   * update or a restart was taken for one with the screen off (a C6).
+   */
+  var tvOn = !liveState || (liveState.state.snapshot().power || {}).systemOn !== false;
+  // Nor over a camera card, such as a doorbell's, which the question would close.
+  var cardUp = askQuestion.busy() || haCamera.busy();
+  if (!tvOn || cardUp) {
+    console.log('iptv: reminder for ' + r.id + ' not asked: ' + (tvOn ? 'a question or camera card is up' : 'the TV is off'));
+    return;
+  }
+  reminderAsked = r;
+  var at = new Date(r.start), hours = at.getHours(), mins = (at.getMinutes() < 10 ? '0' : '') + at.getMinutes();
+  // In the TV's own 12 or 24 hour time, as every clock Glasshouse draws.
+  var time = clockFormat.hour12()
+    ? ((hours % 12) || 12) + ':' + mins + ' ' + (hours < 12 ? msg('common.am', 'AM') : msg('common.pm', 'PM'))
+    : (hours < 10 ? '0' : '') + hours + ':' + mins;
+  askQuestion.ask({
+    id: REMINDER_ASK,
+    title: r.title,
+    message: r.channel ? msg('srv.iptv.reminderOn', 'Starts at {time} on {channel}', { time: time, channel: r.channel })
+      : msg('srv.iptv.reminderAt', 'Starts at {time}', { time: time }),
+    // Record only where the channel has the MPEG-TS stream a recording writes.
+    options: [{ id: 'watch', label: msg('srv.iptv.reminderWatch', 'Watch') }]
+      .concat(r.recordable ? [{ id: 'record', label: msg('srv.iptv.reminderRecord', 'Record') }] : [])
+      .concat([{ id: 'later', label: msg('srv.iptv.reminderNo', 'Not now') }]),
+    timeout: 120
+  }, function (res) {
+    if (!res || !res.ok) reminderAsked = null;
+  });
+}
+
+// The answer to a reminder, which goes no further (it is not Home Assistant's).
+function onReminderAnswer(ev) {
+  if (!ev || ev.id !== REMINDER_ASK) return false;
+  var r = reminderAsked;
+  reminderAsked = null;
+  if (r && ev.event_type === 'answer' && ev.choice === 'watch' && r.pl === iptv.tunerId && !(glasshouseHome && iptv.tunerPlaysHere(r.key))) {
+    // One of the TV's own channels: LG's Live TV. One locked with the PIN is opened from the guide, which asks for it.
+    iptv.openTuner(r.key, '', function (res) {
+      if (res && res.ok) return;
+      if (res && res.error === 'pin' && glasshouseHome) return glasshouseHome.openInternetTv(function () {});
+      console.error('iptv: reminder could not open ' + r.id + ': ' + ((res && res.error) || 'no answer'));
+    });
+  } else if (r && ev.event_type === 'answer' && ev.choice === 'watch' && glasshouseHome) {
+    glasshouseHome.playChannel(r.pl, r.key, function (res) {
+      if (!res || !res.ok) console.error('iptv: reminder could not play ' + r.id + ': ' + ((res && res.error) || 'no answer'));
+    });
+  }
+  // Recorded to the USB stick instead, and said in a toast either way: nothing else shows it was taken.
+  if (r && ev.event_type === 'answer' && ev.choice === 'record') {
+    iptv.addRecording({ id: r.id, start: r.start, end: r.end, title: r.title }, function (res) {
+      // Already set to record is as good as set now.
+      var ok = !!(res && (res.ok || res.error === 'already'));
+      if (!ok) console.error('iptv: reminder could not record ' + r.id + ': ' + ((res && res.error) || 'no answer'));
+      var text = ok ? msg('srv.iptv.reminderRecording', '{title} will be recorded to the USB stick', { title: r.title })
+        : res && res.error === 'no-stick' ? msg('srv.iptv.reminderNoStick', '{title} is not recorded: no USB stick with room', { title: r.title })
+          : msg('srv.iptv.reminderNoRecord', '{title} could not be recorded', { title: r.title });
+      // In the TV's language: a toast has no page to translate it.
+      doControl('toast', say.forLocale(text, clockFormat.qtLocale()), function () {});
+    });
+  }
+  return true;
 }
 
 // Glasshouse Home started, where its files loaded.
@@ -1900,29 +2137,81 @@ function startGlasshouseHome() {
       return list.filter(function (c) { return typeof c === 'string' && c; });
     },
     version: TVWEB_VERSION,
+    luna: luna,
+    // The TV's own channels in the IPTV guide: the versions their listings are known on, or are between.
+    tunerSupported: function () { return /^(3|4|5|6|7|8|9|10)\./.test(String(telemetry.detectWebosVersion() || '')); },
+    Subscription: lunaTransport.Subscription,
+    busSubscribe: lunaTransport.busSubscribe,
+    onChange: function () { iptvLineupChanged(); },
+    onFront: function () { iptvFrontChanged(); },
+    radioSaver: function () { return !!(glasshouseHome && glasshouseHome.layout().radioSaver); },
+    onReminder: askReminder,
     // File-only, for the emulator: how long after start overdue jobs wait.
-    catchupMs: CONFIG.iptv && typeof CONFIG.iptv.catchupMs === 'number' ? CONFIG.iptv.catchupMs : undefined
+    catchupMs: CONFIG.iptv && typeof CONFIG.iptv.catchupMs === 'number' ? CONFIG.iptv.catchupMs : undefined,
+    // File-only, for the emulator: where USB sticks are mounted, and the list of mounts.
+    usbRoot: CONFIG.iptv && typeof CONFIG.iptv.usbRoot === 'string' ? CONFIG.iptv.usbRoot : undefined,
+    mountsFile: CONFIG.iptv && typeof CONFIG.iptv.mountsFile === 'string' ? CONFIG.iptv.mountsFile : undefined
   });
+  var weather = require('./lib/weather');
+  weather.init({ getJson: fetchLib.getJson });
+  var news = require('./lib/news');
+  // A feed is stopped at its size limit as it downloads, not after (lib/fetch).
+  news.init({ fetchFile: function (url, file, cb) { return fetchLib.fetchLimited(url, file, news.FEED_MAX_BYTES, cb); } });
   glasshouseHome.init({
+    pageBrowser: function () { return browsers.chosen(CONFIG); },
+    // webOS 11 with the Home key changed: LG's Home stays drawn under Glasshouse Bar unless it is closed.
+    lgHomeUnderBar: remoteKeys.nativeHomeBarOn,
+    dismissBar: function (cb) { barPress.dismiss(homebar.APP, cb); },
+    screensavers: screensavers,
+    weather: weather,
+    news: news,
+    haEntity: haEntity,
+    haBar: haBar,
+    ensureHaBarApp: function () { tvApp('install', function () {}, 'habar-app'); },
+    ensureWakeFocusApp: function () { tvApp('install', function () {}, 'wakefocus-app'); },
+    cardShowing: function () { return askQuestion.busy() || haCamera.busy(); },
+    // Home Assistant's Channel select shows what Live TV is on.
+    channelWanted: function () { return mqttBridge.wantsTvChannel(); },
+    channelChanged: function () { mqttBridge.onTvChannelChanged(); },
+    mqttOn: function () { return !!(CONFIG.mqtt && CONFIG.mqtt.enabled && CONFIG.mqtt.host); },
+    // What the dashboard's Remote section shows: the level, the step it stands
+    // in for, and whether it can be read at all. null with no remote paired.
+    remoteBattery: function () {
+      var remote = telemetry.remoteInfo();
+      return remote ? { level: remote.battery, step: remote.batteryStep, status: remote.batteryStatus } : null;
+    },
     iptv: iptv,
     luna: luna,
+    // A launch sam holds while it asks about the app's update.
+    lunaHeld: lunaTransport.callHeld,
+    lunaStats: lunaTransport.stats,
     Subscription: lunaTransport.Subscription,
     blockedBy: privacy.blockedBy,
-    allowExperimental: function () { return CONFIG.allowExperimentalHome === true; },
+    tvInfo: compatTv,
     liveState: liveState,
     history: history,
     stateDir: __dirname,
     webosVersion: telemetry.detectWebosVersion(),
+    webosLite: telemetry.isWebosLite(),
     port: CONFIG.port,
     samrescan: samrescan,
     injectKey: controls.injectKey,
     // Which ports have something plugged in, where eim does not say (webOS 4).
     hdmiInputs: telemetry.hdmiInputs,
+    hdmiSignal: telemetry.hdmiSignalByInput,
     // The standalone app on webOS 4, and removing the one earlier builds installed elsewhere.
     installApp: function (action, cb) { tvApp(action, cb, 'home-app'); },
+    iptvApp: function (action, cb) { tvApp(action, cb, 'iptv-app'); },
+    // Start on Glasshouse Home: its input's app (lib/homeinput); its marker beside tvwebctl.
+    homeInputApp: function (action, cb) { tvApp(action, cb, 'home-input-app'); },
+    homeInputDir: __dirname,
+    launcherChosen: function () { return !!(homeLauncher && homeLauncher.chosen()); },
+    launcherTitle: function () { return homeLauncher ? homeLauncher.chosenTitle() : null; },
     setHomeKey: remoteKeys.setHome,
     homeKeyApp: remoteKeys.homeApp,
     setStarting: remoteKeys.setStarting,
+    readsHomeKey: function () { return remotebuttons.isSupported(); },
+    homeRelay: homerelay,
     build: TVWEB_DISPLAY_VERSION + '@' + Date.now(),
     homeKeys: function (on) {
       if (remotebuttons.isSupported()) remotebuttons.want('home', on);
@@ -1932,12 +2221,23 @@ function startGlasshouseHome() {
       homeWatchesForeground = on;
     },
     pictureDetails: function (on) { homePicture.want('details', on); },
+    onDeviceNames: function () { telemetry.expireInputNames(); },
+    onSurfaceTone: remoteKeys.surfaceToneChanged,
+    onInputBarPress: remoteKeys.inputBarPressChanged,
+    onHomeOpensBar: remoteKeys.homeOpensBarChanged,
+    onTvUp: remoteKeys.homeTvChanged,
     handOverTileHiding: function (hide) { appsModule.handOverToHome(hide); }
   });
-  homeLauncher.init({ stateDir: __dirname, version: TVWEB_DISPLAY_VERSION });
-  glasshouseHome.start();
+  homeLauncher.init({
+    stateDir: __dirname,
+    version: TVWEB_DISPLAY_VERSION,
+    changed: function () { if (glasshouseHome) glasshouseHome.launcherChanged(); }
+  });
+  // Its app packages its loading page and splash at install, so it is
+  // brought up to this release, once it is not in front.
+  bootHook.after(function () { glasshouseHome.start(function () { glasshouseHome.refreshApp(); }); });
   iptv.start();
-  // The Guide key set to Home's guide acts only while Home is on with a playlist.
+  // The Guide key set to the IPTV guide acts only while there is a playlist.
   remoteKeys.availabilityChanged();
   setInterval(remoteKeys.availabilityChanged, 30000);
   liveState.state.onChange(function (ev) {
@@ -1961,38 +2261,77 @@ if (!CLI_MODE) {
   };
   refreshHomeTitles();
 
-  screensavers.restageScreensaver();
-  screensavers.adoptLaunched();
+  bootHook.after(function () {
+    screensavers.restageScreensaver();
+    screensavers.adoptLaunched();
+    screensavers.clearOldPreviews();
+  });
 
   // Started here so its start positions are taken now; without a hostname in
   // config it sends nothing until it has the device name to send as.
   syslogForwarder.init({ config: CONFIG });
   syslogForwarder.start();
-  power.init({ luna: luna, syslog: syslogForwarder });
+  power.init({ luna: luna, syslog: syslogForwarder, historyFile: '/var/lib/tvweb/power-ons.json',
+    seedFrom: ['/var/lib/tvweb/tvweb.log.1', '/var/lib/tvweb/tvweb.log'] });
   power.start();
   liveState.state.onChange(function (ev) {
-    if (ev.group === 'power' && ev.key === 'state') power.stateChanged(ev.value);
+    if (ev.group === 'power' && ev.key === 'state') {
+      power.stateChanged(ev.value);
+      resettime.apply();
+    }
   });
-  liveState.groups.power.onReply = idlesaver.powerReply;
+  liveState.groups.power.onReply = function (response) {
+    try { idlesaver.powerReply(response); } catch (e) { console.error('idlesaver: ' + e.message); }
+    if (glasshouseHome) {
+      try { glasshouseHome.powerReply(response); } catch (e) { console.error('home: ' + e.message); }
+    }
+  };
   // Its own start, as the MQTT bridge starts every group only with a broker.
+  require('./lib/addon-events').watch({ liveState: liveState, config: CONFIG, addons: addons });
   liveState.startGroup('power');
   liveState.state.onChange(function (ev) {
     if (ev.group === 'power' && ev.key === 'systemOn' && ev.value === true) setTimeout(refreshHomeTitles, 20000);
     if (homePicture && ev.group === 'power' && ev.key === 'systemOn') homePicture.want('tv', ev.value !== false);
     // LG puts its own streaming buttons back around each change, not always announced.
-    if (ev.group === 'power' && ev.key === 'state') remoteKeys.powerChanged();
+    if (ev.group === 'power' && ev.key === 'state') remoteKeys.powerChanged(ev.value);
+    if (ev.group === 'power' && ev.key === 'state') btStandby.powerChanged(ev.value);
+    if (ev.group === 'power' && ev.key === 'state') usbPower.powerChanged(ev.value);
+    if (ev.group === 'power' && ev.key === 'state') fastScreen.powerChanged(ev.value);
     if (ev.group === 'surface' && ev.key === 'control_app_id' && ev.value === 'com.webos.app.home') refreshHomeTitles();
   });
 
   ntpClient.init({ config: CONFIG, luna: luna });
   ntpClient.start();
 
-  history.init({ config: CONFIG, luna: luna, liveState: liveState, appTitle: telemetry.appTitle });
+  history.init({ config: CONFIG, luna: luna, liveState: liveState, appTitle: telemetry.appTitle, inputTitle: telemetry.inputTitle });
   history.start();
+  perfHistory.init({ liveState: liveState, appTitle: telemetry.appTitle, presentCpus: telemetry.presentCpus, socTemp: telemetry.socTemp, socMhz: telemetry.socMhz });
+  perfHistory.start();
+  liveState.startGroup('application');
+  screensavers.onLaunchedChange(perfHistory.screensaverChanged);
+  // The HDMI view's link error counts, kept from when a link comes up.
+  require('./lib/hdmilink').startTally(telemetry.readHdmiReceiverStatus);
+  storageScan.init({
+    listApps: function (cb) {
+      luna('com.webos.applicationManager/listApps', {}, function (res) { cb((res && res.apps) || []); });
+    }
+  });
   screentime.init({ config: CONFIG, liveState: liveState, control: controls.doControl, injectKey: controls.injectKey, keyBack: controls.KEY_BACK });
   screentime.start();
-  saverPowerOff.init({ config: CONFIG, liveState: liveState, control: controls.doControl });
+  saverPowerOff.init({ config: CONFIG, liveState: liveState, control: controls.doControl,
+    launchedShowing: screensavers.launchedShowing, launchedRunning: screensavers.launchedRunning });
+  screensavers.onLaunchedChange(saverPowerOff.launchedChanged);
   saverPowerOff.start();
+  idlePowerOff.init({ config: CONFIG, liveState: liveState, control: controls.doControl,
+    translate: function (text) { return say.forLocale(text, clockFormat.qtLocale()); },
+    supported: remotebuttons.isSupported,
+    watchKeys: function (on) { remotebuttons.want('idlePowerOff', on); } });
+  idlePowerOff.start();
+  muteDim.init({ config: CONFIG, liveState: liveState, luna: luna, stateDir: __dirname });
+  muteDim.start();
+  inputType.start();
+  pictureTimes.init({ luna: luna, saved: savedPictures, liveState: liveState });
+  pictureTimes.start();
 
   if (glasshouseHome && homePicture) startGlasshouseHome();
   else releaseUnloadedHome();
@@ -2004,12 +2343,16 @@ if (!CLI_MODE) {
     history.flush();
     if (glasshouseHome) glasshouseHome.flush();
     if (iptv) iptv.stop();
+    pushedApps.stop();
+    speakerBar.shutdown();
     if (process.listeners('SIGTERM').length === 1) process.exit(0);
   });
   process.on('SIGINT', function () {
     history.flush();
     if (glasshouseHome) glasshouseHome.flush();
     if (iptv) iptv.stop();
+    pushedApps.stop();
+    speakerBar.shutdown();
     if (process.listeners('SIGINT').length === 1) process.exit(0);
   });
 
@@ -2017,6 +2360,7 @@ if (!CLI_MODE) {
     luna: luna,
     stateDir: __dirname,
     webosVersion: telemetry.detectWebosVersion(),
+    getRemoteInfo: telemetry.readRemoteInfo,
     onLevel: function (level) {
       console.log('remote: battery ' + level + '%');
       telemetry.expireStats();
@@ -2040,6 +2384,27 @@ if (!CLI_MODE) {
     if (ev.group === 'power' && ev.key === 'systemOn' && ev.value === true) {
       preload.resend();
       lgSettings.reapply();
+      privacy.reapplyHeld();
+    }
+  });
+  // The input bar is preloaded while a remote key opens it and the TV is on.
+  inputBar.start();
+  homebar.start();
+  haBar.start();
+  settingsBar.start();
+  var saverWasUp = saverUp();
+  function saverChanged() {
+    var up = saverUp();
+    if (saverWasUp && !up) pokeBars(BARS_AFTER_SAVER_MS);
+    saverWasUp = up;
+  }
+  screensavers.onLaunchedChange(function (launched) { saverLaunched = launched; saverChanged(); });
+  liveState.state.onChange(function (ev) {
+    if (ev.group !== 'power') return;
+    if (ev.key === 'state') saverChanged();
+    if (ev.key === 'systemOn' && ev.value === true) {
+      pokeBars();
+      inputApps.start();
     }
   });
 

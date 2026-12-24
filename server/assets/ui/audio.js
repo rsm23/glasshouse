@@ -6,6 +6,38 @@ let audioRevision = 0;
 let audioChanging = false;
 let audioArmed = false;
 let audioArmTimer = null;
+let audioPointerHeld = false;
+
+/*
+ * A poll redraws a block only when what it would draw has changed, so a read
+ * with nothing new leaves the page alone and a click lands where it was aimed.
+ * Where a block does change, the page keeps its scroll position. force redraws
+ * it anyway, as after a change, whose clicked control was disabled until the
+ * TV answered. Returns whether the block was redrawn.
+ */
+function audioSetHtml(el, html, force) {
+  if (!el || (el.audioHtml === html && !force)) return false;
+  const x = window.scrollX, y = window.scrollY;
+  el.innerHTML = html;
+  el.audioHtml = html;
+  if (window.scrollY !== y || window.scrollX !== x) window.scrollTo(x, y);
+  return true;
+}
+
+// A setting held under the pointer (a slider mid-drag) or a list or slider
+// with focus is being changed: a poll leaves the settings as they are, and the
+// next one draws them.
+function audioSettingsBusy() {
+  const box = q('audio-settings');
+  if (!box) return false;
+  if (audioPointerHeld) return true;
+  const el = document.activeElement;
+  return !!(el && box.contains(el) && /^(SELECT|INPUT)$/.test(el.tagName));
+}
+document.addEventListener('pointerdown', e => {
+  audioPointerHeld = !!(e.target.closest && e.target.closest('#audio-settings'));
+}, true);
+['pointerup', 'pointercancel'].forEach(type => document.addEventListener(type, () => { audioPointerHeld = false; }, true));
 
 function audioPolling(on) {
   clearTimeout(audioTimer);
@@ -18,20 +50,189 @@ function audioPolling(on) {
   audioTimer = setTimeout(() => loadAudio(true), 8000);
 }
 
-// As the page's other error banners (.err-note): what failed in bold, then why.
-function audioError(message) {
-  const el = q('audio-error');
-  el.innerHTML = message ? `<b>${esc(t('audio.readFailed', 'The TV’s sound settings and audio readings could not be read.'))}</b>${esc(sentence(message))}` : '';
+function showAudioError(id, title, message) {
+  const el = q(id);
+  el.innerHTML = message ? `<b>${esc(title)}</b>${esc(sentence(message))}` : '';
   el.hidden = !message;
 }
 
-async function audioRequest(body) {
-  const res = await fetch(api(body ? '/api/audio' : '/api/audio?with=settings'), body ? {
+function audioError(message) {
+  showAudioError('audio-error', t('tv.audio.readFailed', 'Audio readings unavailable'), message);
+}
+
+async function audioRequest(body, settingsOnly) {
+  const url = settingsOnly ? '/api/audio?with=settings-only' : '/api/audio';
+  const res = await fetch(api(url), body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   } : { cache: 'no-store' });
   const r = await res.json();
   if (!res.ok || !r || r.ok === false) throw new Error((r && r.error) || t('common.unknownError', 'unknown error'));
   return r;
+}
+
+async function loadAudioSettings(revision, fromPoll) {
+  const box = q('audio-settings');
+  const title = t('audio.settingsReadFailed', 'The TV’s sound settings could not be read.');
+  try {
+    const settings = await audioRequest(null, true);
+    if (revision !== audioRevision) return;
+    renderAudioSettings(settings, fromPoll);
+    renderAudioOutputPreference(settings);
+    showAudioError('audio-settings-error', title, '');
+    return (settings.lgSettings || []).find(row => row.id === 'soundOutput');
+  } catch (e) {
+    if (revision !== audioRevision) return;
+    q('audio-output-preference').hidden = true;
+    q('audio-sound-head').hidden = true;
+    audioSetHtml(box, '');
+    showAudioError('audio-settings-error', title, e.message);
+  } finally {
+    if (revision === audioRevision) box.setAttribute('aria-busy', 'false');
+  }
+}
+
+function renderAudioOutputPreference(st) {
+  const box = q('audio-output-preference');
+  if (!box || !Array.isArray(st.outputPreferenceChoices)) return;
+  const title = t('audio.outputPreference.title', 'Preferred sound output');
+  const options = [{id:'', title:t('common.off', 'Off')}].concat(st.outputPreferenceChoices);
+  const current = st.outputPreference || '';
+  const pause = st.pauseHeadphones === true;
+  const label = t('audio.outputPreference.pause', 'Pause while using headphones');
+  if (current && !options.some(o => o.id === current)) options.push({id:current, title:current});
+  box.hidden = false;
+  audioSetHtml(box, `<div class="prot-row"><div class="prot-main">
+      <div class="prot-title">${esc(title)}</div>
+      <div class="prot-desc">${esc(t('audio.outputPreference.desc', 'Restore this output if the TV switches to another one for more than two seconds.'))}</div></div>
+      <div class="prot-status"><select class="pill-sel" aria-label="${esc(title)}"
+        ${st.writable ? '' : 'disabled'} onchange="saveAudioOutputPreference(this)">
+        ${options.map(o => `<option value="${esc(o.id)}"${o.id === current ? ' selected' : ''}${o.active === false ? ' disabled' : ''}
+          ${o.reason ? ' title="' + esc(o.reason) + '"' : ''}>${esc(o.title)}</option>`).join('')}
+      </select></div></div>
+    <div class="prot-row">
+      <div class="prot-main"><div class="prot-title">${esc(label)}</div>
+        <div class="prot-desc">${esc(t('audio.outputPreference.pauseDesc', 'Wait while sound goes to wired headphones or Bluetooth audio, including speakers.'))}</div>
+      </div>
+      <div class="prot-status"><button type="button" class="pill pill-toggle ${pause ? 'good' : 'idle'}"
+        role="switch" aria-label="${esc(label)}" aria-checked="${pause}" ${st.writable && current ? '' : 'disabled'}
+        onclick="saveAudioOutputPreference(this)">${esc(pause ? t('common.on', 'On') : t('common.off', 'Off'))}</button></div>
+    </div>`);
+}
+
+async function saveAudioOutputPreference(control) {
+  if (audioChanging) return;
+  const toggle = control.getAttribute('role') === 'switch';
+  const body = toggle ? { pauseHeadphones: control.getAttribute('aria-checked') !== 'true' } : { outputPreference: control.value };
+  audioChanging = true;
+  ++audioRevision;
+  clearTimeout(audioTimer);
+  const box = q('audio-output-preference');
+  box.querySelectorAll('select,button').forEach(el => { el.disabled = true; });
+  try {
+    await audioRequest(body);
+  } catch (e) {
+    showAudioError('audio-settings-error', t('mqtt.saveFailed', 'Save failed'), e.message);
+    box.innerHTML = box.audioHtml;
+    return;
+  } finally {
+    audioChanging = false;
+    audioPolling(activeTab === 'audio');
+  }
+  box.audioHtml = '';
+  await loadAudio(true);
+}
+
+// How the volume shows on the TV, and the picture while muted (lib/remotekeys.js, lib/mutedim).
+async function loadAudioVolume() {
+  let d = null;
+  try {
+    const r = await fetch(api('/api/remotekeys/volume'), { cache: 'no-store' });
+    if (r.ok) d = await r.json();
+  } catch (e) { console.error('loadAudioVolume failed:', e); }
+  if (d && d.ok) renderAudioVolume(d);
+}
+
+function renderAudioVolume(d) {
+  const box = q('audio-volume');
+  if (!box) return;
+  const row = (title, desc, control, id) => `<div class="prot-row">
+      <div class="prot-main"><div class="prot-title">${id ? `<label for="${id}">${esc(title)}</label>` : esc(title)}</div>
+        <div class="prot-desc">${esc(desc)}</div></div>
+      <div class="prot-status">${control}</div></div>`;
+  const toggle = (title, on, body) => renderToggle({ cls: on ? 'good' : 'idle', label: on ? t('common.on', 'On') : t('common.off', 'Off'),
+    on, disabled: !d.writable, onclick: body, attrs: `aria-label="${esc(title)}"` });
+  let rows = '';
+  // The TV's own volume in a look of Glasshouse's, where LG's volume view can be stood in for (not webOS 4 or 11).
+  if (d.volumeStyleOffered) {
+    const style = d.volumeStyle || 'lg';
+    rows += row(t('apps.remoteKeys.volumeStyle', 'Look'),
+      t('apps.remoteKeys.volumeStyleDesc', 'How the volume shows when you turn it up or down: LG\'s own bar, a dial at the right edge, or a slim bar low on the screen. LG\'s mute icon stays as it is.'),
+      `<select id="audio-volume-style" class="pill-sel" ${d.writable ? '' : 'disabled'} onchange="saveAudioVolume({ volumeStyle: this.value }, this)">
+        ${[['lg', t('apps.remoteKeys.volumeStyleLg', 'LG\'s own')], ['dial', t('apps.remoteKeys.volumeStyleDial', 'Dial')], ['slim', t('apps.remoteKeys.volumeStyleSlim', 'Slim bar')]]
+          .map(o => `<option value="${o[0]}"${o[0] === style ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}
+      </select>`, 'audio-volume-style');
+    if (style !== 'lg') {
+      const title = t('apps.remoteKeys.volumeHdrDim', 'Dimmer in HDR');
+      rows += row(title, t('apps.remoteKeys.volumeHdrDimDesc', 'Draws it darker while HDR video plays, when white is much brighter.'),
+        toggle(title, d.volumeHdrDim !== false, 'saveAudioVolume({ volumeHdrDim: this.dataset.on !== \'1\' }, this)'));
+    }
+  }
+  // A receiver's or soundbar's volume over HDMI ARC as the TV's volume bar, where the filter's bar can draw it.
+  if (d.speakerBarOffered) {
+    const title = t('apps.remoteKeys.speakerBar', 'Show the sound system\'s volume');
+    rows += row(title, d.speakerBarOverlay
+      ? t('apps.remoteKeys.speakerBarOverlayDesc', 'With a receiver or soundbar on HDMI ARC, shows its volume as it changes, in a bar of Glasshouse\'s own at the right edge. The TV\'s own volume bar is hidden for as long as the sound goes out over ARC.')
+      : t('apps.remoteKeys.speakerBarDesc', 'With a receiver or soundbar on HDMI ARC, shows its volume in the TV\'s volume bar as it changes. The TV\'s own bar may keep showing an old level.'),
+    toggle(title, !!d.speakerVolumeBar, 'saveAudioVolume({ speakerVolumeBar: this.dataset.on !== \'1\' }, this)'));
+  }
+  const display = !!rows;
+  // On every webOS version, also where Volume display is not.
+  if (typeof d.muteDim === 'boolean') {
+    const title = t('pic.muteDim', 'Dim the picture while muted');
+    rows += row(title, t('pic.muteDimDesc', 'Darkens the screen when the sound is muted, for commercials, and brings the brightness back with the sound. A brightness set meanwhile is kept.'),
+      toggle(title, d.muteDim, 'saveAudioMuteDim(this)'));
+  }
+  q('audio-volume-head').textContent = display ? t('apps.remoteKeys.volumeSection', 'Volume display') : t('pic.group.muted', 'While muted');
+  q('audio-volume-rows').innerHTML = rows;
+  box.hidden = !rows;
+}
+
+async function saveAudioVolume(body, control) {
+  control.disabled = true;
+  control.classList.add('busy');
+  let error = null;
+  try {
+    const res = await fetch(api('/api/remotekeys'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const r = await res.json();
+    if (!r || !r.ok) error = (r && r.error) || t('common.unknownError', 'unknown error');
+  } catch (e) {
+    error = e.message;
+  }
+  if (error) alert(t('apps.remoteKeys.failed', 'Could not change it: {error}', { error }));
+  await loadAudioVolume();
+}
+
+async function saveAudioMuteDim(btn) {
+  btn.disabled = true;
+  await sendCommand('muteDim', btn.dataset.on === '1' ? 'off' : 'on');
+  await loadAudioVolume();
+}
+
+// The audio path leads the tab but comes from the slower receiver read. Until
+// the first reading its steps show with their labels and room for a detail
+// line, so the settings below do not move when it arrives. Later reads keep
+// the last one shown.
+function renderAudioPathPending() {
+  const path = q('audio-path');
+  if (path.firstElementChild) return;
+  audioSetHtml(path, [t('audio.inputNow', 'Incoming audio'), t('audio.outputNow', 'Sound output'),
+    t('audio.receiverNow', 'Return channel')].map(label => '<li class="pending"><div class="audio-label">' + esc(label) +
+    '</div><div class="audio-value" aria-hidden="true">\u2026</div><div class="prot-desc">\u00a0</div></li>').join(''));
+  q('audio-now').hidden = false;
 }
 
 // A poll (fromPoll true) leaves the Refresh button and any shown error alone.
@@ -41,33 +242,40 @@ async function loadAudio(fromPoll) {
   audioTimer = null;
   const revision = ++audioRevision;
   const refresh = q('audio-refresh');
+  const readings = q('audio-readings');
   if (fromPoll !== true) refresh.disabled = true;
+  renderAudioPathPending();
   try {
+    // Show the settings and paired devices before asking the receiver for
+    // diagnostics. Some TVs let the ARC read reach its timeout in standby.
+    const [output] = await Promise.all([
+      loadAudioSettings(revision, fromPoll === true),
+      fromPoll === true ? null : loadAudioBluetooth()
+    ]);
+    if (revision !== audioRevision || activeTab !== 'audio') return;
     const st = await audioRequest();
     if (revision !== audioRevision) return;
+    if (output && st.settings && output.value === st.settings.soundOutput) st.outputMode = output.badge;
     audioState = st;
-    q('audio-readings').hidden = false;
+    q('audio-now').hidden = false;
+    readings.hidden = false;
     renderAudio();
-    renderAudioSettings(st.lgSettings || []);
-    if (fromPoll !== true) {
-      if (!audioChanging) audioError('');
-      loadAudioBluetooth();
-    }
+    audioError('');
   } catch (e) {
     if (revision === audioRevision) {
       audioState = null;
       audioArmed = false;
       clearTimeout(audioArmTimer);
       q('audio-override').disabled = true;
-      q('audio-readings').hidden = true;
-      q('audio-sound-head').hidden = true;
-      q('audio-settings').innerHTML = '';
+      q('audio-now').hidden = true;
+      audioSetHtml(q('audio-path'), '');
+      readings.hidden = true;
       audioError(e.message);
     }
   } finally {
     if (revision === audioRevision) {
       refresh.disabled = false;
-      q('audio-readings').setAttribute('aria-busy', 'false');
+      readings.setAttribute('aria-busy', 'false');
       if (activeTab === 'audio') audioPolling(true);
     }
   }
@@ -76,6 +284,42 @@ async function loadAudio(fromPoll) {
 function audioDeclaration(value) {
   return value === true ? t('audio.advertised', 'Advertised') :
     value === false ? t('audio.notAdvertised', 'Not advertised') : t('audio.unknown', 'Unknown');
+}
+
+// A layout's name from the speakers the source names: fronts and surrounds,
+// then the LFE, as 5.1.
+function audioLayoutName(speakers) {
+  const has = id => speakers.indexOf(id) !== -1;
+  const layout = speakers.filter(id => id !== 'LFE').length + '.' + (has('LFE') ? 1 : 0);
+  if (layout === '2.0') return t('audio.layout.stereo', '2.0 Stereo');
+  if (layout === '5.1') return t('audio.layout.51', '5.1 Surround');
+  if (layout === '7.1') return t('audio.layout.71', '7.1 Surround');
+  return layout;
+}
+
+function renderAudioChannelMap(speakers) {
+  if (!speakers || !speakers.length) return '';
+  const pos = [
+    ['FL', 16, 10, 12, 7], ['FC', 50, 10, 12, 7], ['LFE', 68, 10, 9, 7], ['FR', 84, 10, 12, 7],
+    ['SL', 8, 26, 10, 7], ['SR', 94, 26, 10, 7],
+    ['RL', 24, 42, 12, 7], ['RR', 76, 42, 12, 7]
+  ];
+  const spks = pos.map(([id, x, y, w, h]) =>
+    '<rect data-spk="' + id + '" class="audio-spk' + (speakers.indexOf(id) !== -1 ? ' on' : '') + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="2"/>'
+  ).join('');
+  return '<div class="audio-chmap">' +
+    '<svg class="audio-room" viewBox="0 0 112 52" aria-hidden="true">' +
+      '<rect x="28" y="2" width="56" height="3" rx="1.5" class="audio-room-tv"/>' +
+      '<circle cx="56" cy="30" r="2.2" class="audio-room-ear"/>' +
+      spks +
+    '</svg>' +
+    '<div class="audio-chmap-meta"><div class="audio-chmap-label">' + esc(audioLayoutName(speakers)) + '</div></div>' +
+  '</div>';
+}
+
+function formatAudioBitrate(kbps) {
+  if (!kbps || kbps <= 0) return '';
+  return kbps >= 1000 ? '~' + (kbps / 1000).toFixed(1) + ' Mbps' : '~' + kbps + ' kbps';
 }
 
 function renderAudio() {
@@ -92,51 +336,145 @@ function renderAudio() {
   q('audio-identity').textContent = [st.identity.model, st.identity.firmware,
     tv.dtsDecoder === true ? t('audio.decoderPresent', 'LG DTS decoder present') :
       tv.dtsDecoder === false ? t('audio.decoderAbsent', 'LG DTS-core decoder not registered') : null].filter(Boolean).join(' · ');
-  const noInput = st.live.inputReadable === false ? t('audio.inputUnavailable', 'Live audio status unavailable') : t('audio.noInput', 'No audio reported');
+  const noInput = st.live.inputReadable === false ? t('audio.inputUnavailable', 'Live audio status unavailable')
+    : st.live.inputActive ? t('audio.formatNotReported', 'Playing (format not reported)')
+    : t('audio.noInput', 'No audio');
   const source = st.live.input;
-  const sourceText = source ? [source.codec, source.sampleRate ? (source.sampleRate / 1000) + ' kHz' : null].filter(Boolean).join(' · ') : noInput;
-  const linkText = receiver.link === 'inactive' ? t('audio.linkInactive', 'No active ARC link') :
+  const signal = st.live.signal || null;
+  const sourceRate = (source && source.sampleRate) || (signal && signal.sampleRate) || 0;
+  const sourceChannels = (signal && signal.channels) || 0;
+  const sourceBitrate = (signal && signal.bitrateKbps) || 0;
+  const sourceText = source ? [
+    source.codec,
+    sourceChannels ? t('audio.channels', '{count} channels', { count: sourceChannels }) : null,
+    sourceRate ? (sourceRate / 1000) + ' kHz' : null,
+    sourceBitrate ? formatAudioBitrate(sourceBitrate) : null
+  ].filter(Boolean).join(' · ') : noInput;
+  const mapHtml = source && signal ? renderAudioChannelMap(signal.speakers) : '';
+  /*
+   * Where the sound goes somewhere other than HDMI ARC, the return channel is
+   * not in use, whatever the TV says of the link. Where it goes to ARC and the
+   * TV does not report the link, as webOS 4 does not, that is the TV's limit,
+   * not a fault, and is said so.
+   */
+  const soundKey = st.settings && st.settings.soundOutput;
+  const notArc = !!soundKey && !/arc/.test(soundKey);
+  const linkText = notArc && receiver.link !== 'eARC' && receiver.link !== 'ARC' ? t('audio.linkNotInUse', 'Not in use') :
+    receiver.link === 'inactive' ? t('audio.linkInactive', 'No active ARC link') :
     receiver.link === 'unknown' ? receiver.detected ? t('audio.deviceDetected', 'HDMI audio device detected')
-      : t('audio.linkUnknown', 'Link unknown') : receiver.link;
-  const item = (label, value, detail) => '<li><div class="audio-label">' + esc(label) + '</div><div class="audio-value">' + esc(value) + '</div>' +
-    (detail ? '<div class="prot-desc">' + esc(detail) + '</div>' : '') + '</li>';
+      : t('audio.linkNotReported', 'Not reported by this TV') : receiver.link;
+  const linkDetail = notArc && receiver.link !== 'eARC' && receiver.link !== 'ARC'
+    ? t('audio.soundGoesTo', 'Sound goes to {output}', { output: st.outputName || soundKey }) : '';
+  const item = (label, value, detail, extra) => '<li><div class="audio-label">' + esc(label) + '</div><div class="audio-value">' + esc(value) + '</div>' +
+    (detail ? '<div class="prot-desc">' + esc(detail) + '</div>' : '') + (extra || '') + '</li>';
   const metadata = st.live.hdmi;
   const metadataText = metadata ? [t('audio.channels', '{count} channels', { count: metadata.channels }),
     metadata.sampleRate ? (metadata.sampleRate / 1000) + ' kHz' : null].filter(Boolean).join(' · ') : '';
-  q('audio-path').innerHTML =
-    item(t('audio.inputNow', 'Incoming audio'), sourceText, '') +
+  const outDetailText = [st.outputMode, st.live.output,
+    st.live.tvDelayMs ? t('audio.tvDelay', 'TV audio delay: {ms} ms', { ms: st.live.tvDelayMs }) : null].filter(Boolean).join(' · ');
+  audioSetHtml(q('audio-path'),
+    item(t('audio.inputNow', 'Incoming audio'), sourceText, source && source.immersive || '', mapHtml) +
     (metadata ? item(t('audio.hdmiChannels', 'HDMI channel information'), metadataText,
       t('audio.hdmiMetadataHint', 'Channel metadata reported by the HDMI source. It can remain during a pause and does not confirm playback at the receiver.')) : '') +
-    item(t('audio.outputNow', 'Sound output'), st.outputName || t('audio.unknown', 'Unknown'), st.live.output || '') +
-    item(t('audio.receiverNow', 'Return channel'), linkText, [receiver.name, receiver.port
-      ? t('audio.receiverPort', 'HDMI {port}', { port: receiver.port }) : null].filter(Boolean).join(' · '));
-  q('audio-formats').innerHTML = tv.formats.map(f => '<tr><th scope="row">' + esc(f.name) + '</th>' +
+    item(t('audio.outputNow', 'Sound output'), st.outputName || t('audio.unknown', 'Unknown'), outDetailText) +
+    item(t('audio.receiverNow', 'Return channel'), linkText, [linkDetail, receiver.name, receiver.port
+      ? t('audio.receiverPort', 'HDMI {port}', { port: receiver.port }) : null].filter(Boolean).join(' · ')));
+  audioSetHtml(q('audio-formats'), tv.formats.map(f => '<tr><th scope="row">' + esc(f.name) + '</th>' +
     '<td class="' + (f.advertised === true ? 'audio-yes' : '') + '">' + esc(audioDeclaration(f.advertised)) + '</td>' +
-    '<td class="' + (f.receiver === true ? 'audio-yes' : '') + '">' + esc(audioDeclaration(f.receiver)) + '</td></tr>').join('');
+    '<td class="' + (f.receiver === true ? 'audio-yes' : '') + '">' + esc(audioDeclaration(f.receiver)) + '</td></tr>').join(''));
   q('audio-link-note').textContent = !receiver.formatsKnown
-    ? receiver.detected && receiver.link === 'unknown'
+    ? linkDetail ? t('audio.receiverNotInUse', 'A receiver\u2019s formats show here when the sound goes to one over HDMI ARC or eARC.')
+    : receiver.detected && receiver.link === 'unknown'
       ? t('audio.receiverDetectedUnknown', 'The TV identifies this HDMI audio device, but does not report its ARC/eARC link type or receiver formats. Check the receiver’s Audio In display to confirm reception.')
       : t('audio.receiverUnknown', 'Receiver formats are unknown until an ARC/eARC receiver reports them. A connected HDMI device alone does not establish a working audio link.')
     : t('audio.receiverKnown', 'These are the receiver’s declarations. DTS-HD needs eARC; DTS:X is not established by a DTS-HD entry. Receiver lock still needs a playback check.');
   if (tv.input) q('audio-link-note').textContent += ' ' + t('audio.inputDeclaration', 'The TV column describes HDMI {port}.', { port: tv.input });
   const declarations = tv.playbackDeclarations;
   const playbackNames = { AC3: 'Dolby Digital', EAC3: 'Dolby Digital Plus', DTSH: 'DTS-HD', DTSE: 'DTS Express', WMAP: 'WMA Pro', WMAL: 'WMA Lossless', OPUS: 'Opus' };
-  q('audio-playback').innerHTML = declarations === null
+  audioSetHtml(q('audio-playback'), declarations === null
     ? '<p class="sub">' + esc(t('audio.playbackUnknown', 'The TV did not expose a playback declaration list.')) + '</p>'
     : declarations.map(f => '<div><span>' + esc(playbackNames[f.name] || f.name) + '</span><span>' + esc(f.channels
-      ? t('audio.channels', '{count} channels', { count: f.channels }) : t('audio.unknown', 'Unknown')) + '</span></div>').join('');
+      ? t('audio.channels', '{count} channels', { count: f.channels }) : t('audio.unknown', 'Unknown')) + '</span></div>').join(''));
   renderAudioOverride();
 }
 
-// The sound rows, then each input's audio format, live from the same read.
-function renderAudioSettings(rows) {
+function renderAudioSettingRow(r) {
+  const unavailable = r.id === 'soundOutput' && r.choices.find(c => c.value === 'wow_cast' && c.active === false);
+  const note = r.wowcastConnection ? { label: r.wowcastConnection.detail } :
+    unavailable && { label: t('audio.wowCastUnavailable', 'LG WOWCAST unavailable:'), detail: unavailable.reason };
+  const description = note ? ' aria-describedby="lgs-soundOutput-note"' : '';
+  return lgsRow(r, note).replace(/<(select|button|input)\b/, '<$1 aria-label="' + esc(r.title) + '"' + description);
+}
+
+function renderAudioSoundTestRow(available) {
+  if (!available) return '';
+  return '<div class="prot-row">' +
+    '<div class="prot-main"><div class="prot-title">' + esc(t('audio.soundTest', 'Sound test')) + '</div>' +
+    '<div class="prot-desc">' + esc(t('audio.soundTest.desc', 'Opens LG’s speaker test on the TV to play a test melody and confirm sound output.')) + '</div></div>' +
+    '<div class="prot-status"><button type="button" class="pill idle" id="audio-sound-test" onclick="audioSoundTest(this)">' +
+    esc(t('audio.soundTestRun', 'Run on TV')) + '</button></div></div>';
+}
+
+async function audioSoundTest(btn) {
+  if (!btn || btn.disabled) return;
+  const orig = t('audio.soundTestRun', 'Run on TV');
+  btn.disabled = true;
+  btn.textContent = t('audio.soundTestRunning', 'Opening…');
+  try {
+    const ok = await sendCommand('soundTest');
+    if (ok !== false) btn.textContent = t('audio.soundTestOpened', 'Opened on TV');
+  } catch (e) {
+    btn.textContent = orig;
+  }
+  setTimeout(() => {
+    btn.textContent = orig;
+    if (btn.isConnected) btn.disabled = false;
+  }, 2500);
+}
+
+// The sound rows, grouped into core Sound, Tuning & volume, AV sync and each
+// input's audio format. A poll leaves a setting being changed alone.
+function renderAudioSettings(settings, fromPoll) {
+  const rows = settings.lgSettings || [];
   const focused = document.activeElement && document.activeElement.closest('#audio-settings [data-lgs]');
   const focusedId = focused && focused.dataset.lgs;
-  const selected = rows.filter(r => r.section === 'sound').concat(rows.filter(r => r.column === 'audioFormat'));
-  q('audio-sound-head').hidden = !selected.length;
-  q('audio-settings').innerHTML = selected.map(r =>
-    lgsRow(r).replace(/<(select|button|input)\b/, '<$1 aria-label="' + esc(r.title) + '"')).join('');
-  if (!audioState.writable) q('audio-settings').querySelectorAll('button,select,input').forEach(el => { el.disabled = true; });
+  const soundRows = rows.filter(r => r.section === 'sound');
+  const formatRows = rows.filter(r => r.column === 'audioFormat');
+  const core = soundRows.filter(r => !r.group);
+  const tuning = soundRows.filter(r => r.group === 'tuning');
+  const bands = rows.filter(r => r.section === 'equaliser');
+  const avsync = soundRows.filter(r => r.group === 'avsync');
+  const soundTestHtml = renderAudioSoundTestRow(settings.soundTestAvailable);
+  const hasAny = soundRows.length || formatRows.length || !!soundTestHtml;
+  q('audio-sound-head').hidden = !hasAny;
+
+  const sections = [];
+  if (core.length) sections.push('<div class="prot-table">' + core.map(renderAudioSettingRow).join('') + '</div>');
+  if (tuning.length || soundTestHtml) {
+    sections.push('<div class="pv-g">' + esc(t('audio.group.tuning', 'Tuning & volume')) + '</div>' +
+      '<div class="prot-table">' + tuning.map(renderAudioSettingRow).join('') + soundTestHtml + '</div>');
+  }
+  if (bands.length) {
+    // When it is greyed out, the reason is said once rather than on each band.
+    const off = bands.find(r => r.active === false);
+    sections.push('<div class="pv-g">' + esc(t('audio.group.equaliser', 'Equaliser')) + '</div>' +
+      (off ? '<div class="pv-sub">' + esc(lgsInactive(off)) + '</div>' : '') +
+      '<div class="prot-table">' + bands.map(r => renderAudioSettingRow(r).replace(' ' + esc(lgsInactive(r)), '')).join('') + '</div>');
+  }
+  if (avsync.length) {
+    sections.push('<div class="pv-g">' + esc(t('audio.group.avsync', 'AV sync')) + '</div>' +
+      '<div class="prot-table">' + avsync.map(renderAudioSettingRow).join('') + '</div>');
+  }
+  if (formatRows.length) {
+    sections.push('<div class="pv-g">' + esc(t('audio.group.hdmiFormat', 'HDMI audio formats')) + '</div>' +
+      '<div class="prot-table">' + formatRows.map(renderAudioSettingRow).join('') + '</div>');
+  }
+
+  // A read-only TV's controls are drawn disabled, so that is part of what is compared.
+  const html = sections.join('') + (settings.writable ? '' : '<!-- read-only -->');
+  if (fromPoll && q('audio-settings').audioHtml !== html && audioSettingsBusy()) return;
+  if (!audioSetHtml(q('audio-settings'), html, !fromPoll)) return;
+  if (!settings.writable) q('audio-settings').querySelectorAll('button,select,input').forEach(el => { el.disabled = true; });
   if (focusedId) {
     const next = q('audio-settings').querySelector('[data-lgs="' + focusedId + '"]');
     if (next && !next.disabled) next.focus({ preventScroll: true });
@@ -169,7 +507,7 @@ function renderAudioOverride() {
   const dts = st.tv.formats.find(f => f.id === 'dts');
   btn.disabled = audioChanging || helper.busy || !st.writable || !(helper.available || helper.canDisable);
   btn.setAttribute('aria-pressed', String(on));
-  btn.className = 'pill ' + (audioArmed ? 'warn' : on ? 'good' : 'idle');
+  btn.className = 'pill pill-toggle ' + (audioArmed ? 'warn' : on ? 'good' : 'idle');
   btn.textContent = audioChanging || helper.busy ? t('audio.changing', 'Changing…') : audioArmed ? t('audio.confirm', 'Press again to enable') :
     on ? t('audio.disable', 'Disable override') : helper.available ? t('audio.enable', 'Enable override') : t('audio.unavailable', 'Unavailable');
   q('audio-override-desc').textContent = on && !helper.verified ? helper.reason : helper.needsRestore
@@ -210,6 +548,10 @@ async function audioOverride() {
   try {
     const result = await audioRequest({ enabled: on });
     const writable = audioState.writable;
+    const settings = result.status.settings;
+    if (settings && audioState.settings && settings.soundOutput === audioState.settings.soundOutput) {
+      result.status.outputMode = audioState.outputMode;
+    }
     audioState = result.status;
     audioState.writable = writable;
     renderAudio();
